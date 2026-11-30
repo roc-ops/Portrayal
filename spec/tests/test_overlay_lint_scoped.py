@@ -28,8 +28,9 @@ LINT = ROOT / "spec" / "tools" / "portrayal" / "lint.py"
 DEVICE = Path("devices") / "example" / "overlay-switch" / "device.yaml"
 
 # The rules a scoped run skips, written out rather than read from lint.RULES,
-# so a rule that changes scope shows up here as a decision.
-SKIPPED = ["L53", "L55", "L68", "L89", "L103", "L111", "L123", "L124"]
+# so a rule that changes scope shows up here as a decision. L55 and L89 are
+# library rules too, but they answer about the proposal's own folder and run.
+SKIPPED = ["L53", "L68", "L103", "L111", "L123", "L124"]
 
 
 def lint(proposal, scoped=True):
@@ -73,15 +74,20 @@ def test_a_scoped_run_names_the_rules_it_skipped():
 
 
 def seeded_proposal(tmp_path):
-    """The fixture with faults on its own files: a new vendor component, an id
-    that names its connector (L62, read against the whole library's
-    vocabulary), and a component that names a skin it does not have."""
+    """The fixture with faults on its own files: a new vendor component that
+    names a skin it does not have (L3), another that no device seats (L89), an
+    id that names its connector (L62, read against the whole library's
+    vocabulary), and a vendor no registry knows (L55)."""
     p = proposal(tmp_path)
     comp = p / "components" / "example" / "led-blob" / "v1"
     shutil.copytree(ROOT / "library" / "components" / "common" / "led-dot" / "v1", comp)
     c = comp / "contract.yaml"
     c.write_text(c.read_text().replace("name: led-dot", "name: led-blob", 1)
                  .replace("skins: [default]", "skins: [default, amber]", 1))
+    shutil.copytree(comp, p / "components" / "example" / "led-spare" / "v1")
+    s = p / "components" / "example" / "led-spare" / "v1" / "contract.yaml"
+    s.write_text(s.read_text().replace("name: led-blob", "name: led-spare", 1)
+                 .replace("skins: [default, amber]", "skins: [default]", 1))
     f = p / DEVICE
     f.write_text(f.read_text()
                  .replace("ref: common/led-dot@1, at: [26.25", "ref: example/led-blob@1, at: [26.25", 1)
@@ -89,13 +95,16 @@ def seeded_proposal(tmp_path):
     return p
 
 
+# HEAVY: it runs the full overlay lint, the one that reads the whole library,
+# beside the scoped one; that alone is most of the five-second light budget.
+@pytest.mark.heavy
 def test_a_scoped_run_finds_what_the_full_overlay_run_finds_on_the_proposal(tmp_path):
     p = seeded_proposal(tmp_path)
     scoped, full = lint(p), lint(p, scoped=False)
     assert checked(scoped) == checked(full) >= 2
     expected = [f for f in findings(full) if f[0] not in SKIPPED]
     # the seeded faults are there, so the comparison is not of two empty lists
-    assert {"L3", "L62"} <= {code for code, _ in expected}, findings(full)
+    assert {"L3", "L55", "L62", "L89"} <= {code for code, _ in expected}, findings(full)
     assert any("led-blob" in line for _, line in expected), findings(full)
     assert findings(scoped) == expected
     assert scoped.returncode == full.returncode

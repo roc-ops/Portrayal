@@ -522,12 +522,16 @@ python3 spec/tools/portrayal/lint.py --schemas spec/schemas --library library \
   --library ../proposal --only-root ../proposal --scoped
 ```
 
-A scoped run reads only the components the proposal names and what those
-compose, found by ref, and gives the proposal's files the same findings as the
-full overlay lint. It does not run the rules that need the whole library (the
-`library` rules in `--list-rules`) or the lock check (L53). Its output names
-each one it skipped, so the build's overlay lint is still the one that passes
-a library.
+A scoped run looks up only the components the proposal names and what those
+compose, by ref. It gives the proposal's files the same findings as the full
+overlay lint, less the rules it skips. It skips the lock check (L53), which
+hashes every component in the library, and the `library` rules in
+`--list-rules` whose answer needs the rest of the library. Two `library` rules
+still run, because they are about the proposal's own folder: L55 (its vendor
+is registered) and L89 (each component it writes is seated). The output names
+each rule it skipped. A skipped rule has not passed, so the build's overlay
+lint is still the one that passes a library. L62 still reads its vocabulary of
+connector words from the whole library.
 
 The kit loads the two dists side by side. Give `createShell`, `createViewer`,
 `loadCatalog` and `loadSlots` a list, `[publicDist, overlayDist]`, where they

@@ -863,11 +863,31 @@ def _rule_order(table):
     return sorted(table, key=lambda c: int(c[1:]))
 
 
-# WHAT `--scoped` DOES NOT RUN: every rule whose scope is the library, which
-# reads every file of a kind to answer, and the lock (L53), which hashes every
-# component the library holds. Read off the catalogue, so a new library-scope
-# rule is skipped, and named as skipped, without a change here.
-SCOPED_SKIPS = _rule_order([c for c, v in RULES.items() if v[0] == "library"] + ["L53"])
+# WHAT `--scoped` DOES NOT RUN: the lock (L53), which hashes every component
+# the library holds, and every library-scope rule whose answer depends on the
+# rest of the library - a census, a uniqueness across devices, a family that
+# some part somewhere must claim. Run over a proposal alone, those answer a
+# different question, so they are skipped and named. Read off the catalogue,
+# so a new library-scope rule is skipped too until it is listed below.
+#
+# TWO LIBRARY RULES ARE ABOUT THE PROPOSAL'S OWN FOLDER and still run: L55,
+# whether its vendor namespace is registered, and L89, whether each component
+# it writes is reached by one of its devices. Both read only the root they are
+# given, which in an overlay run is the proposal.
+SCOPED_RUNS = {"L55", "L89"}
+SCOPED_SKIPS = _rule_order(
+    [c for c, v in RULES.items() if v[0] == "library" and c not in SCOPED_RUNS] + ["L53"])
+
+
+def scoped_reach(matrix, comp_matrix, lib_roots):
+    """The contracts a scoped run's files name and what those compose: the
+    devices' dependencies and the proposal's own components with theirs."""
+    reached = set()
+    for f, _d in matrix:
+        reached |= device_dependencies(f, lib_roots)
+    for f, d in comp_matrix:
+        reached |= {f} | _composed_files(drawn_refs(d), lib_roots)
+    return {p for p in reached if p.name == "contract.yaml"}
 
 
 def rules_text(markdown=False):
@@ -15854,17 +15874,27 @@ def main():
     # one. Say what was skipped instead.
     # L53 IS LIBRARY-WIDE and compares against the per-device locks, so a
     # --device run cannot do it: `devicelock.check` walks every device, and a
-    # partial check would report the unexamined ones as unchanged.
-    if not args.device and not args.scoped:
-        lint_library_comparable_facts([Path(r) for r in walked], matrix)
-        lint_library_aliases(matrix)
-        lint_library_listings(walked)
-        lint_library_bay_size_per_module(matrix + comp_matrix, args.library)
+    # partial check would report the unexamined ones as unchanged. A --scoped
+    # run skips it and the library rules in SCOPED_SKIPS, and says so below.
+    def runs(code):
+        return not (args.scoped and code in SCOPED_SKIPS)
+    if not args.device:
+        if runs("L68"):
+            lint_library_comparable_facts([Path(r) for r in walked], matrix)
+        if runs("L111"):
+            lint_library_aliases(matrix)
+        if runs("L124"):
+            lint_library_listings(walked)
+        if runs("L123"):
+            lint_library_bay_size_per_module(matrix + comp_matrix, args.library)
         for root in [Path(r) for r in walked]:
-            lint_vendor_registry(root)
-            lint_unplaced_majors(root)
-            lint_pluggable_family_interfaces(root)
-            if not list(libwalk.iter_devices([root])):
+            if runs("L55"):
+                lint_vendor_registry(root)
+            if runs("L89"):
+                lint_unplaced_majors(root)
+            if runs("L103"):
+                lint_pluggable_family_interfaces(root)
+            if not runs("L53") or not list(libwalk.iter_devices([root])):
                 continue
             # an overlay's lock counts the parts of the libraries beneath it
             for slug_, kind_, msg_ in devicelock.check(
@@ -15890,14 +15920,9 @@ def main():
               "Run without --device before committing")
     elif args.scoped:
         print_matrix(matrix, schemas)
-        reached = set()
-        for f, _d in matrix:
-            reached |= device_dependencies(f, args.library)
-        for f, d_ in comp_matrix:
-            reached |= {f} | _composed_files(drawn_refs(d_), args.library)
-        reached = {p for p in reached if p.name == "contract.yaml"}
+        reached = scoped_reach(matrix, comp_matrix, args.library)
         print(f"LINT: SCOPED RUN over {', '.join(args.only_root)} - "
-              f"{_count(len(reached), 'component')} named or composed; "
+              f"reaching {_count(len(reached), 'component')} by ref; "
               f"skipped, not passed: {' '.join(SCOPED_SKIPS)}")
     else:
         print_matrix(matrix, schemas)
