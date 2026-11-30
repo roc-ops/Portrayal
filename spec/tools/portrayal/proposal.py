@@ -145,11 +145,7 @@ def seed_vocabulary(facts, lib_roots, root):
 def reset():
     """Forget the last check. Lint's caches are keyed by ref and live for the
     process, and in a browser one process checks one proposal after another."""
-    lint.ERRORS.clear()
-    lint.WARNINGS.clear()
-    for name, value in vars(lint).items():
-        if name.endswith("_CACHE") and isinstance(value, dict):
-            value.clear()
+    lint.reset_caches()
 
 
 def line_of(text, message):

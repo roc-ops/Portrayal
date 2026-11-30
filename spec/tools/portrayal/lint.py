@@ -61,6 +61,18 @@ STATE_BEHAVIORS = {"solid", "blinking", "alternating", "sequence"}
 ERRORS = []
 WARNINGS = []
 
+
+def reset_caches():
+    """Forget every finding and every module-level `*_CACHE` dict. The caches
+    are keyed by ref and live for the process; a caller that lints one tree
+    after another in one process (the proposal check in a browser) calls this
+    between runs, so a ref's new text is read again."""
+    ERRORS.clear()
+    WARNINGS.clear()
+    for name, value in list(globals().items()):
+        if name.endswith("_CACHE") and isinstance(value, dict):
+            value.clear()
+
 # EVERY CODE THE LINTER CAN RAISE, IN ONE PLACE A PERSON CAN READ. A finding
 # prints as `path: [Lnn] message`, and the message says what is wrong with this
 # file; this table says what the rule IS and what to do about it, which the
