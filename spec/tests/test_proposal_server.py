@@ -131,3 +131,22 @@ def test_the_reviewers_path_repro_is_a_bad_path_and_the_work_folder_is_left_empt
     assert not any(work.parent.rglob("escaped.txt"))
     # every request's folder is gone once it has answered
     assert list(work.iterdir()) == []
+
+
+def test_a_work_folder_the_presenter_already_uses_keeps_its_own_folders(tmp_path):
+    """Second re-review of #1975: `--work` at a folder holding `p1` and
+    `p1-dist` lost both to the first request's clean-up. Each request now gets
+    a folder of its own making."""
+    from portrayal.proposal_server import Checker
+    mine = [tmp_path / "p1", tmp_path / "p1-dist"]
+    for d in mine:
+        d.mkdir()
+        (d / "keep.txt").write_text("mine")
+    checker = object.__new__(Checker)  # no library read: only the folder logic is under test
+    checker.work, checker.n = tmp_path, 0
+    root = checker._folder()
+    assert root.parent == tmp_path and root not in mine
+    (root.parent / f"{root.name}-dist").mkdir()
+    checker.done(root)
+    assert all((d / "keep.txt").read_text() == "mine" for d in mine)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["p1", "p1-dist"]

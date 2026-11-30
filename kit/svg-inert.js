@@ -20,7 +20,14 @@ const flat = v => String(v).replace(/[\s\u0000-\u001f]/g, '').toLowerCase();
 const RUNS = /javascript:|vbscript:/;
 // CSS that loads from outside: an @import, a url() not inside the document (any case:
 // CSS reads `URL(` too), an image-set() (which loads a bare string), IE's expression()
-const LOADS = /@import|expression\(|image-set\(|url\(\s*(?!['"]?\s*#)/i;
+// any other function that takes a URL (src(), image(), cross-fade(), element()), and a
+// backslash: a CSS escape (`u\72l(`) spells any of these past a plain match
+const LOADS = /\\|@import|expression\(|image-set\(|\b(?:src|image|cross-fade|element)\(|url\(\s*(?!['"]?\s*#)/i;
+// namespaces a browser renders live inside an SVG: an XHTML <img src> or <video poster>
+// loads as soon as it is imported, shown or not
+const LIVE_NS = new Set(['http://www.w3.org/1999/xhtml', 'http://www.w3.org/1998/Math/MathML']);
+// attributes that load whatever element carries them
+const LOADING = new Set(['src', 'srcset', 'poster', 'background', 'action', 'formaction', 'data']);
 
 /** Remove from the element tree under `root` (itself included in the
  *  attribute pass) whatever could run or load: the elements in DROP, every
@@ -34,7 +41,7 @@ export function scrubSvg(root) {
       const name = a.name.toLowerCase();
       const local = name.includes(':') ? name.slice(name.indexOf(':') + 1) : name;
       const v = flat(a.value);
-      const bad = local.startsWith('on')
+      const bad = local.startsWith('on') || LOADING.has(local)
         || RUNS.test(v)
         || (local === 'href' && !v.startsWith('#')
             && !(String(el.localName || el.tagName).toLowerCase() === 'image' && v.startsWith('data:image/')))
@@ -44,7 +51,7 @@ export function scrubSvg(root) {
     }
     for (const c of [...(el.children || [])]) {
       const tag = String(c.localName || c.tagName || '').toLowerCase();
-      if (DROP.has(tag)) { c.remove(); removed++; continue; }
+      if (DROP.has(tag) || LIVE_NS.has(c.namespaceURI)) { c.remove(); removed++; continue; }
       if (tag === 'style' && LOADS.test(c.textContent || '')) { c.textContent = ''; removed++; }
       walk(c);
     }

@@ -65,9 +65,12 @@ class Checker:
         self.n = 0
 
     def _folder(self):
-        # a fresh folder per check, as the browser does: lint caches by path
+        # a fresh folder per check, as the browser does: lint caches by path. Made
+        # by mkdtemp, so a `--work` folder the presenter already uses never has
+        # one of its own folders (or their `-dist` twins) taken and then removed
         self.n += 1
-        return self.work / f"p{self.n}"
+        self.work.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix=f"p{self.n}-", dir=self.work))
 
     def done(self, root):
         """Remove a request's work: the set and render's `-dist` beside it."""

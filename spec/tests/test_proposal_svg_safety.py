@@ -72,6 +72,11 @@ def test_markup_outside_the_allowlist_is_found_on_its_line_and_stripped(name):
     ('<rect width="1" height="1" style="mask-image:image-set(\'https://evil.example/m.png\' 1x)"/>', "evil.example"),
     ('<rect width="1" height="1" style="mask-image:-webkit-image-set(\'https://evil.example/m.png\' 1x)"/>',
      "evil.example"),
+    # functions that take a URL besides url() (CSS Values 4 src(), image(), cross-fade())
+    ('<rect width="1" height="1" style="mask-image:src(\'https://evil.example/m.png\')"/>', "evil.example"),
+    ('<rect width="1" height="1" style="mask-image:image(\'https://evil.example/m.png\')"/>', "evil.example"),
+    ('<rect width="1" height="1" style="mask-image:cross-fade(\'https://evil.example/a.png\', \'#b\', 50%)"/>',
+     "evil.example"),
     ('<use xlink:href="data:image/svg+xml,&lt;svg/&gt;" xmlns:xlink="http://www.w3.org/1999/xlink"/>',
      "data:"),
     ('<style>rect{fill:red}</style>', "<style"),
@@ -262,3 +267,17 @@ def test_the_server_gives_the_same_answers(linted, drawn, server):
     for n in names:
         assert via[n]["faces"] == drawn[n]["faces"], n
         assert via[n]["problems"] == drawn[n]["problems"], n
+
+
+@pytest.mark.parametrize("face", [
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:ur&#108;(http://evil.example/x)}</style></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:url(\nhttp://evil.example/x)}</style></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:u\\72l(http://evil.example/x)}</style></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><img xmlns="http://www.w3.org/1999/xhtml" src="http://evil.example/i.png"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" src="http://evil.example/i.png"/></svg>',
+], ids=["entity-split", "newline-split", "css-escape", "xhtml-img", "src-attribute"])
+def test_the_tripwire_reads_a_style_whole_and_knows_live_markup(face):
+    """Second re-review of #1975: expat hands a <style>'s text over in pieces,
+    so a check per piece missed `ur&#108;(`; and an XHTML <img src> loads
+    inside an SVG wherever it sits."""
+    assert proposal_svg.output_faults(face), face

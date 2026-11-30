@@ -2439,8 +2439,11 @@ dist SVG could run or load anything, whatever of the proposal put it there.
 The 3D viewer reads face SVG through `@portrayal/kit/svg-inert`
 (`setSvg(div, text)`, `inertSvg(text)`, `scrubSvg(root)`): parsed with
 `DOMParser` as `image/svg+xml`, scripts, `foreignObject`, embeds, SMIL, `on*`
-handlers, `javascript:` and outside hrefs removed, then imported. A host that
-puts face SVG into its own page should do the same rather than use `innerHTML`.
+handlers, `javascript:` and outside hrefs removed, then imported. It also
+removes XHTML and MathML elements, the attributes that load (`src`, `srcset`,
+`poster` and the like), and any value or `<style>` with a backslash (a CSS
+escape) or a function that takes a URL other than `url(#id)`. A host that puts
+face SVG into its own page should do the same rather than use `innerHTML`.
 
 `componentBoxes({answer, files, library})` lists the box pairs a page should
 offer: one per ref the parts answer marks `new-vendor-component`, and one per

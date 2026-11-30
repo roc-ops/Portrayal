@@ -66,9 +66,9 @@ def overlay_path(f):
 # shared contract in by its path.
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 PLACE = {
-    "device": re.compile(r"devices/[^/]+/[^/]+/[^/]+\.yaml\Z"),
-    "layout": re.compile(r"devices/[^/]+/[^/]+/[^/]+\.yaml\Z"),
-    "component": re.compile(r"components/[a-z0-9-]+/[a-z0-9-]+/v\d+/[^/]+\.yaml\Z"),
+    "device": re.compile(r"devices/[^/]+/[^/]+/device\.yaml\Z"),
+    "layout": re.compile(r"devices/[^/]+/[^/]+/layout\.yaml\Z"),
+    "component": re.compile(r"components/[a-z0-9-]+/[a-z0-9-]+/v\d+/contract\.yaml\Z"),
     "skin": re.compile(r"components/[a-z0-9-]+/[a-z0-9-]+/v\d+/skins/[^/]+\.svg\Z"),
 }
 WHERE = {

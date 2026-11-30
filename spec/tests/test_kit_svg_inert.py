@@ -51,6 +51,11 @@ CASES = {
     "upper-url-style": planted(attrs={"style": "mask:URL(https://evil.example/m.png)"}),
     "image-set-style": planted(attrs={"style": "mask-image:image-set('https://evil.example/m.png' 1x)"}),
     "url-fill": planted(attrs={"fill": "URL(https://evil.example/p#a)"}),
+    # second re-review: a CSS escape, an XHTML element, and the attributes that load
+    "escaped-url": planted(attrs={"style": "background-image:u\\72l(http://evil.example/e.png)"}),
+    "xhtml-img": planted({"t": "img", "ns": "http://www.w3.org/1999/xhtml", "a": {"width": "1"}}),
+    "video-poster": planted({"t": "video", "a": {"poster": "http://evil.example/p.png"}}),
+    "src-function": planted(attrs={"style": "mask-image:src('http://evil.example/m.png')"}),
 }
 
 

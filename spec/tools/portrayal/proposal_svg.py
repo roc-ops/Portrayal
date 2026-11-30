@@ -67,7 +67,12 @@ SAME_DOCUMENT = re.compile(r"^#[A-Za-z_][\w.:-]*$")
 URL = re.compile(r"url\(\s*(['\"]?)\s*([^'\")\s]*)", re.I)
 # `image-set(` (and `-webkit-image-set(`) loads from a bare string, no url() needed
 BAD_VALUE = ("javascript:", "vbscript:", "expression(", "@import", "\\", "-moz-binding", "behavior:",
-             "image-set(")
+             "image-set(", "src(", "image(", "cross-fade(", "element(")
+# namespaces a browser renders as live markup inside an SVG: an XHTML <img src> or
+# <video poster> loads the moment it is parsed, shown or not (#1975 re-review)
+LIVE_NS = frozenset({"http://www.w3.org/1999/xhtml", "http://www.w3.org/1998/Math/MathML"})
+# attributes that load whatever element carries them
+LOADING_ATTRIBUTES = frozenset({"src", "srcset", "poster", "background", "action", "formaction", "data"})
 
 HINT = ("a skin is plain shapes and text: remove scripts, event handlers (on...), links, images, "
         "foreignObject, style elements and anything that loads from outside; an href may only "
@@ -219,16 +224,22 @@ def output_faults(text):
     proposal (a value from its YAML) that reached the SVG, and render refuses
     to hand the drawing back. Returns messages, [] when clean."""
     faults = []
+    # a <style>'s text, joined: expat hands character data over in pieces (split
+    # at newlines and entities), so a regex per piece misses `ur&#108;(`
+    style = []
     in_style = [False]
 
     def start(name, attrs):
         ns, local = _split(name)
-        in_style[0] = local == "style"
-        if local in NEVER:
+        in_style[0] = local.lower() == "style"
+        style.clear()
+        if local in NEVER or local.lower() in {n.lower() for n in NEVER} or ns in LIVE_NS:
             faults.append(f"<{local}>")
         for k, v in attrs.items():
             kns, klocal = _split(k)
-            if klocal.lower().startswith("on"):
+            if klocal.lower() in LOADING_ATTRIBUTES:
+                faults.append(f"{klocal}={v[:60]!r}")
+            elif klocal.lower().startswith("on"):
                 faults.append(f"{klocal}=")
             elif klocal == "href" and not SAME_DOCUMENT.match(v.strip()):
                 faults.append(f"href={v[:60]!r}")
@@ -236,12 +247,22 @@ def output_faults(text):
                 faults.append(f"{klocal}={v[:60]!r}")
 
     def chars(data):
-        if in_style[0] and re.search(r"@import|expression\(|image-set\(|url\(\s*['\"]?\s*[^#'\"\s]", data, re.I):
-            faults.append("a <style> that loads from outside")
+        if in_style[0]:
+            style.append(data)
+
+    def end(_name):
+        if in_style[0] and style:
+            css = "".join(style)
+            # a backslash is a CSS escape (`u\72l(`), which no library face needs
+            if "\\" in css or re.search(r"@import|expression\(|image-set\(|\b(?:src|image|cross-fade|element)\(|"
+                                         r"url\(\s*['\"]?\s*[^#'\"\s]", css, re.I):
+                faults.append("a <style> that loads from outside")
+        in_style[0] = False
+        style.clear()
 
     p = expat.ParserCreate(namespace_separator=" ")
     p.StartElementHandler = start
-    p.EndElementHandler = lambda _n: in_style.__setitem__(0, False)
+    p.EndElementHandler = end
     p.CharacterDataHandler = chars
     p.StartDoctypeDeclHandler = lambda *a: faults.append("a DOCTYPE")
     p.Parse(text, True)

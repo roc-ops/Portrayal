@@ -59,6 +59,10 @@ BAD = {
     # the reviewer's first repro for the shared namespace: climbs into std/
     "component climbs into std": ("component", "components/acme/foo/v1/../../../std/newpart/v1/contract.yaml"),
     "skin climbs out": ("skin", "acme/psu/v1/skins/../../../../../x.svg"),
+    # each box takes its own file name (second re-review of #1975)
+    "device box as layout.yaml": ("device", "acme/m1/layout.yaml"),
+    "layout box as device.yaml": ("layout", "acme/m1/device.yaml"),
+    "component box, other yaml": ("component", "acme/psu/v1/other.yaml"),
     "not a string": ("device", None),
     "nul byte": ("device", "devices/acme/m1\x00/device.yaml"),
 }
