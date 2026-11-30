@@ -113,13 +113,16 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
     }
   }
 
-  async function lint(files) {
+  // Write the set as Python globals `_placed` (from `writer`, a Python
+  // function of (files, root)) and `_root`, then fetch every component it
+  // reaches that is not on disk yet. Every op starts here.
+  async function prepare(files, writer = 'proposal.write') {
     // a fresh folder per check: lint's caches are cleared by proposal.reset(),
     // and a new path keeps the YAML cache from answering for an old text
     const root = `/work/p${++n}`;
     py.globals.set('_files_json', JSON.stringify(files));
     py.globals.set('_root', root);
-    py.runPython('_placed = proposal.write(json.loads(_files_json), _root)');
+    py.runPython(`_placed = ${writer}(json.loads(_files_json), _root)`);
     for (;;) {
       const missing = JSON.parse(py.runPython(
         `json.dumps(proposal.unresolved(['${LIB}'], _root))`));
@@ -127,19 +130,25 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
       if (!fresh.length) break;
       await Promise.all(fresh.map(fetchComponent));
     }
+    return root;
+  }
+
+  async function lint(files) {
+    await prepare(files);
     const out = JSON.parse(py.runPython(
       `json.dumps(proposal.lint_written(_placed, ['${LIB}'], 'spec/schemas', _root, _facts))`));
     return { ...out, library };
   }
 
   // ONE CHECK AT A TIME. A check awaits its fetches between Python calls, and
-  // two interleaved would share the Python globals above.
+  // two interleaved would share the Python globals above. `serial(fn)` is how
+  // another op (proposal-render.js) takes its turn.
   let queue = Promise.resolve();
-  const serial = files => {
-    const run = queue.then(() => lint(files));
+  const serial = fn => (...args) => {
+    const run = queue.then(() => fn(...args));
     queue = run.catch(() => {});
     return run;
   };
 
-  return { lint: serial, library };
+  return { lint: serial(lint), library, py, prepare, serial, lib: LIB };
 }

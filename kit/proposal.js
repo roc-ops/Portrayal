@@ -85,10 +85,10 @@ function workerFor(opts) {
       pending.clear();
       WORKERS.delete(key);
     };
-    const call = (op, files) => new Promise((resolve, reject) => {
+    const call = (op, files, extra = {}) => new Promise((resolve, reject) => {
       const id = ++seq;
       pending.set(id, { resolve, reject });
-      w.postMessage({ id, op, files, engine: opts });
+      w.postMessage({ ...extra, id, op, files, engine: opts });
     });
     WORKERS.set(key, call);
   }
@@ -98,17 +98,33 @@ function workerFor(opts) {
 const useWorker = options => options.worker ?? IS_BROWSER;
 
 // ---- the local server: the presenter's fallback -------------------------------
-async function viaServer(server, files) {
-  const r = await fetch(new URL('lint', server.endsWith('/') ? server : `${server}/`), {
+async function viaServer(server, files, route = 'lint', extra = {}) {
+  const r = await fetch(new URL(route, server.endsWith('/') ? server : `${server}/`), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ files }),
+    body: JSON.stringify({ ...extra, files }),
   });
   const body = await r.json().catch(() => null);
   if (!r.ok || !body || body.error) {
-    throw new Error(`lintProposal: ${server}: ${body?.error || `HTTP ${r.status}`}`);
+    throw new Error(`${route}Proposal: ${server}: ${body?.error || `HTTP ${r.status}`}`);
   }
   return body;
+}
+
+/**
+ * Run one op of the tools over a checked file set, wherever `options.tools`
+ * says: a server route, a worker, or a Python on this thread. `local(engine)`
+ * is the op on an engine in this thread. For the kit's own modules
+ * (proposal-render.js); not part of the page's contract.
+ */
+export async function callTools(op, files, options, extra, local) {
+  checkFiles(files);
+  const tools = options.tools ?? 'pyodide';
+  if (typeof tools === 'object' && tools.server) return viaServer(tools.server, files, op, extra);
+  if (tools !== 'pyodide') throw new TypeError(`${op}Proposal: tools must be 'pyodide' or {server: url}, not ${JSON.stringify(tools)}`);
+  const opts = engineOptions(options);
+  if (useWorker(options)) return workerFor(opts)(op, files, extra);
+  return local(await localEngine(opts));
 }
 
 /**
@@ -134,3 +150,6 @@ export async function lintProposal(files, options = {}) {
   if (useWorker(options)) return workerFor(opts)('lint', files);
   return (await localEngine(opts)).lint(files);
 }
+
+// renderProposal (#1949) lives in its own module; see proposal-render.js.
+export { renderProposal, proposalDist } from './proposal-render.js';

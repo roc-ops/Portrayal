@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""The presenter's fallback for the Add a device page (#1948): the same lint a
-visitor's browser runs in Pyodide, served from a checkout on this machine.
+"""The presenter's fallback for the Add a device page (#1948, #1949): the same
+lint and drawing a visitor's browser runs in Pyodide, served from a checkout on
+this machine.
 
     python3 spec/tools/portrayal/proposal_server.py [--port 8770]
 
-and on the page, `lintProposal(files, {tools: {server: 'http://127.0.0.1:8770'}})`.
+and on the page, `lintProposal(files, {tools: {server: 'http://127.0.0.1:8770'}})`
+(and `renderProposal` with the same option).
 
-It runs exactly what the browser runs, `proposal.lint_written` over the file
-set, with L62's vocabulary seeded from the library's facts once at start, but
+It runs exactly what the browser runs, `proposal.lint_written` (and
+`proposal_render.render_files`) over the file set, with L62's vocabulary seeded from the library's facts once at start, but
 against the checkout's whole library, so nothing is fetched. One check at a
 time, in one process, as in the browser.
 
@@ -16,6 +18,7 @@ is that a visitor's files are not sent anywhere, and this is for a live demo
 from the presenter's own build, not a service.
 
     POST /lint   {"files": [{box, path, text}, ...]}  ->  the lintProposal result
+    POST /render {"files": [...], "config": name|null} ->  the renderProposal result (#1949)
     GET  /       {"library": {date, commit}}           a liveness check
 """
 import argparse
@@ -25,7 +28,7 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from portrayal import proposal
+from portrayal import proposal, proposal_render
 from portrayal.proposal_bundle import library_stamp, vocabulary_facts
 
 
@@ -43,6 +46,13 @@ class Checker:
         root = self.work / f"p{self.n}"
         placed = proposal.write(files, root)
         out = proposal.lint_written(placed, [self.library], self.schemas, root, self.facts)
+        return {**out, "library": self.stamp}
+
+    def render(self, files, config=None):
+        # the drawing the browser makes, proposal_render over the set
+        self.n += 1
+        root = self.work / f"p{self.n}"
+        out = proposal_render.render_files(files, [self.library], root, config)
         return {**out, "library": self.stamp}
 
 
@@ -68,15 +78,20 @@ def handler(checker):
             self._send(200, {"library": checker.stamp})
 
         def do_POST(self):
-            if self.path.rstrip("/") != "/lint":
-                return self._send(404, {"error": f"no such route {self.path}; POST /lint"})
+            route = self.path.rstrip("/")
+            if route not in ("/lint", "/render"):
+                return self._send(404, {"error": f"no such route {self.path}; POST /lint or /render"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 files = body["files"]
                 assert isinstance(files, list)
+                config = body.get("config")
+                assert config is None or isinstance(config, str)
             except Exception:
                 return self._send(400, {"error": "send {\"files\": [{box, path, text}, ...]}"})
             try:
+                if route == "/render":
+                    return self._send(200, checker.render(files, config))
                 self._send(200, checker.lint(files))
             except Exception as e:     # a crash is reported, never a clean result
                 self._send(500, {"error": f"{type(e).__name__}: {e}"})
