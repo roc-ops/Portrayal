@@ -1,16 +1,21 @@
-"""A file that fails its schema gets its schema errors and no rule after them.
-
-The rules read the shape the schema promises. Handed `gaps:` as sentences, or
-a `size-confidence` that is one word, they crashed, and the crash took every
-finding of the run with it: on /add the page said "The check could not run"
-over a traceback. Found in the first Copilot round trip (#1952) and #1977.
+"""A rule's crash on a file that failed its schema is swallowed; the schema
+errors are the finding. The rules still run on such a file (L106 explains a
+bare `on:` better than the schema does), but one that crashes no longer takes
+every finding of the run with it: on /add the page said "The check could not
+run" over a traceback. Found in the first proposal round trip (#1952) and
+#1977. A crash on a file that PASSED its schema is a lint bug and still raises.
 """
+import importlib
+import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
 from portrayal import proposal
+
+lint_module = importlib.import_module("portrayal.lint")
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,3 +60,24 @@ def test_a_schema_failure_is_reported_not_crashed_on(box, path, text, where):
     result = lint([{"box": box, "path": path, "text": text}])
     l1 = [p for p in result["problems"] if p["rule"] == "L1"]
     assert any(where in p["message"] for p in l1), result["problems"]
+
+
+def test_a_crash_on_a_schema_valid_file_still_raises(tmp_path, monkeypatch):
+    """The swallow is for schema-rejected files only. Without this, turning
+    the `raise` into a `pass` would pass every other test and hide real lint
+    bugs on the library."""
+    lib = tmp_path / "library"
+    shutil.copytree(ROOT / "library" / "devices" / "juniper" / "ex2300-24t", lib / "devices" / "juniper" / "ex2300-24t")
+
+    def boom(*_a, **_k):
+        raise RuntimeError("planted rule crash")
+
+    monkeypatch.setattr(lint_module, "lint_device_gap_scope", boom)
+    monkeypatch.setattr(sys, "argv", ["lint.py", "--schemas", str(ROOT / "spec" / "schemas"),
+                                      "--library", str(lib)])
+    lint_module.reset_caches()
+    try:
+        with pytest.raises(RuntimeError, match="planted rule crash"):
+            lint_module.main()
+    finally:
+        lint_module.reset_caches()

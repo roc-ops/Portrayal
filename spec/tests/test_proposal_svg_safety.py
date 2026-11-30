@@ -66,6 +66,12 @@ def test_markup_outside_the_allowlist_is_found_on_its_line_and_stripped(name):
     ('<rect width="1" height="1" style="fill:url(http://evil.example/p)"/>', "evil.example"),
     ('<rect width="1" height="1" fill="url(http://evil.example/p#g)"/>', "evil.example"),
     ('<rect width="1" height="1" style="width:expression(alert(1))"/>', "expression"),
+    # CSS function names are case-blind, and image-set() loads with no url() at all (#1975 re-review)
+    ('<rect width="1" height="1" style="mask:URL(https://evil.example/m.png)"/>', "evil.example"),
+    ('<rect width="1" height="1" fill="URL(https://evil.example/p#g)"/>', "evil.example"),
+    ('<rect width="1" height="1" style="mask-image:image-set(\'https://evil.example/m.png\' 1x)"/>', "evil.example"),
+    ('<rect width="1" height="1" style="mask-image:-webkit-image-set(\'https://evil.example/m.png\' 1x)"/>',
+     "evil.example"),
     ('<use xlink:href="data:image/svg+xml,&lt;svg/&gt;" xmlns:xlink="http://www.w3.org/1999/xlink"/>',
      "data:"),
     ('<style>rect{fill:red}</style>', "<style"),
@@ -213,7 +219,9 @@ def drawn_text():
         "text": (yaml_text, {}),
         "fill": (with_device_text("fill: '#e8eaec', for: chassis", "fill: 'url(http://evil.example/p#a)', for: chassis"),
                  {}),
-    }, errors=("fill",))
+        "fill-upper": (with_device_text("fill: '#e8eaec', for: chassis",
+                                        "fill: 'URL(http://evil.example/p#a)', for: chassis"), {}),
+    }, errors=("fill", "fill-upper"))
 
 
 def test_text_from_the_device_reaches_the_drawing_escaped(drawn_text):
@@ -227,6 +235,7 @@ def test_text_from_the_device_reaches_the_drawing_escaped(drawn_text):
 
 def test_a_value_from_the_device_that_loads_from_outside_stops_the_drawing(drawn_text):
     assert "runs or loads from outside" in drawn_text["fill"]["error"]
+    assert "runs or loads from outside" in drawn_text["fill-upper"]["error"]
 
 
 def test_no_library_face_trips_the_render_tripwire():

@@ -63,8 +63,11 @@ XML_ATTRIBUTES = frozenset({"space", "lang"})
 
 DATA = re.compile(r"^data-[a-z0-9-]+$")
 SAME_DOCUMENT = re.compile(r"^#[A-Za-z_][\w.:-]*$")
-URL = re.compile(r"url\(\s*(['\"]?)\s*([^'\")\s]*)")
-BAD_VALUE = ("javascript:", "vbscript:", "expression(", "@import", "\\", "-moz-binding", "behavior:")
+# CSS reads function names in any case: `URL(` loads exactly as `url(` does.
+URL = re.compile(r"url\(\s*(['\"]?)\s*([^'\")\s]*)", re.I)
+# `image-set(` (and `-webkit-image-set(`) loads from a bare string, no url() needed
+BAD_VALUE = ("javascript:", "vbscript:", "expression(", "@import", "\\", "-moz-binding", "behavior:",
+             "image-set(")
 
 HINT = ("a skin is plain shapes and text: remove scripts, event handlers (on...), links, images, "
         "foreignObject, style elements and anything that loads from outside; an href may only "
@@ -233,7 +236,7 @@ def output_faults(text):
                 faults.append(f"{klocal}={v[:60]!r}")
 
     def chars(data):
-        if in_style[0] and re.search(r"@import|expression\(|url\(\s*['\"]?\s*[^#'\"\s]", data, re.I):
+        if in_style[0] and re.search(r"@import|expression\(|image-set\(|url\(\s*['\"]?\s*[^#'\"\s]", data, re.I):
             faults.append("a <style> that loads from outside")
 
     p = expat.ParserCreate(namespace_separator=" ")

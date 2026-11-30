@@ -47,6 +47,10 @@ CASES = {
     "external-use": planted({"t": "use", "a": {"xlink:href": "http://evil.example/x.svg#a"}}),
     "onload-root-attr": planted(attrs={"ONLOAD": "alert(1)", "style": "fill:url(http://evil.example/p)"}),
     "set": planted({"t": "set", "a": {"attributeName": "href", "to": "javascript:alert(1)"}}),
+    # case-blind url(), image-set(), and a presentation attribute that loads (#1975 re-review)
+    "upper-url-style": planted(attrs={"style": "mask:URL(https://evil.example/m.png)"}),
+    "image-set-style": planted(attrs={"style": "mask-image:image-set('https://evil.example/m.png' 1x)"}),
+    "url-fill": planted(attrs={"fill": "URL(https://evil.example/p#a)"}),
 }
 
 

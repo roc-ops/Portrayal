@@ -18,8 +18,9 @@ const DROP = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed', 'h
 
 const flat = v => String(v).replace(/[\s\u0000-\u001f]/g, '').toLowerCase();
 const RUNS = /javascript:|vbscript:/;
-// CSS that loads from outside: an @import, a url() not inside the document, IE's expression()
-const LOADS = /@import|expression\(|url\(\s*(?!['"]?\s*#)/i;
+// CSS that loads from outside: an @import, a url() not inside the document (any case:
+// CSS reads `URL(` too), an image-set() (which loads a bare string), IE's expression()
+const LOADS = /@import|expression\(|image-set\(|url\(\s*(?!['"]?\s*#)/i;
 
 /** Remove from the element tree under `root` (itself included in the
  *  attribute pass) whatever could run or load: the elements in DROP, every
@@ -37,7 +38,8 @@ export function scrubSvg(root) {
         || RUNS.test(v)
         || (local === 'href' && !v.startsWith('#')
             && !(String(el.localName || el.tagName).toLowerCase() === 'image' && v.startsWith('data:image/')))
-        || (local === 'style' && LOADS.test(a.value));
+        // any attribute, not only style: a presentation attribute (`fill`, `mask`) loads too
+        || LOADS.test(a.value);
       if (bad) { el.removeAttribute(a.name); removed++; }
     }
     for (const c of [...(el.children || [])]) {
