@@ -863,6 +863,13 @@ def _rule_order(table):
     return sorted(table, key=lambda c: int(c[1:]))
 
 
+# WHAT `--scoped` DOES NOT RUN: every rule whose scope is the library, which
+# reads every file of a kind to answer, and the lock (L53), which hashes every
+# component the library holds. Read off the catalogue, so a new library-scope
+# rule is skipped, and named as skipped, without a change here.
+SCOPED_SKIPS = _rule_order([c for c, v in RULES.items() if v[0] == "library"] + ["L53"])
+
+
 def rules_text(markdown=False):
     """The catalogue, for a terminal or for docs/lint-rules.md."""
     order = _rule_order(RULES)
@@ -1686,11 +1693,19 @@ def device_dependencies(dev_path, lib_roots):
     if not dev:
         return {Path(dev_path)}
     files = {Path(dev_path)}
-    seen, queue = set(), list(component_refs(dev))
+    queue = list(component_refs(dev))
     # THE KITS IT LISTS, so `--device` lints them and their parts (#906):
     # configs.json carries each one resolved inline (#907).
     queue += [k["ref"] for k in ((dev.get("chassis") or {}).get("kits") or [])
               if isinstance(k, dict) and k.get("ref")]
+    return files | _composed_files(queue, lib_roots)
+
+
+def _composed_files(refs, lib_roots):
+    """The contracts of `refs`, everything they compose, and their skins: the
+    transitive half of `device_dependencies`, which a scoped run also starts
+    from a proposal's own components."""
+    files, seen, queue = set(), set(), list(refs)
     while queue:
         ref = queue.pop()
         if ref in seen:
@@ -15544,6 +15559,18 @@ def main():
     ap.add_argument("--only-root", action="append", default=[], metavar="DIR",
                     help="walk only these --library roots for files to lint; the others "
                          "are searched for the parts a device names (an overlay library)")
+    # A PROPOSAL IS CHECKED AGAINST THE LIBRARY, NOT WITH IT (#1947). The Add a
+    # device page lints one proposed device as an overlay, in the visitor's
+    # browser, and the overlay run above still reads every component in the
+    # library for the lock (L53 hashes all of them) and runs the library-scope
+    # rules. `--scoped` drops those, so what is read beneath the proposal is
+    # only the components its files name and what those compose, found by ref.
+    # Every other rule runs as it does in the overlay run, so the proposal's
+    # own files get the same findings. What is dropped is NAMED in the output
+    # (`SCOPED_SKIPS`): a skipped rule is not a passed one.
+    ap.add_argument("--scoped", action="store_true",
+                    help="with --only-root: skip the library-scope rules and the lock "
+                         "check (L53), which read the whole library, and say so")
     # WARNINGS ARE A PASS BY DEFAULT, AND A CALLER CAN SAY OTHERWISE. The census
     # rules (L24, L40, L68 and the rest) fire on the day they land and are meant
     # to shrink, so a run with warnings exits 0 and the gate stays usable. But
@@ -15619,6 +15646,10 @@ def main():
                 if any(sel in str(f) for sel in args.device):
                     wanted |= device_dependencies(f, args.library)
     walked = args.library
+    if args.scoped and not args.only_root:
+        ap.error("--scoped narrows an overlay run; give the proposal with --only-root")
+    if args.scoped and args.device:
+        ap.error("--scoped and --device are two ways to narrow a run; use one")
     if args.only_root and args.update_baseline:
         ap.error("--update-baseline records the first --library; it cannot be used with --only-root")
     if args.only_root:
@@ -15824,7 +15855,7 @@ def main():
     # L53 IS LIBRARY-WIDE and compares against the per-device locks, so a
     # --device run cannot do it: `devicelock.check` walks every device, and a
     # partial check would report the unexamined ones as unchanged.
-    if not args.device:
+    if not args.device and not args.scoped:
         lint_library_comparable_facts([Path(r) for r in walked], matrix)
         lint_library_aliases(matrix)
         lint_library_listings(walked)
@@ -15857,6 +15888,17 @@ def main():
         print(f"LINT: {len(matrix)} device(s) matching {args.device} - "
               "PARTIAL RUN, portfolio matrix and cross-device checks skipped. "
               "Run without --device before committing")
+    elif args.scoped:
+        print_matrix(matrix, schemas)
+        reached = set()
+        for f, _d in matrix:
+            reached |= device_dependencies(f, args.library)
+        for f, d_ in comp_matrix:
+            reached |= {f} | _composed_files(drawn_refs(d_), args.library)
+        reached = {p for p in reached if p.name == "contract.yaml"}
+        print(f"LINT: SCOPED RUN over {', '.join(args.only_root)} - "
+              f"{_count(len(reached), 'component')} named or composed; "
+              f"skipped, not passed: {' '.join(SCOPED_SKIPS)}")
     else:
         print_matrix(matrix, schemas)
 
