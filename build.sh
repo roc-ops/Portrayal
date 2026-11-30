@@ -201,6 +201,11 @@ pids+=("$!")
 python3 spec/tools/portrayal/lint.py --list-rules --json --out "$OUT/lint-rules.json" &
 pids+=("$!")
 for pid in "${pids[@]}"; do wait "$pid"; done
+# THE TWO PROMPTS OF ADD A DEVICE (#1952) read components.json, vendors.json,
+# standards.json and the bundle's library.json, so they run after all four exist:
+# proposal/prompt-1.txt and proposal/prompts.json, from the library and the
+# modelling guide, never kept by hand.
+python3 spec/tools/portrayal/proposal_prompts.py --dist "$OUT"
 # THE RACK CATALOGUE reads devices.json and the compiled faces, so it runs
 # after both exist: rack.json, which the kit's rack/catalog.js loads.
 python3 spec/tools/portrayal/rack_index.py --dist "$OUT"

@@ -139,3 +139,7 @@ export async function lintProposal(files, options = {}) {
 // index, no Python; it lives in its own module. The parts list format and the
 // parts answer shape are documented there.
 export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary, GROUPS, SHARED_NAMESPACES } from './proposal-parts.js';
+
+// THE PROMPTS (#1952): prompt 1 is written by the build; prompt 2 is assembled
+// from a parts answer, in plain JavaScript, in its own module.
+export { promptTwo, loadPrompts } from './proposal-prompts.js';

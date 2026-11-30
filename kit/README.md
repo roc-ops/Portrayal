@@ -142,7 +142,7 @@ shell, the viewer and the rack view.
 | `omnigraffle.js` | OmniGraffle: a `.gstencil` with a named, magnetised shape per port, or one live drawing as a stencil (`toGraffle`) |
 | `ears2d.js` | generic rack ears over a published face in 2D (`drawEars`, `clearEars`), from the plan the 3D viewer builds (`earPlan`); see [Rack ears](#rack-ears) |
 | `housing.js` | a box that opens in two halves (`chassis.halves`): the open state as numbers (`housingPlan`, `bayPlates`), what a page or an agent is told (`describeHalves`, `openViewOf`, `viewFor`), no three.js and no DOM. `createViewer(el, {housing: 'open'})` or `viewer.setHousing('open')` draws it; closed is the default and the only state of a box with no halves |
-| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `warmUp`), and a parts list sorted against the published index (`partsCheck`); see [Checking a proposal](#checking-a-proposal). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, and `proposal-parts.js` its parts check, not exported on their own |
+| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `warmUp`), a parts list sorted against the published index (`partsCheck`), and prompt 2 assembled from a parts answer (`promptTwo`, `loadPrompts`); see [Checking a proposal](#checking-a-proposal). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, `proposal-parts.js` its parts check and `proposal-prompts.js` its prompts, not exported on their own |
 | `positions.js` | the Explorer's control for a part that slides (`positionControl`): a slider over the range, a button for each named stop and a reset, written through the shell's `setFields`; see [A part that slides](#a-part-that-slides) |
 
 Plain ES modules. No bundler, no build step.
@@ -2251,6 +2251,40 @@ registry's `pitch` and `rowPitch`; one that says neither gets both forms and
 listed in `unknownVendors` and does not. The list format and every field are
 documented at the top of `proposal-parts.js`. `{library: {components, vendors,
 standards}}` in place of `distUrl` checks against data already loaded.
+
+### The two prompts
+
+A visitor with only a general chat assistant takes part through two prompts.
+**Prompt 1** asks the assistant for a parts list in the format above. The build
+writes it from the library and the modelling guide, never by hand:
+`dist/proposal/prompt-1.txt`, and the same text as `one` in
+`dist/proposal/prompts.json` (`spec/tools/portrayal/proposal_prompts.py`). It
+lists the port standards the library has parts for and names no component the
+library lacks.
+
+**Prompt 2** is assembled from the parts answer:
+
+```js
+import { partsCheck, loadPrompts, promptTwo } from '@portrayal/kit/proposal';
+
+const prompts = await loadPrompts({ bundleUrl: '/dist/proposal/' });  // {format, library, one, two}
+const answer = await partsCheck(pasted, { distUrl: '/dist/' });
+const text = promptTwo(answer, prompts);   // synchronous, plain JavaScript
+```
+
+It carries every reference in the answer and no other, the device-writing
+rules, the port-block rule (a run of 8 or more identical ports goes in a
+`layout.yaml`), the six-face rule, and asks for each file as its own code block
+after a heading line `### <box> box: <path>`, where box is one of
+`lintProposal`'s boxes and path is where `lintProposal` reads the file:
+
+```
+### layout box: cisco/n9k-c93180yc-fx3/layout.yaml
+### component box: cisco/nxa-pac-3000w-hv/v1/contract.yaml
+### skin box: cisco/nxa-pac-3000w-hv/v1/skins/default.svg (optional)
+```
+
+Each prompt stays under 8,000 characters for the test fixtures.
 
 ## three.js
 
