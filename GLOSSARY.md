@@ -57,3 +57,13 @@ _Avoid_: preflight (already names the pre-PR gate), readiness check
 **Parts answer**:
 What the parts check returns for the assistant: the exact component references to use, the ganged or single form of each port line, and the new vendor components to write.
 _Avoid_: resolved parts, BOM
+
+### Using proposals on the site
+
+**Proposal overlay**:
+The proposals held in one visitor's browser, read by the site's tools as a **fallback root** under the public library. The library beats it on a shared ref (ADR 0002); a real overlay library clashes instead.
+_Avoid_: local library, private overlay (that is an overlay library)
+
+**Rack package**:
+A zip of a rack file plus the source files of every proposal the rack uses. Opening one loads its proposals into the browser's proposal overlay.
+_Avoid_: rack bundle, project file

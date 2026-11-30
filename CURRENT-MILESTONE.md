@@ -32,6 +32,7 @@ Each goal says what it adds to the **kit** (the mechanics any tool can call) or 
    - Needed on Wednesday: both prompts, the parts check, the device box, lint, the drawings, 3D and copying errors back. After the session: the vendor component boxes and skins, download and request, and splitting the components index by namespace.
    - First: a timed prototype, #1956 (under 10 s first check, under 3 s re-check). If it misses, the session runs the same kit against a local server.
    - The session runs from a local build. Publishing to portrayal.dev follows through the normal PRs.
+   - Then, ideally before Wednesday, after the work above: proposals usable across the site. A proposal is held in the browser as a proposal overlay, Rack Builder and the other tools load it, and a **rack package** carries a rack with its proposals. When a proposal's device lands in the library, the library wins (ADR 0002).
 4. **Recipe pack v1**, sent to attendees afterwards. Each recipe gives the job, the website steps, and the prompt for an assistant. Everything in it works today.
    - Draw a rack for documentation.
    - Mark the ports a MOP touches.
