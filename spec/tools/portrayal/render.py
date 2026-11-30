@@ -364,9 +364,35 @@ def _css_safe(st):
     values = [st.get("color"), obj.get("color"), obj.get("rate")]
     values += [p.get("color") for p in (obj.get("phases") or ()) if isinstance(p, dict)]
     for v in values:
-        if isinstance(v, str) and _CSS_BREAKS & set(v):
+        if v is None or isinstance(v, (int, float)) and not isinstance(v, bool):
+            continue
+        # a list or a mapping used to crash further on (unhashable), a 500 on the server
+        if not isinstance(v, str):
+            raise ValueError(f"state colour or rate {v!r:.60} is not a single value")
+        if _CSS_BREAKS & set(v):
             raise ValueError(f"state colour or rate {v[:60]!r} holds a character that would end the CSS "
                              f"it is written into")
+
+
+# THE NAMES A STATE RULE IS BUILT FROM. A state's name, a lamp segment, an
+# instance id and a component ref are written into CSS SELECTORS (`#{id}.state-
+# {name}`, `[data-seg='{s}']`, `g[data-ref^='{ns}/{name}@']`), and a selector is
+# where `a,body{display:none}b` turns one rule into a rule for the whole page
+# (#1975 review). The schema's segment pattern already says what each may be;
+# render does not wait for lint, so it holds them to it here.
+_CSS_NAME = {
+    "state": re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z"),
+    "segment": re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z"),
+    "id": re.compile(r"[A-Za-z0-9_-]+\Z"),
+    "ref": re.compile(r"[a-z0-9-]+/[a-z0-9-]+\Z"),
+}
+
+
+def _css_name(kind, value):
+    if not isinstance(value, str) or not _CSS_NAME[kind].match(value):
+        raise ValueError(f"a {kind} name {str(value)[:60]!r} goes into the face's CSS and may only be "
+                         f"lower-case letters, digits and hyphens")
+    return value
 
 
 def state_style(st, vocabulary=()):
@@ -489,8 +515,8 @@ def state_rule(sel_color, sel_anim, color, alt, mode, segments=None,
                 f"{period:g}s linear infinite; }}")
     if segments:
         lit, vocabulary = segments
-        on = " ,".join(f"{sel_color} [data-seg='{s}']" for s in lit)
-        off = " ,".join(f"{sel_color} [data-seg='{s}']"
+        on = " ,".join(f"{sel_color} [data-seg='{_css_name('segment', s)}']" for s in lit)
+        off = " ,".join(f"{sel_color} [data-seg='{_css_name('segment', s)}']"
                         for s in vocabulary if s not in lit)
         if on:
             out += f"\n    {on} {{ opacity: 1; }}"
@@ -5017,7 +5043,7 @@ def render_view(device, view_name, view, lib, include=(), config_name="default",
     if palette or inst_palette:
         kf_name = seq_css_name
         extra = "".join(
-            state_rule(f"g[data-ref^='{comp}@'] .state-{name}",
+            state_rule(f"g[data-ref^='{_css_name('ref', comp)}@'] .state-{_css_name('state', name)}",
                        f"g[data-ref^='{comp}@'] .state-{name}", *style,
                        seq_name=kf_name(comp, name))
             for (comp, name), style in sorted(palette.items()))
@@ -5030,7 +5056,9 @@ def render_view(device, view_name, view, lib, include=(), config_name="default",
         # would blink the bezel along with the lamp, so it is aimed at the lamps.
         def sels(ids, name):
             color, anim = [], []
+            _css_name("state", name)
             for i, is_lamp in ids:
+                _css_name("id", i)
                 color.append(f"#{i}.state-{name}" if is_lamp
                              else f"#{i}.state-{name}, #{i} .state-{name}")
                 anim.append(f"#{i}.state-{name}" if is_lamp

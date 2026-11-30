@@ -29,6 +29,63 @@ const LIVE_NS = new Set(['http://www.w3.org/1999/xhtml', 'http://www.w3.org/1998
 // attributes that load whatever element carries them
 const LOADING = new Set(['src', 'srcset', 'poster', 'background', 'action', 'formaction', 'data', 'ping']);
 
+// WHAT A FACE'S <style> MAY SAY: the shape render writes, as proposal_svg.py's
+// style_fault holds it. A <style> in an inline SVG styles the whole page, and
+// classes and ids share the page's namespace, so `body{display:none}` or
+// `.warning{display:none}` loads nothing and still hides the page around the
+// drawing (#1975 review). Every library face fits this.
+const KEYFRAME_STEP = /^(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%))*$/;
+const PAGE_WIDE = /(^|[^\w-])(html|body|head|:root)(?![\w-])/i;
+const OWN_CLASS = /^(state-[\w-]+|portrayal-highlight|portrayal-dim)$/;
+const NOT = /:not\([^()]*\)/g;
+
+function selectorFault(sel) {
+  const bare = sel.replace(/\[[^\]]*\]/g, '[]');
+  const outside = bare.replace(NOT, '');
+  if (!sel || !/[#.[]/.test(outside) || PAGE_WIDE.test(sel) || /:(?!not\()/.test(bare)) return true;
+  if ([...bare.matchAll(/\.([\w-]+)/g)].some(m => !OWN_CLASS.test(m[1]))) return true;
+  if ([...sel.matchAll(/\[\s*([\w-]+)/g)].some(m => !m[1].startsWith('data-'))) return true;
+  if ([...bare.matchAll(/(?:^|[\s>+~,(])([a-zA-Z][\w-]*)/g)].some(m => m[1] !== 'g')) return true;
+  return !/\.(state-[\w-]+|portrayal-highlight|portrayal-dim)|\[\s*data-/.test(sel.replace(NOT, ''));
+}
+
+/** True when a <style>'s text could reach past its own drawing. */
+export function styleFault(text) {
+  const css = String(text || '').replace(/\/\*[\s\S]*?\*\//g, '').replace('<![CDATA[', '').replace(']]>', '');
+  const n = css.length;
+  let i = 0;
+  const block = j => {
+    const k = css.indexOf('}', j + 1);
+    return k < 0 || css.slice(j + 1, k).includes('{') ? -1 : k;
+  };
+  const ws = j => { while (j < n && ' \t\r\n;'.includes(css[j])) j++; return j; };
+  for (;;) {
+    i = ws(i);
+    if (i >= n) return false;
+    const o = css.indexOf('{', i);
+    if (o < 0) return true;
+    const head = css.slice(i, o).trim();
+    if (head.startsWith('@')) {
+      if (!/^@keyframes\s+[\w-]+$/.test(head)) return true;
+      let j = o + 1;
+      for (;;) {
+        j = ws(j);
+        if (j < n && css[j] === '}') { i = j + 1; break; }
+        const so = css.indexOf('{', j);
+        if (so < 0 || !KEYFRAME_STEP.test(css.slice(j, so).trim())) return true;
+        const k = block(so);
+        if (k < 0) return true;
+        j = k + 1;
+      }
+      continue;
+    }
+    const k = block(o);
+    if (k < 0) return true;
+    if (head.split(',').some(s => selectorFault(s.trim()))) return true;
+    i = k + 1;
+  }
+}
+
 /** Remove from the element tree under `root` (itself included in the
  *  attribute pass) whatever could run or load: the elements in DROP, every
  *  `on*` attribute, an href that is not `#id` (or a `data:image/` on an
@@ -58,7 +115,9 @@ export function scrubSvg(root) {
     for (const c of [...(el.children || [])]) {
       const tag = String(c.localName || c.tagName || '').toLowerCase();
       if (DROP.has(tag) || LIVE_NS.has(c.namespaceURI)) { c.remove(); removed++; continue; }
-      if (tag === 'style' && LOADS.test(c.textContent || '')) { c.textContent = ''; removed++; }
+      if (tag === 'style' && (LOADS.test(c.textContent || '') || styleFault(c.textContent))) {
+        c.textContent = ''; removed++;
+      }
       walk(c);
     }
   };

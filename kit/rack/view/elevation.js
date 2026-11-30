@@ -21,6 +21,7 @@ import {isRackMount} from '../export-data.js';
 import {isQuarter, itemBox, itemsWithU} from '../fit.js';
 import {faceOfAt, sideOfAt, STANDOFF, zeroUEntries} from '../zero-u.js';
 import {createView} from './view.js';
+import {scrubSvg} from '../../svg-inert.js';
 
 // Which of the device's own panels faces `pane`. On its own face that is its
 // front, unless it is turned; on the other face, the reverse.
@@ -354,6 +355,7 @@ export async function drawElevation({document: domDoc, distAt, surface = rackSur
     let w = z.w || 0, h = z.h || 0, gz;
     if (face) {
       const root = new win.DOMParser().parseFromString(face.text, 'image/svg+xml').documentElement;
+      scrubSvg(root);   // a face goes into the page: scrubbed, as every face read is (#1975)
       const vb = (root.getAttribute('viewBox') || '').split(/\s+/).map(Number);
       w = parseFloat(root.getAttribute('width')) || vb[2] || w;
       h = parseFloat(root.getAttribute('height')) || vb[3] || h;
@@ -454,6 +456,7 @@ export async function drawElevation({document: domDoc, distAt, surface = rackSur
       continue;
     }
     const root = new win.DOMParser().parseFromString(face.text, 'image/svg+xml').documentElement;
+    scrubSvg(root);   // a face goes into the page: scrubbed, as every face read is (#1975)
     const vb = (root.getAttribute('viewBox') || '').split(/\s+/).map(Number);
     const w = parseFloat(root.getAttribute('width')) || vb[2];
     const h = parseFloat(root.getAttribute('height')) || vb[3];

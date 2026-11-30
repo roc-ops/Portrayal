@@ -14,6 +14,8 @@ renderProposal through the kit (the page's path), and the presenter's server
 (the same answers).
 """
 import glob
+import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -326,3 +328,80 @@ def test_a_state_colour_that_would_end_its_css_is_refused(value):
     with pytest.raises(ValueError, match="would end the CSS"):
         render.state_style({"color": "#2c5", "behavior": {"mode": "blink", "color": value}})
     assert render.state_style({"color": "#22c55e"}) is not None
+
+
+STYLE_CASES = {
+    # what render writes, kept
+    "#sys.state-ok, #sys .state-ok { --led-color: #22c55e; }": None,
+    "g[data-ref^='acme/psu@'] .state-ok [data-seg='a'] { fill: red; }": None,
+    "[data-path] { cursor: pointer; }": None,
+    ".portrayal-dim { opacity: .3 }": None,
+    "@keyframes k { 0% { opacity: 1 } 50% { opacity: 0 } }": None,
+    # what reaches past the drawing, refused (#1975 fifth review)
+    "#sys.state-a,body{display:none}b, #sys .state-a { --led-color: #f00; }": "reaches past",
+    ".warning { display: none }": "reaches past",
+    "#header { display: none }": "reaches past",
+    "*:has(.state-x) { display: none }": "reaches past",
+    "div.state-x { display: none }": "reaches past",
+    "[style] { display: none }": "reaches past",
+    "@media all { #a.state-x { fill: red } }": "at-rule",
+    ".state-a { x: y } .state-b { x: { y } }": "block inside",
+}
+
+
+@pytest.mark.parametrize("css", sorted(STYLE_CASES))
+def test_a_face_style_is_held_to_the_shape_render_writes(css):
+    want = STYLE_CASES[css]
+    got = proposal_svg.style_fault(css)
+    assert (got is None) if want is None else (got and want in got), (css, got)
+
+
+def test_svg_inert_holds_a_style_to_the_same_shape():
+    """The kit's second wall answers as the tripwire does, case for case."""
+    script = ("import { styleFault } from './kit/svg-inert.js';"
+              "const cases = JSON.parse(process.argv[1]);"
+              "console.log(JSON.stringify(cases.map(c => styleFault(c))));")
+    cases = sorted(STYLE_CASES)
+    p = subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(cases)],
+                       capture_output=True, text=True, cwd=ROOT, timeout=60)
+    assert p.returncode == 0, p.stderr[-2000:]
+    assert json.loads(p.stdout) == [STYLE_CASES[c] is not None for c in cases]
+
+
+@pytest.mark.parametrize("kind,value", [
+    ("state", "a,body{display:none}b"), ("segment", "a'],body{x:y}[x='"), ("id", "a,body"), ("ref", "a/b'],body{x:y}"),
+])
+def test_a_name_render_writes_into_css_must_be_a_plain_name(kind, value):
+    from portrayal import render
+    with pytest.raises(ValueError, match="goes into the face's CSS"):
+        render._css_name(kind, value)
+
+
+def test_a_list_for_a_state_colour_is_refused_not_crashed_on():
+    from portrayal import render
+    with pytest.raises(ValueError, match="not a single value"):
+        render.state_style({"color": ["#f00"]})
+
+
+def test_a_placeholder_skin_quotes_the_proposals_element_ids():
+    """The placeholder is drawn after the skin allowlist has run, so an element
+    key carrying markup must not become markup (#1975 fifth review)."""
+    from portrayal.proposal_components import placeholder_skin
+    key = 'x"/><style>body{display:none}</style><rect id="y'
+    svg = placeholder_skin({"size": {"w": 10, "h": 5}, "elements": {key: {"at": [1, 1], "size": [1, 1]}}})
+    assert "<style>" not in svg
+    assert proposal_svg.output_faults(svg) == []
+
+
+def test_a_state_name_that_would_widen_its_css_rule_stops_the_drawing(tmp_path):
+    """The fifth review's repro, end to end: a state named `a,body{display:none}b`
+    on a placed lamp put `body{display:none}` into the face's <style>."""
+    from portrayal import proposal_render
+    old = "{id: sys, ref: common/led-dot@1, at: [424.0, 20.0], for: chassis,"
+    new = ("{id: sys, ref: common/led-dot@1, at: [424.0, 20.0], for: chassis, "
+           "states: [{name: 'a,body{display:none}b', color: '#f00'}],")
+    files = with_device_text(old, new)
+    assert files != with_skin(), "the fixture's sys placement moved"
+    with pytest.raises(Exception, match="goes into the face's CSS|reaches past"):
+        proposal_render.render_files(files, [str(ROOT / "library")], tmp_path / "proposal",
+                                     schemas=str(ROOT / "spec" / "schemas"))

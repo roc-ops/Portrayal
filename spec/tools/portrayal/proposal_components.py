@@ -30,6 +30,7 @@ The rules (`shared`, `library-has`, `unsafe-svg`) are the kit's own, like
 `expand`: lint has no opinion on what a proposal may bring.
 """
 import re
+from xml.sax.saxutils import quoteattr
 from pathlib import Path
 
 import yaml
@@ -171,7 +172,9 @@ def placeholder_skin(spec):
         if len(at) < 2 or len(sz) < 2:
             continue
         led = ' fill="var(--led-color, none)"' if el.get("class") == "led" else ' fill="none"'
-        out.append(f'  <rect id="{eid}" x="{_float_or(at[0]):g}" y="{_float_or(at[1]):g}" width="{_float_or(sz[0]):g}" '
+        # quoted as an attribute: the key is the proposal's own text, and this
+        # SVG is made after the skin allowlist has run (#1975 review)
+        out.append(f'  <rect id={quoteattr(str(eid))} x="{_float_or(at[0]):g}" y="{_float_or(at[1]):g}" width="{_float_or(sz[0]):g}" '
                    f'height="{_float_or(sz[1]):g}"{led} stroke="{ink}" stroke-width="{sw / 2:g}"/>')
     out += _label(spec, w, h, ink)
     out.append("</svg>")

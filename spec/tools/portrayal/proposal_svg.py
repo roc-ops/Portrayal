@@ -216,6 +216,78 @@ NEVER = frozenset("script foreignObject iframe object embed a image set animate 
                   "animateTransform animateColor discard handler listener".split())
 
 
+# WHAT A FACE'S <style> MAY SAY. A <style> in an inline SVG styles the whole
+# page it sits in, and class names and ids share the page's namespace: a rule
+# that loads nothing (`body{display:none}`, `.warning{display:none}`) still
+# hides what the page says around the drawing (#1975 review). So the CSS of a
+# face is held to the shape render writes: rules whose selectors are anchored
+# on its own classes (`state-*`, the kit's highlight and dim) and `data-*`
+# attributes, ids, `g`, `:not()` and @keyframes. Every library face fits.
+KEYFRAME_STEP = re.compile(r"(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%))*\Z")
+PAGE_WIDE = re.compile(r"(?<![\w-])(html|body|head|:root)(?![\w-])", re.I)
+ANCHOR = re.compile(r"[#.\[]")
+OWN_CLASS = re.compile(r"(state-[\w-]+|portrayal-highlight|portrayal-dim)\Z")
+TYPE = re.compile(r"(?:^|[\s>+~,(])([a-zA-Z][\w-]*)")
+
+
+def style_fault(css):
+    """Why a <style>'s text could reach past its own drawing, or None."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S).replace("<![CDATA[", "").replace("]]>", "")
+    i, n = 0, len(css)
+
+    def block(j):
+        """End of the {...} that opens at css[j], with nothing nested in it."""
+        k = css.find("}", j + 1)
+        if k < 0 or "{" in css[j + 1:k]:
+            return None
+        return k
+
+    while True:
+        while i < n and css[i] in " \t\r\n;":
+            i += 1
+        if i >= n:
+            return None
+        o = css.find("{", i)
+        if o < 0:
+            return "text outside any rule"
+        head = css[i:o].strip()
+        if head.startswith("@"):
+            if not re.match(r"@keyframes\s+[\w-]+\Z", head):
+                return f"an at-rule other than @keyframes ({head[:40]!r})"
+            j = o + 1
+            while True:
+                while j < n and css[j] in " \t\r\n;":
+                    j += 1
+                if j < n and css[j] == "}":
+                    i = j + 1
+                    break
+                so = css.find("{", j)
+                if so < 0 or not KEYFRAME_STEP.match(css[j:so].strip()):
+                    return "a keyframe step that is not from, to or a percentage"
+                k = block(so)
+                if k is None:
+                    return "a rule with a block inside its block"
+                j = k + 1
+            continue
+        k = block(o)
+        if k is None:
+            return "a rule with a block inside its block"
+        for sel in head.split(","):
+            sel = sel.strip()
+            bare = re.sub(r"\[[^\]]*\]", "[]", sel)   # attribute values say nothing about reach
+            outside = re.sub(r":not\([^()]*\)", "", bare)
+            if (not sel or not ANCHOR.search(outside) or PAGE_WIDE.search(sel)
+                    or re.search(r":(?!not\()", bare)
+                    or any(not OWN_CLASS.match(c) for c in re.findall(r"\.([\w-]+)", bare))
+                    or any(not a.startswith("data-") for a in re.findall(r"\[\s*([\w-]+)", sel))
+                    or any(t != "g" for t in TYPE.findall(bare))
+                    # ids share the page's namespace too: a rule must also name one
+                    # of render's own classes or a data-* attribute
+                    or not re.search(r"\.(state-[\w-]+|portrayal-highlight|portrayal-dim)|\[\s*data-", re.sub(r":not\([^()]*\)", "", sel))):
+                return f"a selector that reaches past the drawing ({sel[:40]!r})"
+        i = k + 1
+
+
 def output_faults(text):
     """What in a rendered face (or any SVG of the overlay build) could run or
     load: a NEVER element, an `on*` attribute, an href that is not `#id`, a
@@ -265,6 +337,8 @@ def output_faults(text):
         if "\\" in css or re.search(r"@import|expression\(|image-set\(|\b(?:src|image|cross-fade|element)\(|"
                                      r"url\(\s*['\"]?\s*[^#'\"\s]", css, re.I):
             faults.append("a <style> that loads from outside")
+        elif (why := style_fault(css)):
+            faults.append(f"a <style> with {why}")
 
     p = expat.ParserCreate(namespace_separator=" ")
     p.StartElementHandler = start
