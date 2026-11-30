@@ -707,8 +707,6 @@ def test_a_mutated_body_role_breaks_the_ruling(world, roles, tmp_path, label, ol
     assert src.count(old) == 1, f"{label}: the anchor is not in relief.js exactly once"
     mutant = tmp_path / "relief.js"
     mutant.write_text(src.replace(old, new))
-    # swap.js imports svg-inert.js beside it (#1975), so the mutant needs it too
-    shutil.copy(SWAP_SIBLING, tmp_path)
     shutil.copy(RELIEF.parent / "fields.js", tmp_path / "fields.js")   # relief.js imports it
     shutil.copy(RELIEF.parent / "states.js", tmp_path / "states.js")   # and this
     shutil.copy(RELIEF.parent / "displays.js", tmp_path / "displays.js")
@@ -1074,8 +1072,6 @@ def test_a_mutated_wall_reading_is_caught(walled, planned, tmp_path, label, old,
     assert src.count(old) == 1, f"{label}: the anchor is not in relief.js exactly once"
     mutant = tmp_path / "relief.js"
     mutant.write_text(src.replace(old, new))
-    # swap.js imports svg-inert.js beside it (#1975), so the mutant needs it too
-    shutil.copy(SWAP_SIBLING, tmp_path)
     shutil.copy(RELIEF.parent / "fields.js", tmp_path / "fields.js")
     shutil.copy(RELIEF.parent / "states.js", tmp_path / "states.js")
     shutil.copy(RELIEF.parent / "displays.js", tmp_path / "displays.js")
