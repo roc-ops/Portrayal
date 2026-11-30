@@ -80,6 +80,10 @@ def errors(r):
     return [p for p in r["problems"] if p["severity"] == "error"]
 
 
+# HEAVY, EVERY TEST THAT READS IT: one Node process boots Pyodide (about 2.5 s) and
+# lints four proposals, 4.6 s alone and 6.0 s in a full run, paid again on each
+# worker that runs one of its tests. The screening is the kit's: no lint rule or
+# Python-only fixture answers what the browser path hands back.
 @pytest.fixture(scope="module")
 def linted():
     return lint_js.run({"skin": with_skin(), "no-skin": without_skin(),
@@ -94,12 +98,14 @@ def drawn():
 
 # ---- a new vendor PSU, with its skin and without ------------------------------
 
+@pytest.mark.heavy
 def test_a_new_vendor_psu_with_its_skin_lints_clean(linted):
     r = linted["skin"]
     assert errors(r) == []
     assert not [p for p in r["problems"] if p["path"] == CONTRACT_PATH and p["rule"] != "L55"], r["problems"]
 
 
+@pytest.mark.heavy
 def test_a_new_vendor_psu_with_no_skin_lints_clean_and_is_told_it_has_no_skin_yet(linted):
     """The contract is linted; the missing skin is not L3 (the skin box is
     optional) but one warning on the contract's box saying it is drawn as its
@@ -115,6 +121,7 @@ def test_a_new_vendor_psu_with_no_skin_lints_clean_and_is_told_it_has_no_skin_ye
     assert p["line"] == (FIXTURE / CONTRACT_PATH).read_text().splitlines().index("skins: [default]") + 1
 
 
+@pytest.mark.heavy
 def test_the_contract_is_linted_with_the_component_rules(linted, tmp_path):
     """A fault in the pasted contract comes back on the contract's box: the
     rules run over it, not only over the device."""
@@ -141,6 +148,7 @@ def test_a_new_vendor_psu_with_no_skin_is_drawn_as_its_outline_labelled_no_skin_
 
 # ---- a shared namespace is refused --------------------------------------------
 
+@pytest.mark.heavy
 def test_a_file_in_a_shared_namespace_is_refused_with_an_explanation(linted):
     r = linted["shared"]
     refused = [p for p in r["problems"] if p["rule"] == "shared"]
@@ -164,6 +172,7 @@ def test_a_refused_file_does_not_stop_the_drawing(drawn):
 
 # ---- the library wins over a proposal with the same ref (ADR 0002) ------------
 
+@pytest.mark.heavy
 def test_a_part_the_library_has_is_set_aside_and_the_visitor_is_told(linted):
     r = linted["library-has"]
     told = [p for p in r["problems"] if p["rule"] == "library-has"]

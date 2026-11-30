@@ -90,6 +90,10 @@ BAD_LONGHAND_REF = LAYOUT_TEXT.replace("ref: std/rj45@2,", "ref: std/no-such-par
 NO_COUNT = LAYOUT_TEXT.replace("          count: 24\n", "", 1)
 
 
+# HEAVY, EVERY TEST THAT READS IT: one Node process boots Pyodide (about 2.5 s) and
+# lints four layouts, 5.0 s alone and 6.4 s in a full run, paid again on each
+# worker that runs one of its tests. The layout box is the kit's: no lint rule
+# or Python-only fixture answers what the browser path hands back.
 @pytest.fixture(scope="module")
 def linted():
     return run({name: {"call": "lintProposal", "files": layout(text)} for name, text in {
@@ -97,6 +101,7 @@ def linted():
         "no-count": NO_COUNT}.items()})
 
 
+@pytest.mark.heavy
 def test_a_layout_lints_as_the_device_it_becomes(linted):
     r = linted["clean"]
     assert [p for p in r["problems"] if p["severity"] == "error"] == [], r["problems"]
@@ -107,6 +112,7 @@ def test_a_layout_lints_as_the_device_it_becomes(linted):
     assert all(p["box"] == "layout" for p in r["problems"]), r["problems"]
 
 
+@pytest.mark.heavy
 def test_a_finding_on_a_placement_a_block_made_points_at_the_block(linted):
     l5 = [p for p in linted["block-ref"]["problems"] if p["rule"] == "L5"]
     assert l5, linted["block-ref"]["problems"]
@@ -118,6 +124,7 @@ def test_a_finding_on_a_placement_a_block_made_points_at_the_block(linted):
         assert isinstance(p["expanded"]["line"], int)
 
 
+@pytest.mark.heavy
 def test_a_finding_on_a_longhand_placement_points_at_its_own_line(linted):
     l5 = [p for p in linted["longhand-ref"]["problems"] if p["rule"] == "L5"]
     assert l5, linted["longhand-ref"]["problems"]
@@ -125,6 +132,7 @@ def test_a_finding_on_a_longhand_placement_points_at_its_own_line(linted):
     assert l5[0]["line"] == line_of(BAD_LONGHAND_REF, "std/no-such-part@7")
 
 
+@pytest.mark.heavy
 def test_a_layout_that_does_not_expand_is_an_error_against_the_layout_box(linted, tmp_path):
     errs = [p for p in linted["no-count"]["problems"] if p["rule"] == "expand"]
     assert len(errs) == 1, linted["no-count"]["problems"]
@@ -141,6 +149,7 @@ def test_a_layout_that_does_not_expand_is_an_error_against_the_layout_box(linted
     assert [q["rule"] for q in r["problems"]] == ["expand"]
 
 
+@pytest.mark.heavy
 def test_a_finding_that_names_an_id_points_at_that_id_in_both_files(linted):
     """L39 says `port mgmt has no cutout`: the id is a bare word, and both the
     layout's longhand line and the expanded line hold it."""
@@ -150,6 +159,7 @@ def test_a_finding_that_names_an_id_points_at_that_id_in_both_files(linted):
     assert isinstance(l39[0]["expanded"]["line"], int)
 
 
+@pytest.mark.heavy
 def test_the_expanded_line_of_a_block_placement_is_its_own(linted, tmp_path):
     expanded = expand_cli(tmp_path, BAD_BLOCK_REF)
     p = next(q for q in linted["block-ref"]["problems"] if q["rule"] == "L5" and "(port-7)" in q["message"])
