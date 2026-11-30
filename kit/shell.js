@@ -1200,7 +1200,7 @@ export function createShell(opts = {}) {
       const opts = ['<option value="">— open —</option>']
         .concat(bay.accepts.map(a => {
           const why = a === cur ? null : spanWhy(bay.id, a, spanCtx);
-          return `<option value="${a}"${a === cur ? ' selected' : ''}${why ? ` disabled title="${esc(why)}"` : ''}>${a}</option>`;
+          return `<option value="${esc(a)}"${a === cur ? ' selected' : ''}${why ? ` disabled title="${esc(why)}"` : ''}>${esc(a)}</option>`;
         }));
       if (by) {
         const card = spanCtx.holds(by);
@@ -1802,8 +1802,8 @@ export function createShell(opts = {}) {
       fetch: async view => {
         const r = await fetchDist(distAt(faceFile(state.meta, state.cfg, view)));
         if (!r.ok) return null;
-        const doc = new DOMParser().parseFromString(await r.text(), 'image/svg+xml');
-        return document.importNode(doc.documentElement, true);
+        // through svg-inert: importNode alone fires an <image onerror> (#1975 review)
+        return inertSvg(await r.text());
       },
       delta: swapDelta,
       // the mounted face may have arrived for this view while it loaded

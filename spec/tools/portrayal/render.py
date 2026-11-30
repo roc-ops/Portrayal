@@ -350,6 +350,25 @@ def bay_size(bay):
 MAX_BAY_DEPTH = 3
 
 
+# WHAT A STATE MAY PUT IN A <style>. Its colours and rate are written into the
+# face's CSS as given (`--led-color: {color};`), and a <style> in an inline SVG
+# styles the whole page: `color: '#2c5; } body { display: none } x {'` from a
+# pasted proposal hid the page around it (#1975 review). Render does not wait
+# for lint, so it refuses the characters that end a declaration or a rule.
+_CSS_BREAKS = set(";{}<>\\\n\r@")
+
+
+def _css_safe(st):
+    beh = st.get("behavior")
+    obj = beh if isinstance(beh, dict) else {}
+    values = [st.get("color"), obj.get("color"), obj.get("rate")]
+    values += [p.get("color") for p in (obj.get("phases") or ()) if isinstance(p, dict)]
+    for v in values:
+        if isinstance(v, str) and _CSS_BREAKS & set(v):
+            raise ValueError(f"state colour or rate {v[:60]!r} holds a character that would end the CSS "
+                             f"it is written into")
+
+
 def state_style(st, vocabulary=()):
     """(color, alt, mode, lit, rate, phases) for one state, or None if it needs
     no CSS.
@@ -371,6 +390,7 @@ def state_style(st, vocabulary=()):
     """
     if not isinstance(st, dict):
         return None
+    _css_safe(st)
     beh = st.get("behavior")
     obj = {} if isinstance(beh, str) else (beh or {})
     mode = beh if isinstance(beh, str) else obj.get("mode", "solid")

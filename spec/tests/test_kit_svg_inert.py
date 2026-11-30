@@ -123,3 +123,50 @@ def test_the_shell_reads_its_2d_face_through_svg_inert_and_escapes_its_rows():
     for raw in ("${labelFor(n)}", "${n.group}", "${heading}", "${cls}</span>", "<code>${path}</code>",
                 "<b>${state.module}</b>", "<code>${e.dataset.members}</code>"):
         assert raw not in src, raw
+
+
+# THE ONLY `${...}` AN HTML TEMPLATE IN THESE MODULES MAY HOLD UNESCAPED: counts,
+# fixed words and markup the module built itself from escaped parts. Anything
+# else that reaches innerHTML can be a proposal's text (devices.json, configs.json
+# and the faces are merged with the proposal's build), so it goes through esc().
+# A new interpolation fails here until it is escaped or argued onto this list.
+UNESCAPED_OK = {
+    "kit/shell.js": {
+        "roots.length", "n.kids.length", "n.kids.length ? '▸' : ''", "isBay && !occupied ? ' — open' : ''",
+        "a === cur ? ' selected' : ''", "slotWidth(spanCtx.comp(card))", "by ? ' disabled' : ''",
+        "opts.join('')", "o.selected ? ' selected' : ''", "label", "t", "t === now ? ' selected' : ''",
+        "tOpts.join('')", "cur ? esc(cur) : 'nothing'", "id", "o === r.value ? ' selected' : ''",
+        "r.type === 'number' ? 'number' : 'text'", "c.name === state.cfg ? ' selected' : ''",
+        "v === state.view ? ' selected' : ''",
+    },
+    "kit/devsel.js": {"opt(cur)", "list.length", "list.length === 1 ? '' : 'es'"},
+}
+
+
+@pytest.mark.parametrize("module", sorted(UNESCAPED_OK))
+def test_every_value_an_html_template_shows_is_escaped(module):
+    """Fourth re-review of #1975: a proposal's `manufacturer` ran script in the
+    device picker on load, and a bay's `accepts` in the occupant menu. Both
+    were `${value}` inside markup."""
+    src = (ROOT / module).read_text()
+    raw = set()
+    for m in re.finditer(r"`((?:[^`\\]|\\.)*)`", src):
+        if "<" not in m.group(1):
+            continue
+        for e in re.findall(r"\$\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", m.group(1)):
+            e = e.strip()
+            if not e.startswith(("esc(", "escHtml(")):
+                raw.add(e)
+    assert raw <= UNESCAPED_OK[module], sorted(raw - UNESCAPED_OK[module])
+
+
+def test_every_face_or_skin_the_shell_and_swap_parse_is_scrubbed():
+    """loadFaces imported a face with a bare DOMParser (importNode alone fires
+    an <image onerror>), and swap.js seated a proposal's skin unscrubbed."""
+    shell = (ROOT / "kit" / "shell.js").read_text()
+    assert "new DOMParser()" not in shell, "the shell parses a face outside svg-inert"
+    swap = (ROOT / "kit" / "swap.js").read_text().splitlines()
+    parses = [i for i, line in enumerate(swap) if "new DOMParser().parseFromString(" in line]
+    assert len(parses) == 3, parses
+    for i in parses:
+        assert any("scrubSvg(doc.documentElement)" in line for line in swap[i:i + 5]), swap[i]

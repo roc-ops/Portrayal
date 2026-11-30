@@ -277,7 +277,9 @@ def test_the_server_gives_the_same_answers(linted, drawn, server):
     '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" src="http://evil.example/i.png"/></svg>',
     '<svg xmlns="http://www.w3.org/2000/svg"><style><g/>@import url(http://evil.example/a.css);</style></svg>',
     '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" ping="http://evil.example/p"/></svg>',
-], ids=["entity-split", "newline-split", "css-escape", "xhtml-img", "src-attribute", "style-with-child", "ping"])
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>@imp<style/>ort url(http://evil.example/a.css);</style></svg>',
+], ids=["entity-split", "newline-split", "css-escape", "xhtml-img", "src-attribute", "style-with-child", "ping",
+        "style-in-style"])
 def test_the_tripwire_reads_a_style_whole_and_knows_live_markup(face):
     """Second re-review of #1975: expat hands a <style>'s text over in pieces,
     so a check per piece missed `ur&#108;(`; and an XHTML <img src> loads
@@ -299,3 +301,28 @@ def test_a_device_name_that_leaves_the_build_folder_is_refused_before_render(tmp
         proposal_render.render_files(with_device_text(old, new), [str(ROOT / "library")], root,
                                      schemas=str(ROOT / "spec" / "schemas"))
     assert not list(tmp_path.rglob("ESCAPED-*")), list(tmp_path.rglob("*"))
+
+
+
+def test_a_configuration_face_name_that_leaves_the_build_folder_is_refused(tmp_path):
+    """Fourth re-review: a configuration's own `views:` mapping names faces,
+    and each becomes a file name; `x/../../../ESC` reached open()."""
+    from portrayal import proposal_render
+    files = with_device_text("configurations:\n", "configurations:\n  esc:\n    views: {'x/../../../ESC': front}\n")
+    assert files != with_skin(), "the fixture no longer has a `configurations:` line to plant into"
+    with pytest.raises(ValueError, match="names the drawing's files"):
+        proposal_render.render_files(files, [str(ROOT / "library")], tmp_path / "a" / "b" / "proposal",
+                                     schemas=str(ROOT / "spec" / "schemas"))
+    assert not list(tmp_path.rglob("ESC*"))
+
+
+@pytest.mark.parametrize("value", ["#22c55e; } body { display: none } x {", "red}", "url(<x>)", "@import"])
+def test_a_state_colour_that_would_end_its_css_is_refused(value):
+    """Fourth re-review: render writes `--led-color: {color};` into the face's
+    <style> as given, and a <style> in an inline SVG styles the whole page."""
+    from portrayal import render
+    with pytest.raises(ValueError, match="would end the CSS"):
+        render.state_style({"color": value})
+    with pytest.raises(ValueError, match="would end the CSS"):
+        render.state_style({"color": "#2c5", "behavior": {"mode": "blink", "color": value}})
+    assert render.state_style({"color": "#22c55e"}) is not None

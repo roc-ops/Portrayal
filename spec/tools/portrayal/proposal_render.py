@@ -207,6 +207,11 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
     names = [("name", device["name"])]
     names += [(f"configuration {k!r}", k) for k in (device.get("configurations") or {})]
     names += [(f"view {k!r}", k) for k in (device.get("views") or {})]
+    # a configuration's own `views:` mapping names faces too, and each becomes a
+    # file name (manifest.resolve_views); `x/../../../y` reached open() (#1975 review)
+    for cname, cfg in (device.get("configurations") or {}).items():
+        if isinstance(cfg, dict) and isinstance(cfg.get("views"), dict):
+            names += [(f"configuration {cname!r} view {k!r}", k) for k in cfg["views"]]
     for what, value in names:
         if not isinstance(value, str) or not SLUG.match(value):
             raise ValueError(f"renderProposal: the device's {what} must be lower-case letters, digits and "

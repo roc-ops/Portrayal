@@ -227,15 +227,15 @@ def output_faults(text):
     # a <style>'s text, joined: expat hands character data over in pieces (split
     # at newlines and entities), so a regex per piece misses `ur&#108;(`
     style = []
-    in_style = [False]
+    depth = [0]  # how many <style> elements are open: one inside another keeps the outer's text whole
 
     def start(name, attrs):
         ns, local = _split(name)
-        # a <style> stays open across any element inside it: `<style><g/>@import`
-        # reset the flag at the <g> and the text after it went unread
+        # a <style> stays open across any element inside it (`<style><g/>@import`),
+        # and a <style> inside a <style> neither clears nor ends the text being read
+        # (`@imp<style/>ort`): the CSS is checked once, whole, when the outermost closes
         if local.lower() == "style":
-            in_style[0] = True
-            style.clear()
+            depth[0] += 1
         if local in NEVER or local.lower() in {n.lower() for n in NEVER} or ns in LIVE_NS:
             faults.append(f"<{local}>")
         for k, v in attrs.items():
@@ -250,20 +250,21 @@ def output_faults(text):
                 faults.append(f"{klocal}={v[:60]!r}")
 
     def chars(data):
-        if in_style[0]:
+        if depth[0]:
             style.append(data)
 
     def end(name):
-        if _split(name)[1].lower() != "style":
+        if _split(name)[1].lower() != "style" or not depth[0]:
             return
-        if in_style[0] and style:
-            css = "".join(style)
-            # a backslash is a CSS escape (`u\72l(`), which no library face needs
-            if "\\" in css or re.search(r"@import|expression\(|image-set\(|\b(?:src|image|cross-fade|element)\(|"
-                                         r"url\(\s*['\"]?\s*[^#'\"\s]", css, re.I):
-                faults.append("a <style> that loads from outside")
-        in_style[0] = False
+        depth[0] -= 1
+        if depth[0]:
+            return
+        css = "".join(style)
         style.clear()
+        # a backslash is a CSS escape (`u\72l(`), which no library face needs
+        if "\\" in css or re.search(r"@import|expression\(|image-set\(|\b(?:src|image|cross-fade|element)\(|"
+                                     r"url\(\s*['\"]?\s*[^#'\"\s]", css, re.I):
+            faults.append("a <style> that loads from outside")
 
     p = expat.ParserCreate(namespace_separator=" ")
     p.StartElementHandler = start

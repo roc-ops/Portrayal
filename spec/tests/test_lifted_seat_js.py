@@ -54,6 +54,8 @@ LIB = ROOT / "library"
 RENDER = SPEC / "tools/portrayal/render.py"
 SCRIPT = SPEC / "tests/js/lifted-seat.mjs"
 SWAP = ROOT / "kit/swap.js"
+# what a mutant swap.js copied into a tmp folder imports beside it
+SWAP_SIBLING = ROOT / "kit/svg-inert.js"
 
 SFP, QSFP, QSFPDD = "generic/sfp-lc@1", "generic/qsfp-lc@1", "generic/qsfp-dd-lc@1"
 DUPLEX = "generic/lc-duplex-plug@2"
@@ -431,6 +433,8 @@ def test_a_mutated_shift_fails_the_parity(parity, tmp_path, label, old, new, whe
     assert src.count(old) == 1, f"{label}: the anchor {old!r} is not in swap.js exactly once"
     mutant = tmp_path / "swap.js"
     mutant.write_text(src.replace(old, new))
+    # swap.js imports svg-inert.js beside it (#1975), so the mutant needs it too
+    shutil.copy(SWAP_SIBLING, tmp_path)
     bad = mismatches(cases, node("parity", stdin, swap=mutant))
     total = sum(len(c["built"]) for c in cases)
     hit = {b.split(":")[0] for b in bad}
