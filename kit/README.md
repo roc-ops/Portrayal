@@ -142,6 +142,7 @@ shell, the viewer and the rack view.
 | `omnigraffle.js` | OmniGraffle: a `.gstencil` with a named, magnetised shape per port, or one live drawing as a stencil (`toGraffle`) |
 | `ears2d.js` | generic rack ears over a published face in 2D (`drawEars`, `clearEars`), from the plan the 3D viewer builds (`earPlan`); see [Rack ears](#rack-ears) |
 | `housing.js` | a box that opens in two halves (`chassis.halves`): the open state as numbers (`housingPlan`, `bayPlates`), what a page or an agent is told (`describeHalves`, `openViewOf`, `viewFor`), no three.js and no DOM. `createViewer(el, {housing: 'open'})` or `viewer.setHousing('open')` draws it; closed is the default and the only state of a box with no halves |
+| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `warmUp`); see [Checking a proposal](#checking-a-proposal). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, not exported on their own |
 | `positions.js` | the Explorer's control for a part that slides (`positionControl`): a slider over the range, a button for each named stop and a reset, written through the shell's `setFields`; see [A part that slides](#a-part-that-slides) |
 
 Plain ES modules. No bundler, no build step.
@@ -2174,6 +2175,47 @@ GLB taken while the 3D viewer's ears are on. `drawEars` replaces what it drew
 before, so a host calls it again after anything that changes the drawing.
 The kit cannot see a device that still places `common/rack-ear@1` of its own,
 which no published face draws, so that device gets the generic pair here too.
+
+## Checking a proposal
+
+`@portrayal/kit/proposal` is the one place the kit handles YAML, and it does
+not read it either: it hands the text to the library's own Python tools, run in
+[Pyodide](https://pyodide.org) (ADR 0001). A **proposal** is a device someone
+wants added, written outside the library, as a file set:
+
+```js
+import { lintProposal, warmUp } from '@portrayal/kit/proposal';
+
+warmUp({ bundleUrl: '/dist/proposal/' });          // optional: start Python on page open
+const r = await lintProposal([
+  { box: 'device', path: 'acme/sw-48/device.yaml', text },
+], { bundleUrl: '/dist/proposal/' });
+// r.problems  [{box, path, line, severity: 'error'|'warning', rule, meaning, hint, message}]
+// r.skipped   [{rule, reason}]  - rules a proposal check does not run (L53 and the whole-library rules)
+// r.library   {date, commit}    - the library checked against
+// r.maturity  'modelled'        - the level the device is linted at, whatever it states
+```
+
+A box is `device`, `layout`, `component` or `skin`. A `path` is where the
+file would sit in the library, with or without its leading `devices/` or
+`components/`. It runs `lint.py --scoped` over the proposal as an overlay on
+the library (#1947), and the findings are what the command line prints for the
+same files; a test holds the two to each other. `line` is `null` when the
+finding names nothing that can be found in its file, and `box` is `null` for a
+finding on no file of the set.
+
+What it loads: Pyodide 0.28.3 and PyYAML and jsonschema from the jsDelivr CDN
+(`pyodideUrl` overrides; under Node it imports the `pyodide` package), and
+the build's `proposal/` folder (`bundleUrl`, default `../dist/proposal/`):
+the tools, then one file per component the proposal reaches. In a browser it
+runs in a module worker; `worker: false` runs it on the calling thread, which
+is the default under Node.
+
+**The presenter's fallback.** `tools: { server: 'http://127.0.0.1:8770' }`
+sends the file set to `python3 spec/tools/portrayal/proposal_server.py` on a
+checkout instead, which runs the same code against the whole library and
+answers with the same shape. It binds 127.0.0.1 only: it is for a live demo
+from the presenter's own machine, never a service visitors' files go to.
 
 ## three.js
 

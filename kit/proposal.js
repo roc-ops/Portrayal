@@ -1,0 +1,136 @@
+// @portrayal/kit/proposal: a proposal checked against the library, with the
+// library's own tools (#1948, spec #1946).
+//
+// A proposal is a file set, a list of `{box, path, text}`: the device box (a
+// device.yaml), the layout box, and a contract box (with an optional skin box)
+// per new vendor component. `path` is where the file would sit in the library,
+// `vendor/model/device.yaml` or `devices/vendor/model/device.yaml`.
+//
+//   import { lintProposal } from '@portrayal/kit/proposal';
+//   const r = await lintProposal(files, { bundleUrl: '/dist/proposal/' });
+//   r.problems  [{box, path, line, severity, rule, meaning, hint, message}]
+//   r.skipped   [{rule, reason}]   rules a proposal check does not run
+//   r.library   {date, commit}     the library checked against
+//   r.maturity  'modelled'         the level the device was linted at
+//
+// THE CHECK IS THE LIBRARY'S OWN LINT, NEVER A PORT OF IT (ADR 0001): lint.py
+// with `--scoped` over the proposal as an overlay, in Pyodide in a background
+// worker. `line` is null when a finding names nothing in its file that can be
+// found, and `box` is null for a finding on no file of the set. Errors are not
+// sorted before warnings here; that is the page's to choose.
+//
+// THE PRESENTER'S FALLBACK: `tools: { server: 'http://127.0.0.1:8770' }` sends
+// the file set to a local server running the same tools on a checkout
+// (spec/tools/portrayal/proposal_server.py) and returns the same shape. Never a
+// public server: visitors' files are not sent anywhere.
+//
+// Options:
+//   tools       'pyodide' (default) or { server: url }
+//   bundleUrl   the build's `proposal/` folder (default `../dist/proposal/`)
+//   pyodideUrl  pyodide.mjs (default the jsDelivr CDN in a browser, the
+//               `pyodide` package under Node)
+//   worker      false runs Pyodide on the calling thread; the default is a
+//               worker in a browser and the calling thread under Node
+import { createEngine } from './proposal-engine.js';
+
+const IS_BROWSER = typeof window !== 'undefined' && typeof Worker !== 'undefined';
+const BOXES = new Set(['device', 'layout', 'component', 'skin']);
+
+function checkFiles(files) {
+  if (!Array.isArray(files)) throw new TypeError('lintProposal: files must be a list of {box, path, text}');
+  for (const f of files) {
+    if (!f || !BOXES.has(f.box) || typeof f.path !== 'string' || !f.path || typeof f.text !== 'string') {
+      throw new TypeError(`lintProposal: each file needs box (${[...BOXES].join(', ')}), path and text; got ${JSON.stringify(f && { box: f.box, path: f.path })}`);
+    }
+  }
+}
+
+function engineOptions(options) {
+  const bundleUrl = options.bundleUrl
+    || (typeof location !== 'undefined' ? new URL('../dist/proposal/', location.href).href : undefined);
+  return { bundleUrl, pyodideUrl: options.pyodideUrl };
+}
+
+// ---- in-process: Node, or a page that asks for no worker ---------------------
+const ENGINES = new Map();
+
+function localEngine(opts) {
+  const key = JSON.stringify(opts);
+  if (!ENGINES.has(key)) {
+    const e = createEngine(opts);
+    e.catch(() => ENGINES.delete(key));
+    ENGINES.set(key, e);
+  }
+  return ENGINES.get(key);
+}
+
+// ---- in a worker: the browser's default --------------------------------------
+const WORKERS = new Map();
+
+function workerFor(opts) {
+  const key = JSON.stringify(opts);
+  if (!WORKERS.has(key)) {
+    const w = new Worker(new URL('./proposal-worker.js', import.meta.url), { type: 'module' });
+    const pending = new Map();
+    let seq = 0;
+    w.onmessage = ({ data }) => {
+      const p = pending.get(data.id);
+      if (!p) return;
+      pending.delete(data.id);
+      if (data.error) p.reject(new Error(data.error));
+      else p.resolve(data.result);
+    };
+    w.onerror = e => {
+      for (const p of pending.values()) p.reject(new Error(e.message || 'proposal worker failed'));
+      pending.clear();
+      WORKERS.delete(key);
+    };
+    const call = (op, files) => new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      w.postMessage({ id, op, files, engine: opts });
+    });
+    WORKERS.set(key, call);
+  }
+  return WORKERS.get(key);
+}
+
+const useWorker = options => options.worker ?? IS_BROWSER;
+
+// ---- the local server: the presenter's fallback -------------------------------
+async function viaServer(server, files) {
+  const r = await fetch(new URL('lint', server.endsWith('/') ? server : `${server}/`), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ files }),
+  });
+  const body = await r.json().catch(() => null);
+  if (!r.ok || !body || body.error) {
+    throw new Error(`lintProposal: ${server}: ${body?.error || `HTTP ${r.status}`}`);
+  }
+  return body;
+}
+
+/**
+ * Start the tools before the first check: Pyodide, the packages and the bundle
+ * load while the visitor is away with prompt 1. Resolves with `{library}`.
+ * A no-op for a server.
+ */
+export async function warmUp(options = {}) {
+  const tools = options.tools ?? 'pyodide';
+  if (typeof tools === 'object' && tools.server) return {};
+  const opts = engineOptions(options);
+  if (useWorker(options)) return workerFor(opts)('start');
+  return { library: (await localEngine(opts)).library };
+}
+
+/** Lint a proposal against the library at maturity `modelled`. */
+export async function lintProposal(files, options = {}) {
+  checkFiles(files);
+  const tools = options.tools ?? 'pyodide';
+  if (typeof tools === 'object' && tools.server) return viaServer(tools.server, files);
+  if (tools !== 'pyodide') throw new TypeError(`lintProposal: tools must be 'pyodide' or {server: url}, not ${JSON.stringify(tools)}`);
+  const opts = engineOptions(options);
+  if (useWorker(options)) return workerFor(opts)('lint', files);
+  return (await localEngine(opts)).lint(files);
+}

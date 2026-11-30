@@ -49,6 +49,7 @@ export it to a DCIM without a checkout of this repository.
 | `gaps.json` | what this library admits it does not know |
 | `vendors.json` | corporate lineage and NOS-vendor registry — what turns `arrcus` into "Arrcus" |
 | `listings.json` | every NOS vendor's listing, whole - `hardware`, names, part numbers, `terms`, `interfaces`, `entity-map` - with its `manufacturer` resolved |
+| `proposal/` | the browser bundle `@portrayal/kit/proposal` lints a proposal with (#1948): `tools.zip` (the library's own Python tools and schemas, and what each library file gives lint's L62 vocabulary), `library.json` (the date and commit of the library, which the Add a device page shows as "library as of"), and `components/<ns>/<name>/v<N>.json`, every file of one component version, fetched one at a time as a proposal names them. Not in the npm packages |
 
 The last two exist because the DCIM exporter used to read them off the source
 tree, which made "export a NetBox document" a task that needed the development

@@ -1721,10 +1721,12 @@ def device_dependencies(dev_path, lib_roots):
     return files | _composed_files(queue, lib_roots)
 
 
-def _composed_files(refs, lib_roots):
+def _composed_files(refs, lib_roots, missing=None):
     """The contracts of `refs`, everything they compose, and their skins: the
     transitive half of `device_dependencies`, which a scoped run also starts
-    from a proposal's own components."""
+    from a proposal's own components. A ref no root holds is added to
+    `missing` when one is given: the browser's library is sparse, and that is
+    what it fetches before lint runs (proposal.py)."""
     files, seen, queue = set(), set(), list(refs)
     while queue:
         ref = queue.pop()
@@ -1733,6 +1735,8 @@ def _composed_files(refs, lib_roots):
         seen.add(ref)
         cp = resolve_component(ref, lib_roots)
         if not cp:
+            if missing is not None:
+                missing.add(ref)
             continue
         files.add(cp)
         spec = load_yaml(cp) or {}
