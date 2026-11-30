@@ -15876,25 +15876,26 @@ def main():
     # --device run cannot do it: `devicelock.check` walks every device, and a
     # partial check would report the unexamined ones as unchanged. A --scoped
     # run skips it and the library rules in SCOPED_SKIPS, and says so below.
-    def runs(code):
-        return not (args.scoped and code in SCOPED_SKIPS)
+    # a set and `not in`, not a helper called with the code: test_lint_rule_whys
+    # reads a call with a rule code in it as one that raises the rule
+    skip = set(SCOPED_SKIPS) if args.scoped else set()
     if not args.device:
-        if runs("L68"):
+        if "L68" not in skip:
             lint_library_comparable_facts([Path(r) for r in walked], matrix)
-        if runs("L111"):
+        if "L111" not in skip:
             lint_library_aliases(matrix)
-        if runs("L124"):
+        if "L124" not in skip:
             lint_library_listings(walked)
-        if runs("L123"):
+        if "L123" not in skip:
             lint_library_bay_size_per_module(matrix + comp_matrix, args.library)
         for root in [Path(r) for r in walked]:
-            if runs("L55"):
+            if "L55" not in skip:
                 lint_vendor_registry(root)
-            if runs("L89"):
+            if "L89" not in skip:
                 lint_unplaced_majors(root)
-            if runs("L103"):
+            if "L103" not in skip:
                 lint_pluggable_family_interfaces(root)
-            if not runs("L53") or not list(libwalk.iter_devices([root])):
+            if "L53" in skip or not list(libwalk.iter_devices([root])):
                 continue
             # an overlay's lock counts the parts of the libraries beneath it
             for slug_, kind_, msg_ in devicelock.check(
