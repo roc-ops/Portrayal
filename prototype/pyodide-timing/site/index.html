@@ -1,0 +1,114 @@
+<!doctype html>
+<!-- THROWAWAY TIMING PROTOTYPE (#1956). Not the Add a device page: it loads
+     Pyodide, unpacks bundle.zip (one fixture device and only the files its lint
+     and render read), runs the library's real lint.py and render.py, and
+     reports how long each stage took. ?recheck=N sets the number of re-checks;
+     ?bundle=bundle-pyc.zip loads the precompiled bundle. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pyodide timing</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; background: #fff; color: #111; }
+  pre { background: #f4f4f4; padding: 8px; overflow-x: auto; }
+  #front { max-width: 100%; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<h1>Real lint and render in Pyodide: timing</h1>
+<p id="status">starting...</p>
+<pre id="log"></pre>
+<div id="front"></div>
+<pre id="result"></pre>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.28.3/full/pyodide.js"></script>
+<script>
+const log = (s) => { document.getElementById("log").textContent += s + "\n"; };
+const status = (s) => { document.getElementById("status").textContent = s; };
+
+async function main() {
+  const params = new URLSearchParams(location.search);
+  const rechecks = Number(params.get("recheck") || 5);
+  const stages = {};
+  const T0 = performance.now();
+  let t = T0;
+  const lap = (name) => { const n = performance.now(); stages[name] = (n - t) / 1000; t = n; log(`${name}: ${stages[name].toFixed(2)} s`); };
+
+  status("loading Pyodide");
+  const py = await loadPyodide();
+  lap("pyodide_start");
+
+  status("loading pyyaml and jsonschema");
+  await py.loadPackage(["pyyaml", "jsonschema"]);
+  lap("packages");
+
+  status("loading the bundle");
+  const bundle = params.get("bundle") || "bundle.zip";
+  const zip = await (await fetch(bundle)).arrayBuffer();
+  py.FS.mkdirTree("/work");
+  py.unpackArchive(zip, "zip", { extractDir: "/work" });
+  lap("bundle");
+
+  status("importing lint and render");
+  py.runPython("import sys; sys.path.insert(0, '/work')");
+  const rc = py.pyimport("run_check");
+  const setup = JSON.parse(JSON.stringify(rc.setup("/work").toJs({ dict_converter: Object.fromEntries })));
+  lap("import_tools");
+
+  status("first check: lint and render");
+  const first = JSON.parse(rc.check());
+  stages.lint = first.lint_s; stages.render = first.render_s;
+  lap("first_check");
+  const firstTotal = (performance.now() - T0) / 1000;
+  log(`FIRST CHECK TOTAL: ${firstTotal.toFixed(2)} s  (lint ${first.lint_s.toFixed(2)}, render ${first.render_s.toFixed(2)})`);
+  document.getElementById("front").innerHTML = rc.front_svg();
+
+  // RE-CHECKS: a one-line edit (the chassis silkscreen text), then lint and
+  // render again. Timed from the edit to the drawing being in the page.
+  const re = [];
+  let label = "OVL-SW";
+  for (let i = 1; i <= rechecks; i++) {
+    status(`re-check ${i}`);
+    const next = `OVL-SW-${i}`;
+    const a = performance.now();
+    rc.edit(`text: ${label},`, `text: ${next},`);
+    const r = JSON.parse(rc.check());
+    document.getElementById("front").innerHTML = rc.front_svg();
+    const total = (performance.now() - a) / 1000;
+    const shown = rc.front_svg().includes(next);
+    re.push({ total, lint: r.lint_s, render: r.render_s, edit_shown: shown, errors: r.errors.length });
+    log(`re-check ${i}: ${total.toFixed(2)} s (lint ${r.lint_s.toFixed(2)}, render ${r.render_s.toFixed(2)}), edit drawn: ${shown}`);
+    label = next;
+  }
+
+  // NOT VACUOUS: an edit lint must reject (a ref that does not exist, L5)
+  status("error re-check");
+  const b = performance.now();
+  rc.edit("ref: std/rj45@2", "ref: std/rj45@9");
+  const bad = JSON.parse(rc.check());
+  const badTotal = (performance.now() - b) / 1000;
+  log(`error re-check: ${badTotal.toFixed(2)} s, ${bad.errors.length} error(s): ${bad.errors.map(e => e.slice(e.indexOf("["), e.indexOf("[") + 60)).join(" | ")}`);
+
+  const sorted = re.map(x => x.total).sort((x, y) => x - y);
+  const result = {
+    userAgent: navigator.userAgent,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    pyodide: py.version,
+    bundle,
+    libyaml: setup.libyaml,
+    stages,
+    first_check_total_s: firstTotal,
+    first_check: { lint_exit: first.lint_exit, render_exit: first.render_exit, errors: first.errors, warnings: first.warnings, svgs: first.svgs, lint_tail: first.lint_tail },
+    rechecks: re,
+    recheck_median_s: sorted[Math.floor(sorted.length / 2)],
+    recheck_max_s: sorted[sorted.length - 1],
+    error_recheck: { total_s: badTotal, errors: bad.errors, render_exit: bad.render_exit, render_tail: bad.render_tail },
+  };
+  document.getElementById("result").textContent = JSON.stringify(result, null, 1);
+  window.__result = result;
+  status("done");
+}
+main().catch((e) => { status("FAILED"); log(String(e && e.stack || e)); window.__result = { error: String(e) }; });
+</script>
+</body>
+</html>
