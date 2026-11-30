@@ -77,11 +77,16 @@ function workerFor(opts) {
       const p = pending.get(data.id);
       if (!p) return;
       pending.delete(data.id);
-      if (data.error) p.reject(new Error(data.error));
+      if (data.error) {
+        const err = new Error(data.error);
+        if (data.stack) err.stack = data.stack;
+        p.reject(err);
+      }
       else p.resolve(data.result);
     };
     w.onerror = e => {
-      for (const p of pending.values()) p.reject(new Error(e.message || 'proposal worker failed'));
+      const where = e.filename ? ` (${e.filename}:${e.lineno})` : '';
+      for (const p of pending.values()) p.reject(new Error(`${e.message || 'proposal worker failed'}${where}`));
       pending.clear();
       WORKERS.delete(key);
     };
@@ -136,10 +141,29 @@ async function call(name, op, route, files, options, extra = {}, local = e => e[
   if (typeof tools === 'object' && tools.server) return viaServer(tools.server, files, route, name, extra);
   if (tools !== 'pyodide') throw new TypeError(`${name}: tools must be 'pyodide' or {server: url}, not ${JSON.stringify(tools)}`);
   const opts = engineOptions(options);
-  if (useWorker(options)) return workerFor(opts)(op, files, extra);
-  return local(await localEngine(opts));
+  try {
+    if (useWorker(options)) return await workerFor(opts)(op, files, extra);
+    return await local(await localEngine(opts));
+  } catch (e) {
+    throw asError(e, name);
+  }
 }
 export { call as callTools };
+
+/** Every failure as an Error with a message a page can show: Pyodide and a
+ *  worker can reject with an object that is not one (an ErrorEvent, a
+ *  failed load), which would print as "[object Object]". */
+export function asError(e, name) {
+  if (e instanceof Error) return e;
+  const message = e?.message ?? e?.error?.message ?? e?.reason ?? (() => {
+    try { return JSON.stringify(e, e && typeof e === 'object' ? Object.getOwnPropertyNames(e) : undefined); }
+    catch { return String(e); }
+  })();
+  const err = new Error(`${name}: ${message}`);
+  if (e?.stack) err.stack = `${err.stack}\ncaused by: ${e.stack}`;
+  err.cause = e;
+  return err;
+}
 
 /** Lint a proposal against the library at maturity `modelled`. A layout box
  *  is expanded first and linted as the device.yaml it becomes (#1950). */

@@ -2,7 +2,7 @@
 // (#1948): one Pyodide engine (proposal-engine.js) per worker, so lint never
 // blocks the page. Messages in: {id, op: 'start' | 'lint' | 'expand' | 'render',
 // engine, files, config};
-// out: {id, result} or {id, error}.
+// out: {id, result} or {id, error, stack}.
 import { createEngine } from './proposal-engine.js';
 import { renderOn } from './proposal-render-engine.js';
 
@@ -20,6 +20,9 @@ self.onmessage = async ({ data }) => {
       : await e[op](files);
     self.postMessage({ id, result });
   } catch (err) {
-    self.postMessage({ id, error: String(err && err.message || err) });
+    // an Error does not survive postMessage as itself: send its words
+    const message = err instanceof Error ? err.message
+      : err?.message ?? (() => { try { return JSON.stringify(err); } catch { return String(err); } })();
+    self.postMessage({ id, error: message || String(err), stack: err?.stack ? String(err.stack) : null });
   }
 };

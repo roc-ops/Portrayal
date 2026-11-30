@@ -11,3 +11,6 @@
   `renderProposal` throws an Error naming the line.
 - The parts check puts a part that conforms to a new standard with the new
   shared components (blocking, no ref), so prompt 2 no longer asks for it.
+- `lintProposal`, `expandLayout` and `renderProposal` reject with an Error
+  whose message says what failed, never a bare object that prints as
+  "[object Object]"; a worker sends the stack too.

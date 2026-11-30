@@ -42,21 +42,42 @@ pytestmark = [
 
 def pyodide_dir():
     """The `pyodide` npm package: $PORTRAYAL_PYODIDE_DIR, or the portrayal
-    cache, installing it there with npm the first time."""
+    cache, installing it there with npm the first time.
+
+    ONCE, UNDER A LOCK, PACKAGES INCLUDED. Every xdist worker calls this, and
+    on a fresh cache (every CI run) they would all install at once. Node's
+    Pyodide also downloads each wheel the engine loads on first use and writes
+    it beside pyodide.mjs with a plain write, so processes started side by
+    side race on those files: one read a half-written wheel and the first
+    check of a module failed in CI only. So the install and the first load of
+    the packages happen here, one process at a time, before any test runs."""
     env = os.environ.get("PORTRAYAL_PYODIDE_DIR")
     if env:
         return Path(env)
+    import fcntl
+
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "portrayal"
     prefix = cache / f"pyodide-{PYODIDE_VERSION}"
     pkg = prefix / "node_modules" / "pyodide"
-    if not (pkg / "pyodide.mjs").is_file():
-        if shutil.which("npm") is None:
-            pytest.skip("npm not installed")
-        prefix.mkdir(parents=True, exist_ok=True)
-        (prefix / "package.json").write_text('{"private": true}\n')
-        subprocess.run(["npm", "install", "--no-audit", "--no-fund", f"pyodide@{PYODIDE_VERSION}"],
-                       cwd=prefix, check=True, capture_output=True, timeout=600)
-    assert (pkg / "pyodide.mjs").is_file(), f"pyodide did not install at {pkg}"
+    warmed = prefix / ".packages-loaded"
+    if warmed.is_file() and (pkg / "pyodide.mjs").is_file():
+        return pkg
+    if shutil.which("npm") is None:
+        pytest.skip("npm not installed")
+    cache.mkdir(parents=True, exist_ok=True)
+    with open(cache / f"pyodide-{PYODIDE_VERSION}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (pkg / "pyodide.mjs").is_file():
+            prefix.mkdir(parents=True, exist_ok=True)
+            (prefix / "package.json").write_text('{"private": true}\n')
+            subprocess.run(["npm", "install", "--no-audit", "--no-fund", f"pyodide@{PYODIDE_VERSION}"],
+                           cwd=prefix, check=True, capture_output=True, timeout=600)
+        assert (pkg / "pyodide.mjs").is_file(), f"pyodide did not install at {pkg}"
+        if not warmed.is_file():
+            p = subprocess.run(["node", str(ROOT / "spec" / "tests" / "js" / "pyodide-warm.mjs"),
+                                str(pkg / "pyodide.mjs")], capture_output=True, text=True, timeout=600)
+            assert p.returncode == 0 and '"ran":true' in p.stdout, p.stdout[-2000:] + p.stderr[-3000:]
+            warmed.write_text("pyyaml jsonschema\n")
     return pkg
 
 
@@ -254,3 +275,29 @@ def test_a_re_check_sees_the_new_text_of_a_proposal_component(tmp_path):
     assert l3["first"] and l3["again"], r["first"]["problems"]
     assert all(q["box"] == "component" for q in l3["first"])
     assert l3["fixed"] == []
+
+
+def test_a_failure_that_is_not_an_error_reaches_the_page_as_an_error_with_its_words():
+    """Pyodide and a worker can reject with an object that is not an Error; it
+    printed as "[object Object]" in CI. The kit hands the page an Error whose
+    message carries what the object said, and the test drivers print every
+    field of anything else. No Pyodide: the kit's own conversion, in Node."""
+    script = """
+import { asError } from './kit/proposal.js';
+import { describeError } from './spec/tests/js/describe-error.mjs';
+const plain = asError({ message: 'wheel integrity check failed', name: 'PythonError' }, 'lintProposal');
+const bare = asError({ type: 'error', filename: 'pyodide.asm.wasm' }, 'lintProposal');
+const kept = new TypeError('kept');
+console.log(JSON.stringify({ ran: true, plain: [plain instanceof Error, plain.message],
+  bare: [bare instanceof Error, bare.message], same: asError(kept, 'x') === kept,
+  described: describeError({ type: 'error', filename: 'x.wasm' }) }));
+"""
+    p = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+                       cwd=ROOT, timeout=60)
+    assert p.returncode == 0, p.stderr[-3000:]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out["ran"] is True
+    assert out["plain"] == [True, "lintProposal: wheel integrity check failed"]
+    assert out["bare"][0] is True and "pyodide.asm.wasm" in out["bare"][1], out["bare"]
+    assert out["same"] is True
+    assert "[object Object]" in out["described"] and "x.wasm" in out["described"]

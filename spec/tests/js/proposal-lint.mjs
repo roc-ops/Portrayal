@@ -5,6 +5,7 @@
 // stdin: { options: {...}, cases: { <name>: [ {box, path, text}, ... ] } }
 // The options are passed to every call; the cases run in order, in one
 // process, so the later ones are re-checks against a Python that is already up.
+import { describeError } from './describe-error.mjs';
 import { readFileSync } from 'node:fs';
 import { lintProposal } from '../../../kit/proposal.js';
 
@@ -16,7 +17,7 @@ for (const [name, files] of Object.entries(input.cases)) {
   try {
     results[name] = await lintProposal(files, input.options);
   } catch (e) {
-    results[name] = { error: String(e && e.stack || e) };
+    results[name] = { error: describeError(e) };
   }
   timings[name] = (performance.now() - t0) / 1000;
 }

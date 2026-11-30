@@ -5,6 +5,7 @@
 // stdin: { options: {...}, cases: { <name>: { call: 'expandLayout' | 'lintProposal', files: [...] } } }
 // The cases run in order in one process, so later ones reuse a Python that is
 // already up.
+import { describeError } from './describe-error.mjs';
 import { readFileSync } from 'node:fs';
 import * as kit from '../../../kit/proposal.js';
 
@@ -15,7 +16,7 @@ for (const [name, { call, files }] of Object.entries(input.cases)) {
     if (typeof kit[call] !== 'function') throw new Error(`the kit exports no ${call}`);
     results[name] = await kit[call](files, input.options);
   } catch (e) {
-    results[name] = { error: String(e && e.stack || e) };
+    results[name] = { error: describeError(e) };
   }
 }
 // `ran` is read first: a script that never got here prints nothing, and a test

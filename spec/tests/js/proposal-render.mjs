@@ -5,6 +5,7 @@
 // stdin: { options: {...}, cases: { <name>: { files: [...], options?: {...} } } }
 // Each case's options are laid over the shared ones. The cases run in order,
 // in one process, so the later ones reuse a Python that is already up.
+import { describeError } from './describe-error.mjs';
 import { readFileSync } from 'node:fs';
 import { renderProposal } from '../../../kit/proposal.js';
 
@@ -16,7 +17,7 @@ for (const [name, c] of Object.entries(input.cases)) {
   try {
     results[name] = await renderProposal(c.files, { ...input.options, ...(c.options || {}) });
   } catch (e) {
-    results[name] = { error: String(e && e.stack || e) };
+    results[name] = { error: describeError(e) };
   }
   timings[name] = (performance.now() - t0) / 1000;
 }
