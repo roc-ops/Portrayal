@@ -126,16 +126,13 @@ def device_file(placed, root):
 
 def write(files, root, lib_roots=()):
     """Write the set under `root` as `proposal.write` does for lint, but with
-    the device's text as the visitor wrote it: lint reads a proposal at
-    `modelled`, a drawing (and its source.json) says what the device states.
-    A contract that came with no skin gets the "no skin yet" placeholder
-    (#1953)."""
+    the device's text as the visitor wrote it (and a layout's expansion as
+    `expand.py` wrote it): lint reads a proposal at `modelled`, a drawing (and
+    its source.json) says what the device states. A contract that came with no
+    skin gets the "no skin yet" placeholder (#1953)."""
     from portrayal import proposal, proposal_components
 
-    placed = proposal.write(files, root, lib_roots)
-    for rel, f in placed.items():
-        if f.get("box") == "device":
-            (Path(root) / rel).write_text(f.get("text") or "")
+    placed = proposal.write(files, root, lib_roots, modelled=False)
     proposal_components.write_placeholders(placed.skinless, root)
     return placed
 
@@ -150,20 +147,13 @@ def render_files(files, lib_roots, root, config=None, schemas="spec/schemas"):
     return render_written(placed, lib_roots, root, config, ex)
 
 
-def as_written(placed, root, ex):
-    """A layout box's device.yaml as `expand.py` wrote it: `expand_written`
-    leaves it at `modelled` for lint, and a drawing says what the device
-    states. A layout that did not expand is an error with its message."""
-    if not ex:
-        return
-    if ex.get("problems") and not ex.get("devices"):
+def expanded_or_raise(ex):
+    """Nothing when a layout box expanded (or there was none); a layout that
+    did not expand is an error with its message."""
+    if ex and ex.get("problems") and not ex.get("devices"):
         p = ex["problems"][0]
         at = f" (line {p['line']})" if p.get("line") else ""
         raise ValueError(f"renderProposal: the layout {p.get('path')} does not expand{at}: {p.get('message')}")
-    by_path = {d["path"]: d["text"] for d in ex.get("devices") or []}
-    for rel, f in placed.items():
-        if f.get("box") == "device" and f.get("path") in by_path:
-            (Path(root) / rel).write_text(by_path[f["path"]])
 
 
 def render_written(placed, lib_roots, root, config=None, ex=None):
@@ -174,7 +164,7 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
 
     root = Path(root)
     out = root.parent / f"{root.name}-dist"
-    as_written(placed, root, ex)
+    expanded_or_raise(ex)
     dev_yaml = device_file(placed, root)
     device = load_yaml(dev_yaml)
     if not isinstance(device, dict) or not device.get("name"):

@@ -66,25 +66,32 @@ def at_modelled(text):
 
 class Placed(dict):
     """{overlay path: the file it came from}, with what `write` set aside:
-    `notes`, the problems on boxes it did not write (#1953), and `skinless`,
-    the contracts that came with no skin, {overlay path: contract}."""
-    notes = ()
-    skinless = {}
+    `notes`, the problems on boxes it did not write (#1953), `skinless`,
+    the contracts that came with no skin, {overlay path: contract}, and
+    `modelled`, whether device files were written at maturity `modelled`
+    (for lint) or as the visitor wrote them (for a drawing)."""
+
+    def __init__(self, *args, notes=(), skinless=None, modelled=True, **kw):
+        super().__init__(*args, **kw)
+        self.notes = list(notes)
+        self.skinless = dict(skinless or {})
+        self.modelled = modelled
 
 
-def write(files, root, lib_roots=()):
+def write(files, root, lib_roots=(), modelled=True):
     """Write the set under `root`, less the component and skin boxes
     `proposal_components.screen` keeps out (a shared namespace, a ref one of
-    `lib_roots` already has). Returns a `Placed`."""
+    `lib_roots` already has). A device box is written at maturity `modelled`,
+    as lint reads a proposal, unless `modelled` is false: a drawing (and its
+    source.json) says what the device states. Returns a `Placed`."""
     from portrayal import proposal_components
 
     root = Path(root)
     kept, notes, skinless = proposal_components.screen(files, [str(r) for r in lib_roots], overlay_path)
-    placed = Placed()
-    placed.notes, placed.skinless = notes, skinless
+    placed = Placed(notes=notes, skinless=skinless, modelled=modelled)
     for rel, f in kept:
         text = f.get("text") or ""
-        if f.get("box") == "device" and rel.endswith("device.yaml"):
+        if modelled and f.get("box") == "device" and rel.endswith("device.yaml"):
             text = at_modelled(text)
         dst = root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)

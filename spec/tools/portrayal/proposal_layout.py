@@ -175,7 +175,8 @@ def _problem(f, message, line):
 
 def expand_written(placed, lib_roots, schemas, root):
     """Expand every layout of a set `proposal.write()` put under `root`: write
-    the device.yaml each becomes beside it (at maturity `modelled`, for lint)
+    the device.yaml each becomes beside it (at maturity `modelled` for lint,
+    or as `expand.py` wrote it when `placed.modelled` is false, for a drawing)
     and add it to `placed`, as the file lint's findings are tagged with.
 
     Returns {"devices": [{box, path, layout, text, notes}], "problems": [...],
@@ -202,7 +203,7 @@ def expand_written(placed, lib_roots, schemas, root):
             (Path(root) / rel).unlink(missing_ok=True)
             continue
         shown = device_path(f["path"])
-        linted = proposal.at_modelled(text)
+        linted = proposal.at_modelled(text) if getattr(placed, "modelled", True) else text
         dst = Path(root) / drel
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(linted)
