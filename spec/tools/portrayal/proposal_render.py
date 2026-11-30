@@ -159,6 +159,23 @@ def expanded_or_raise(ex):
         raise ValueError(f"renderProposal: the layout {p.get('path')} does not expand{at}: {p.get('message')}")
 
 
+def refuse_unsafe(faces, dist):
+    """THE TRIPWIRE (portrayal-site#286): no face or SVG of the build that
+    could run or load anything leaves render. A pasted skin was already
+    stripped (proposal_svg.check, at write); this catches anything else of
+    the proposal that reached the SVG. A drawing that trips it is an error,
+    never handed back."""
+    from portrayal.proposal_svg import output_faults
+
+    svgs = [(f"face {v}", t) for v, t in faces.items()]
+    svgs += [(rel, t) for rel, t in dist.items() if rel.endswith(".svg")]
+    for where, text in svgs:
+        faults = output_faults(text)
+        if faults:
+            raise ValueError(f"renderProposal: {where} would carry markup that runs or loads from outside "
+                             f"({', '.join(sorted(set(faults))[:5])}); a proposal's text may not put it in a drawing")
+
+
 def render_written(placed, lib_roots, root, config=None, ex=None):
     """Build the set `write()` put under `root` (with `ex`, what
     `proposal_layout.expand_written` made of its layout) against `lib_roots`
@@ -204,6 +221,7 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
             continue
         text = f.read_text()
         dist[rel] = mark(text) if rel.endswith(".svg") and not rel.startswith("components/") else text
+    refuse_unsafe(faces, dist)
     return {
         "device": name,
         "config": chosen,

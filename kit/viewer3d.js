@@ -21,6 +21,7 @@
 //
 // The host page must supply an import map for `three` and `three/addons/`.
 
+import { setSvg } from './svg-inert.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { toGLB, toUSDZ } from './share.js';
@@ -1123,7 +1124,7 @@ export function createViewer(container, opts = {}) {
       if (!text) continue;                 // a face the device does not draw
       const div = document.createElement('div');
       div.style.cssText = 'position:absolute;left:-10000px;top:0;width:1000px;visibility:hidden';
-      div.innerHTML = text;
+      setSvg(div, text);                   // parsed inert: a proposal face is a stranger's file
       document.body.appendChild(div);
       const svg = div.querySelector('svg');
       if (!svg) { div.remove(); continue; }
