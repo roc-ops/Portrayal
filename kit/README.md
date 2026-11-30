@@ -2380,14 +2380,18 @@ A proposal may bring a **vendor component** the library does not have
 (#1953): a contract box (`box: 'component'`, `ns/name/vN/contract.yaml`) and,
 optionally, a skin box (`box: 'skin'`, `ns/name/vN/skins/<skin>.svg`). Lint
 checks the contract with the component rules, and `renderProposal` draws it
-with the pasted skin. Three cases come back as problems on the box, from
+with the pasted skin. With no skin box, lint reports the missing skin as it
+would in a checkout: L3, an error on the contract's box at its `skins:` line,
+whose hint says pasting the skin fixes it. A clean proposal means what it means
+in a checkout. Meanwhile `renderProposal` draws the part as its contract's
+outline and elements, dashed, labelled "no skin yet", and adds no problem for
+it. Two cases come back as problems on the box, from
 `lintProposal` and in `renderProposal`'s `problems`, never as a throw:
 
 | rule | severity | when | what happens |
 |---|---|---|---|
 | `shared` | error | the box is in `std/`, `common/` or `generic/` | not used: a shared component needs its own pull request first. A device that names it gets L5 from lint, and cannot be drawn |
 | `library-has` | warning | the library already has the ref | set aside, and the library's part is used (ADR 0002), so the 3D indexes never meet two parts with one ref |
-| `no-skin` | warning | a contract that declares skins has no skin box at all | lint does not report the missing skin (L3); the part is drawn as its contract's outline and elements, dashed, labelled "no skin yet" |
 
 `componentBoxes({answer, files, library})` lists the box pairs a page should
 offer: one per ref the parts answer marks `new-vendor-component`, and one per

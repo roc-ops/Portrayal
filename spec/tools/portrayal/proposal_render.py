@@ -24,8 +24,10 @@ What comes back:
            test (a size and something on it, or an `empty:` sentence): what a
            `draft` proposal is told it lacks.
   problems the component and skin boxes the drawing did not use as pasted
-           (#1953, proposal_components.py): refused (`shared`), set aside for
-           the library's (`library-has`), or drawn as an outline (`no-skin`).
+           (#1953, proposal_components.py): refused (`shared`) or set aside
+           for the library's (`library-has`). A contract with no skin box is
+           drawn as its outline labelled "no skin yet"; lint's L3 says so,
+           and render adds no problem for it.
 
 The same code runs in Pyodide (sparse library, components fetched by the kit
 first) and on the presenter's local server (a checkout's whole library).
@@ -210,7 +212,7 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
         "faces": faces,
         "missing": missing_faces(device),
         "dist": dist,
-        # the boxes the drawing left out or drew as an outline (#1953):
-        # lintProposal's problems with rules `shared`, `library-has`, `no-skin`
+        # the boxes the drawing left out (#1953): lintProposal's problems
+        # with rules `shared` and `library-has`
         "problems": list(getattr(placed, "notes", ())),
     }

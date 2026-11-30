@@ -4,7 +4,8 @@ called from Node as the Add a device page calls it (#1953, seam 1 of #1946).
 A proposal may bring a vendor component the library does not have: a contract
 box and, optionally, a skin box. Lint checks the contract with the component
 rules; render draws it with the pasted skin, or, with none, as the contract's
-outline labelled "no skin yet". A file in a shared namespace (`std/`,
+outline labelled "no skin yet", while lint keeps its own L3 error for the
+missing skin, as in a checkout. A file in a shared namespace (`std/`,
 `common/`, `generic/`) is refused with an explanation, as a problem on its box.
 A component whose ref the library already has is set aside and the library's
 is used (ADR 0002), so the 3D indexes never meet a clash.
@@ -106,19 +107,19 @@ def test_a_new_vendor_psu_with_its_skin_lints_clean(linted):
 
 
 @pytest.mark.heavy
-def test_a_new_vendor_psu_with_no_skin_lints_clean_and_is_told_it_has_no_skin_yet(linted):
-    """The contract is linted; the missing skin is not L3 (the skin box is
-    optional) but one warning on the contract's box saying it is drawn as its
-    outline."""
+def test_a_new_vendor_psu_with_no_skin_keeps_lints_l3_error_on_its_contract(linted):
+    """A clean proposal means what it means in a checkout (#1946 story 36):
+    the missing skin is lint's own L3, an error, the only one, on the
+    contract's box at its `skins:` line, with a hint that pasting the skin
+    fixes it and that the drawing shows the outline meanwhile."""
     r = linted["no-skin"]
-    assert errors(r) == [], r["problems"]
-    note = [p for p in r["problems"] if p["rule"] == "no-skin"]
-    assert len(note) == 1, r["problems"]
-    p = note[0]
-    assert (p["box"], p["path"], p["severity"]) == ("component", CONTRACT_PATH, "warning")
-    assert "example/psu-650w@1" in p["message"] and "outline" in p["message"]
-    assert p["meaning"] and p["hint"]
+    assert [(p["rule"], p["box"], p["path"]) for p in errors(r)] == [("L3", "component", CONTRACT_PATH)], \
+        r["problems"]
+    p = errors(r)[0]
+    assert "default.svg" in p["message"]
+    assert p["meaning"] and "paste" in p["hint"] and NO_SKIN in p["hint"]
     assert p["line"] == (FIXTURE / CONTRACT_PATH).read_text().splitlines().index("skins: [default]") + 1
+    assert not [q for q in r["problems"] if q["rule"] == "no-skin"], "L3 says it; no second warning"
 
 
 @pytest.mark.heavy
@@ -143,7 +144,7 @@ def test_a_new_vendor_psu_with_no_skin_is_drawn_as_its_outline_labelled_no_skin_
     rear = r["faces"]["rear"]
     assert rear.count(NO_SKIN) == 2, "one label per supply"
     assert SKIN_LATCH not in rear
-    assert [p["rule"] for p in r["problems"]] == ["no-skin"]
+    assert r["problems"] == [], "render's problems are the kit's screening; L3 comes from lint"
 
 
 # ---- a shared namespace is refused --------------------------------------------

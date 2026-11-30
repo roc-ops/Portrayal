@@ -14,11 +14,12 @@ each component and skin box:
     library's is used (ADR 0002). Not written, so lint and the 3D indexes
     never meet two parts with one ref.
   - otherwise written. A contract that declares skins with no skin box in
-    the set at all is SKINLESS: lint does not report its missing skin (L3)
-    but gives one `no-skin` warning, and render draws it from a placeholder
-    skin, the contract's outline and elements labelled "no skin yet".
+    the set at all is SKINLESS: lint reports its missing skin as it would in
+    a checkout (L3, an error), with `L3_HINT`, and render draws it from a
+    placeholder skin, the contract's outline and elements labelled
+    "no skin yet". A clean proposal means what it means in a checkout.
 
-The rules (`shared`, `library-has`, `no-skin`) are the kit's own, like
+The rules (`shared`, `library-has`) are the kit's own, like
 `expand`: lint has no opinion on what a proposal may bring.
 """
 import re
@@ -35,9 +36,11 @@ RULES = {
                "namespace; a new shared part needs its own pull request first"),
     "library-has": ("the library wins over a proposal with the same ref",
                     "drop the box, or, if the part really differs, give it a new name or major"),
-    "no-skin": ("a new vendor component with no skin is drawn as its outline",
-                "paste the skin into the component's skin box if the assistant can draw one; it is optional"),
 }
+
+# the hint on lint's L3 for a skinless contract, in place of lint's own
+L3_HINT = (f"paste the skin into the component's skin box; until then the drawing shows the part as its "
+           f"contract's outline, labelled \"{NO_SKIN}\"")
 
 PART = re.compile(r"^components/([a-z0-9-]+)/([a-z0-9-]+)/v(\d+)/(.+)$")
 
@@ -48,17 +51,21 @@ def part_of(rel):
     return (m.group(1), m.group(2), int(m.group(3)), m.group(4)) if m else None
 
 
-def _problem(rule, f, message, line=None, severity=None):
+def _problem(rule, f, message):
     from portrayal.proposal import problem
 
     meaning, hint = RULES[rule]
-    return problem(f, severity or ("error" if rule == "shared" else "warning"), rule, meaning, hint,
-                   message, line)
+    return problem(f, "error" if rule == "shared" else "warning", rule, meaning, hint, message)
 
 
 def _in_library(ns, name, major, lib_roots):
     return any((Path(r) / "components" / ns / name / f"v{major}" / "contract.yaml").is_file()
                for r in lib_roots)
+
+
+def skins_line(text):
+    """The 1-based line of a contract's `skins:` key, or None."""
+    return _line(text, r"^skins:")
 
 
 def _line(text, pattern):
@@ -104,10 +111,6 @@ def screen(files, lib_roots, overlay_path):
         if not isinstance(spec, dict) or not spec.get("skins") or rel.rsplit("/", 1)[0] in skins:
             continue
         skinless[rel] = spec
-        ref = f"{part[0]}/{part[1]}@{part[2]}"
-        notes.append(_problem("no-skin", f, (
-            f"{NO_SKIN}: {ref} has no skin box, so it is drawn as its contract's outline, labelled "
-            f"\"{NO_SKIN}\""), line=_line(f.get("text") or "", r"^skins:")))
     return kept, notes, skinless
 
 
