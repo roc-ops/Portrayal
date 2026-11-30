@@ -148,3 +148,8 @@ export async function lintProposal(files, options = {}) {
 export async function expandLayout(files, options = {}) {
   return call('expandLayout', 'expand', 'expand', files, options);
 }
+
+// THE PARTS CHECK (#1951) is plain JavaScript over the published components
+// index, no Python; it lives in its own module. The parts list format and the
+// parts answer shape are documented there.
+export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary, GROUPS, SHARED_NAMESPACES } from './proposal-parts.js';

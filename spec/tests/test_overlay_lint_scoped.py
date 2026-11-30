@@ -57,6 +57,14 @@ def findings(r):
                   for m in re.finditer(r"^\s+\S[^\n]*?: \[(L\d+)\][^\n]*", r.stdout, re.M))
 
 
+def warning_counts(r):
+    """{rule: how many warnings}, from each rule's count line. Lint prints five
+    warnings of a rule and tallies the rest by file, so the lines alone would
+    let a sixth go missing unnoticed."""
+    return {m.group(2): int(m.group(1))
+            for m in re.finditer(r"^LINT: (\d+) warning\(s\) \[(L\d+)\]", r.stdout, re.M)}
+
+
 def proposal(tmp_path):
     dst = tmp_path / "proposal"
     shutil.copytree(FIXTURE, dst)
@@ -107,6 +115,8 @@ def test_a_scoped_run_finds_what_the_full_overlay_run_finds_on_the_proposal(tmp_
     assert {"L3", "L55", "L62", "L89"} <= {code for code, _ in expected}, findings(full)
     assert any("led-blob" in line for _, line in expected), findings(full)
     assert findings(scoped) == expected
+    assert warning_counts(scoped) == {c: n for c, n in warning_counts(full).items()
+                                      if c not in SKIPPED}
     assert scoped.returncode == full.returncode
 
 
@@ -120,3 +130,16 @@ def test_a_ref_in_neither_the_library_nor_the_proposal_is_still_l5(tmp_path):
     l5 = [line for code, line in findings(r) if code == "L5"]
     assert any("std/no-such-part@7" in line for line in l5), r.stdout[-3000:]
     assert re.search(r"^LINT: SCOPED RUN", r.stdout, re.M), r.stdout[-3000:]
+
+
+def test_every_library_rule_is_either_run_or_skipped_by_a_scoped_run():
+    """A library-scope rule added to the catalogue has to be placed: run over the
+    proposal (SCOPED_RUNS) or skipped and named (SCOPED_SKIPS). Unplaced, the
+    output could name it as skipped while it still ran, or say nothing."""
+    from portrayal import lint as lint_mod
+    library = {c for c, v in lint_mod.RULES.items() if v[0] == "library"}
+    runs, skips = set(lint_mod.SCOPED_RUNS), set(lint_mod.SCOPED_SKIPS)
+    assert len(library) >= 7
+    assert not runs & skips
+    assert library == runs | (skips - {"L53"}), sorted(library ^ (runs | skips - {"L53"}))
+    assert list(lint_mod.SCOPED_SKIPS) == SKIPPED
