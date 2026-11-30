@@ -90,7 +90,7 @@ import json, os, sys
 os.chdir('/bundle')
 if '/bundle/spec/tools' not in sys.path:
     sys.path.insert(0, '/bundle/spec/tools')
-from portrayal import proposal
+from portrayal import proposal, proposal_layout
 _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
 `);
   const library = stamp ? (({ date, commit }) => ({ date, commit }))(JSON.parse(text(stamp)))
@@ -113,33 +113,50 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
     }
   }
 
-  async function lint(files) {
+  // Write the set, fetch what it reaches, and expand any layout box into the
+  // device.yaml it becomes (#1950), fetching again for what that names.
+  async function prepare(files) {
     // a fresh folder per check: lint's caches are cleared by proposal.reset(),
     // and a new path keeps the YAML cache from answering for an old text
     const root = `/work/p${++n}`;
     py.globals.set('_files_json', JSON.stringify(files));
     py.globals.set('_root', root);
     py.runPython('_placed = proposal.write(json.loads(_files_json), _root)');
-    for (;;) {
-      const missing = JSON.parse(py.runPython(
-        `json.dumps(proposal.unresolved(['${LIB}'], _root))`));
-      const fresh = missing.filter(r => !tried.has(r));
-      if (!fresh.length) break;
-      await Promise.all(fresh.map(fetchComponent));
-    }
+    const resolve = async () => {
+      for (;;) {
+        const missing = JSON.parse(py.runPython(
+          `json.dumps(proposal.unresolved(['${LIB}'], _root))`));
+        const fresh = missing.filter(r => !tried.has(r));
+        if (!fresh.length) break;
+        await Promise.all(fresh.map(fetchComponent));
+      }
+    };
+    await resolve();
+    py.runPython(`_ex = proposal_layout.expand_written(_placed, ['${LIB}'], 'spec/schemas', _root)`);
+    await resolve();
+  }
+
+  async function lint(files) {
+    await prepare(files);
     const out = JSON.parse(py.runPython(
-      `json.dumps(proposal.lint_written(_placed, ['${LIB}'], 'spec/schemas', _root, _facts))`));
+      `json.dumps(proposal_layout.point_back(proposal.lint_written(_placed, ['${LIB}'], 'spec/schemas', _root, _facts), _ex))`));
+    return { ...out, library };
+  }
+
+  async function expand(files) {
+    await prepare(files);
+    const out = JSON.parse(py.runPython('json.dumps(proposal_layout.public(_ex))'));
     return { ...out, library };
   }
 
   // ONE CHECK AT A TIME. A check awaits its fetches between Python calls, and
   // two interleaved would share the Python globals above.
   let queue = Promise.resolve();
-  const serial = files => {
-    const run = queue.then(() => lint(files));
+  const serial = fn => files => {
+    const run = queue.then(() => fn(files));
     queue = run.catch(() => {});
     return run;
   };
 
-  return { lint: serial, library };
+  return { lint: serial(lint), expand: serial(expand), library };
 }

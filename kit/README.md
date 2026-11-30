@@ -142,7 +142,7 @@ shell, the viewer and the rack view.
 | `omnigraffle.js` | OmniGraffle: a `.gstencil` with a named, magnetised shape per port, or one live drawing as a stencil (`toGraffle`) |
 | `ears2d.js` | generic rack ears over a published face in 2D (`drawEars`, `clearEars`), from the plan the 3D viewer builds (`earPlan`); see [Rack ears](#rack-ears) |
 | `housing.js` | a box that opens in two halves (`chassis.halves`): the open state as numbers (`housingPlan`, `bayPlates`), what a page or an agent is told (`describeHalves`, `openViewOf`, `viewFor`), no three.js and no DOM. `createViewer(el, {housing: 'open'})` or `viewer.setHousing('open')` draws it; closed is the default and the only state of a box with no halves |
-| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `warmUp`); see [Checking a proposal](#checking-a-proposal). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, not exported on their own |
+| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `expandLayout`, `warmUp`); see [Checking a proposal](#checking-a-proposal). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, not exported on their own |
 | `positions.js` | the Explorer's control for a part that slides (`positionControl`): a slider over the range, a button for each named stop and a reset, written through the shell's `setFields`; see [A part that slides](#a-part-that-slides) |
 
 Plain ES modules. No bundler, no build step.
@@ -2216,6 +2216,26 @@ sends the file set to `python3 spec/tools/portrayal/proposal_server.py` on a
 checkout instead, which runs the same code against the whole library and
 answers with the same shape. It binds 127.0.0.1 only: it is for a live demo
 from the presenter's own machine, never a service visitors' files go to.
+
+**A layout box.** A proposal may carry a `layout.yaml` (box `layout`) instead
+of a `device.yaml`: port blocks for runs of identical ports, longhand for the
+rest. `expandLayout(files, options)` runs the library's own `expand.py` on it,
+against the library and then the proposal's own new vendor components, and
+returns the `device.yaml` it becomes, byte for byte what `expand.py` writes:
+
+```js
+const x = await expandLayout(files, { bundleUrl: '/dist/proposal/' });
+// x.devices   [{box: 'device', path, layout, text, notes}]  - one per layout that expanded
+// x.problems  [{box: 'layout', path, line, severity: 'error', rule: 'expand', meaning, hint, message}]
+// x.library   {date, commit}
+```
+
+`lintProposal` given a layout expands it first and lints the device it becomes.
+A finding on that device comes back against the layout box: at the block that
+made the item it names, else at the layout's own line for what it names, else
+at no line, with `expanded: {path, line}` on the device.yaml. A layout that
+does not expand is one `expand` error against the layout box, on its block's
+line where one block is at fault; it is never thrown.
 
 ## three.js
 
