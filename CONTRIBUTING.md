@@ -515,6 +515,26 @@ the public parts its devices seat, so a public part that moves asks for the
 bump. `python3 spec/tools/portrayal/devicelock.py --library ../my-library
 --below library` checks it, and `--update` records it.
 
+To check one proposed device quickly, lint it as an overlay with `--scoped`:
+
+```sh
+python3 spec/tools/portrayal/lint.py --schemas spec/schemas --library library \
+  --library ../proposal --only-root ../proposal --scoped
+```
+
+A scoped run looks up only the components the proposal names and what those
+compose, by ref. It gives the proposal's files the same findings as the full
+overlay lint, less the rules it skips. It skips the lock check (L53), which
+hashes every component in the library, and the `library` rules in
+`--list-rules` whose answer needs the rest of the library. Two `library` rules
+still run, because they are about the proposal's own folder: L55 (its vendor
+is registered) and L89 (each component it writes is seated). The output names
+each rule it skipped. A skipped rule has not passed, so the build's overlay
+lint is still the one that passes a library. Two reads still cover the whole
+library: L62's vocabulary of connector words, and the accept list that a slot
+or bay naming an `interface` is checked against (L6, L114), which is found by
+reading every contract.
+
 The kit loads the two dists side by side. Give `createShell`, `createViewer`,
 `loadCatalog` and `loadSlots` a list, `[publicDist, overlayDist]`, where they
 took one: a later root adds devices and parts, and an id in two roots is an
