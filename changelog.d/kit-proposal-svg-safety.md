@@ -1,4 +1,4 @@
-### Security
+### Fixed
 - A proposal's SVG is checked against an allowlist before it is used
   (portrayal-site#286). Every skin box (any `.svg` the set brings) keeps only
   the static shape, text, gradient and clip elements and their presentation
