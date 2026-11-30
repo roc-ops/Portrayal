@@ -75,6 +75,9 @@ def test_a_bad_path_is_an_error_on_its_box_and_nothing_is_written(tmp_path, box,
     assert p["line"] is None
 
 
+SKIN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 54 38"><rect width="54" height="38"/></svg>\n'
+
+
 GOOD = {
     "device, no prefix": ("device", "acme/m1/device.yaml", "devices/acme/m1/device.yaml"),
     "device, prefixed": ("device", "devices/acme/m1/device.yaml", "devices/acme/m1/device.yaml"),
@@ -86,7 +89,9 @@ GOOD = {
 
 @pytest.mark.parametrize("box,path,rel", GOOD.values(), ids=GOOD.keys())
 def test_a_good_path_is_written_where_its_box_belongs(tmp_path, box, path, rel):
-    placed, files = written(tmp_path, [{"box": box, "path": path, "text": CONTRACT}])
+    # a skin box gets an SVG: the skin screen (proposal_svg) refuses anything else
+    text = SKIN if box == "skin" else CONTRACT
+    placed, files = written(tmp_path, [{"box": box, "path": path, "text": text}])
     assert files == [f"sandbox/proposal/{rel}"]
     assert list(placed) == [rel]
     assert placed.notes == []
