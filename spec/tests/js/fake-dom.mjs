@@ -36,6 +36,10 @@ export class Node {
     c.parentNode = this;
     return c;
   }
+  replaceChildren(...nodes) {
+    for (const c of [...this.children]) c.remove();
+    for (const n of nodes) this.appendChild(n);
+  }
   remove() {
     const p = this.parentNode;
     if (!p) return;
