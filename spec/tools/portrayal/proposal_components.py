@@ -49,10 +49,11 @@ def part_of(rel):
 
 
 def _problem(rule, f, message, line=None, severity=None):
+    from portrayal.proposal import problem
+
     meaning, hint = RULES[rule]
-    return {"box": f.get("box"), "path": f["path"], "line": line,
-            "severity": severity or ("error" if rule == "shared" else "warning"),
-            "rule": rule, "meaning": meaning, "hint": hint, "message": message}
+    return problem(f, severity or ("error" if rule == "shared" else "warning"), rule, meaning, hint,
+                   message, line)
 
 
 def _in_library(ns, name, major, lib_roots):

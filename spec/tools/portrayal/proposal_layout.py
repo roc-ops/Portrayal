@@ -169,8 +169,7 @@ def expand_text(text, lib_roots, standards):
 
 
 def _problem(f, message, line):
-    return {"box": f.get("box"), "path": f["path"], "line": line, "severity": "error",
-            "rule": RULE, "meaning": MEANING, "hint": HINT, "message": message}
+    return proposal.problem(f, "error", RULE, MEANING, HINT, message, line)
 
 
 def expand_written(placed, lib_roots, schemas, root):
@@ -217,9 +216,9 @@ def _id_line(text, message):
     """The line of `text` that gives an item an id the message names as a bare
     word (`port mgmt has no cutout`, `unresolvable ref ... (port-7)`), or None."""
     for word in re.findall(r"[A-Za-z0-9][\w-]*", message):
-        for n, line in enumerate(text.splitlines(), 1):
-            if re.search(rf"\bid:\s*['\"]?{re.escape(word)}['\"]?\s*(?:[,}}]|$)", line):
-                return n
+        n = proposal.id_line(text, word)
+        if n:
+            return n
     return None
 
 

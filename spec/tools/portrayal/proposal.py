@@ -155,6 +155,23 @@ def reset():
     lint.reset_caches()
 
 
+def id_line(text, word):
+    """The 1-based line of `text` that gives an item the id `word`
+    (`id: word`, quoted or not, in a flow or block mapping), or None."""
+    pat = re.compile(rf"\bid:\s*['\"]?{re.escape(word)}['\"]?\s*(?:[,}}]|$)")
+    for n, line in enumerate(text.splitlines(), 1):
+        if pat.search(line):
+            return n
+    return None
+
+
+def problem(f, severity, rule, meaning, hint, message, line=None):
+    """One finding as `lintProposal` returns it, on the file `f` of the set
+    (None: on no file of it)."""
+    return {"box": f.get("box") if f else None, "path": f["path"] if f else None, "line": line,
+            "severity": severity, "rule": rule, "meaning": meaning, "hint": hint, "message": message}
+
+
 def line_of(text, message):
     """The 1-based line of `text` a finding is about, or None when the message
     names nothing that can be found in the file. A line the message states
@@ -172,9 +189,9 @@ def line_of(text, message):
             if tok and tok not in tokens:
                 tokens.append(tok)
     for tok in tokens:
-        for n, line in enumerate(lines, 1):
-            if re.search(rf"\bid:\s*['\"]?{re.escape(tok)}['\"]?\s*(?:[,}}]|$)", line):
-                return n
+        n = id_line(text, tok)
+        if n:
+            return n
     for tok in tokens:
         for n, line in enumerate(lines, 1):
             if tok in line:
@@ -199,16 +216,8 @@ def findings(raw, severity, root, placed):
             # finding belongs to the files under it, at no one line
             src = next((f for k, f in placed.items() if k.startswith(rel + "/")), None)
         entry = lint.RULES.get(rule) or ("", "", "")
-        out.append({
-            "box": src.get("box") if src else None,
-            "path": shown,
-            "line": line,
-            "severity": severity,
-            "rule": rule,
-            "meaning": entry[1],
-            "hint": entry[2],
-            "message": message,
-        })
+        out.append(problem({"box": src.get("box") if src else None, "path": shown}, severity, rule,
+                           entry[1], entry[2], message, line))
     return out
 
 
