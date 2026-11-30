@@ -50,6 +50,17 @@ function refFolder(ref) {
   return m ? `${m[1]}/${m[2]}/v${m[3]}` : null;
 }
 
+/** The refs of a set's component and skin boxes, read off their paths. */
+function boxRefs(files) {
+  const refs = new Set();
+  for (const f of files) {
+    if (f.box !== 'component' && f.box !== 'skin') continue;
+    const m = /^(?:components\/)?([a-z0-9-]+)\/([a-z0-9-]+)\/v(\d+)\//.exec(String(f.path).replace(/^\/+/, ''));
+    if (m) refs.add(`${m[1]}/${m[2]}@${m[3]}`);
+  }
+  return [...refs];
+}
+
 async function loadPython(pyodideUrl) {
   const url = pyodideUrl || (IS_NODE ? 'pyodide' : PYODIDE_CDN);
   const { loadPyodide } = await import(url);
@@ -123,7 +134,11 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
     const root = `/work/p${++n}`;
     py.globals.set('_files_json', JSON.stringify(files));
     py.globals.set('_root', root);
-    py.runPython(`_placed = ${writer}(json.loads(_files_json), _root)`);
+    // THE LIBRARY WINS (ADR 0002, #1953): a component or skin box whose ref
+    // the library has is set aside by `write`, which looks for the library's
+    // copy on disk, so fetch those first
+    await Promise.all(boxRefs(files).filter(r => !tried.has(r)).map(fetchComponent));
+    py.runPython(`_placed = ${writer}(json.loads(_files_json), _root, ['${LIB}'])`);
     const resolve = async () => {
       for (;;) {
         const missing = JSON.parse(py.runPython(

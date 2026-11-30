@@ -45,7 +45,7 @@ class Checker:
         # a fresh folder per check, as the browser does: lint caches by path
         self.n += 1
         root = self.work / f"p{self.n}"
-        placed = proposal.write(files, root)
+        placed = proposal.write(files, root, [self.library])
         ex = proposal_layout.expand_written(placed, [self.library], self.schemas, root)
         return root, placed, ex
 

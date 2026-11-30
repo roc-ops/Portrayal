@@ -165,3 +165,7 @@ export { renderProposal, proposalDist } from './proposal-render.js';
 // THE PROMPTS (#1952): prompt 1 is written by the build; prompt 2 is assembled
 // from a parts answer, in plain JavaScript, in its own module.
 export { promptTwo, loadPrompts } from './proposal-prompts.js';
+
+// The box pairs a proposal's new vendor components need (#1953); see
+// proposal-components.js.
+export { componentBoxes } from './proposal-components.js';

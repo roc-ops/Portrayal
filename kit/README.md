@@ -2325,6 +2325,8 @@ const r = await renderProposal(files, { bundleUrl: '/dist/proposal/', config: 'b
 // r.config   the one drawn;  r.device  the device's name
 // r.missing  ['top', ...]  the six faces the device does not draw (a `draft` proposal)
 // r.dist     {path: text}  the proposal's overlay build, the 3D viewer's source
+// r.problems [{box, path, rule, ...}]  component boxes refused, set aside or drawn
+//            as an outline (#1953; see "New vendor components")
 // r.library  {date, commit}
 const viewer = createViewer(el, { dist: proposalDist(r, '/dist/') });
 await viewer.load({ device: r.device, config: r.config });
@@ -2349,6 +2351,27 @@ reads: a path the proposal built is served from `result.dist` as a `data:`
 URL, and every other path from `library` (a base URL, or a path -> URL
 function such as `packageDist` returns). `components.json` is read as
 `layeredDist` reads it, so the proposal's own parts join the library's.
+
+### New vendor components
+
+A proposal may bring a **vendor component** the library does not have
+(#1953): a contract box (`box: 'component'`, `ns/name/vN/contract.yaml`) and,
+optionally, a skin box (`box: 'skin'`, `ns/name/vN/skins/<skin>.svg`). Lint
+checks the contract with the component rules, and `renderProposal` draws it
+with the pasted skin. Three cases come back as problems on the box, from
+`lintProposal` and in `renderProposal`'s `problems`, never as a throw:
+
+| rule | severity | when | what happens |
+|---|---|---|---|
+| `shared` | error | the box is in `std/`, `common/` or `generic/` | not used: a shared component needs its own pull request first. A device that names it gets L5 from lint, and cannot be drawn |
+| `library-has` | warning | the library already has the ref | set aside, and the library's part is used (ADR 0002), so the 3D indexes never meet two parts with one ref |
+| `no-skin` | warning | a contract that declares skins has no skin box at all | lint does not report the missing skin (L3); the part is drawn as its contract's outline and elements, dashed, labelled "no skin yet" |
+
+`componentBoxes({answer, files, library})` lists the box pairs a page should
+offer: one per ref the parts answer marks `new-vendor-component`, and one per
+ref a device or layout box names that is neither shared nor in
+`library.components` (the parts check's `components` list). Each entry is
+`{ref, from: ['parts' | 'device'], contract: {box, path}, skin: {box, path}}`.
 
 ## three.js
 
