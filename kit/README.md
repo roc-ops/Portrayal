@@ -142,7 +142,7 @@ shell, the viewer and the rack view.
 | `omnigraffle.js` | OmniGraffle: a `.gstencil` with a named, magnetised shape per port, or one live drawing as a stencil (`toGraffle`) |
 | `ears2d.js` | generic rack ears over a published face in 2D (`drawEars`, `clearEars`), from the plan the 3D viewer builds (`earPlan`); see [Rack ears](#rack-ears) |
 | `housing.js` | a box that opens in two halves (`chassis.halves`): the open state as numbers (`housingPlan`, `bayPlates`), what a page or an agent is told (`describeHalves`, `openViewOf`, `viewFor`), no three.js and no DOM. `createViewer(el, {housing: 'open'})` or `viewer.setHousing('open')` draws it; closed is the default and the only state of a box with no halves |
-| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `expandLayout`, `warmUp`), a parts list sorted against the published index (`partsCheck`), and prompt 2 assembled from a parts answer (`promptTwo`, `loadPrompts`); see [Checking a proposal](#checking-a-proposal). `renderProposal` and `proposalDist` draw it (see [Drawing a proposal](#drawing-a-proposal)). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, `proposal-parts.js` its parts check, `proposal-prompts.js` its prompts, and `proposal-render.js` and `proposal-render-engine.js` its drawing, not exported on their own |
+| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `expandLayout`, `warmUp`), a parts list sorted against the published index (`partsCheck`), and prompt 2 assembled from a parts answer (`promptTwo`, `loadPrompts`); see [Checking a proposal](#checking-a-proposal). `renderProposal` and `proposalDist` draw it (see [Drawing a proposal](#drawing-a-proposal)). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, `proposal-parts.js` its parts check, `proposal-prompts.js` its prompts, `proposal-render.js` and `proposal-render-engine.js` its drawing, `proposal-components.js` its new vendor components' box pairs and `proposal-load.js` its JSON loading, not exported on their own; which exports are the contract is under [Checking a proposal](#checking-a-proposal) |
 | `positions.js` | the Explorer's control for a part that slides (`positionControl`): a slider over the range, a button for each named stop and a reset, written through the shell's `setFields`; see [A part that slides](#a-part-that-slides) |
 
 Plain ES modules. No bundler, no build step.
@@ -2203,6 +2203,28 @@ the library (#1947), and the findings are what the command line prints for the
 same files; a test holds the two to each other. `line` is `null` when the
 finding names nothing that can be found in its file, and `box` is `null` for a
 finding on no file of the set.
+
+**What is the contract.** These exports of `@portrayal/kit/proposal` are the
+public contract, held to their documented shapes across minor versions:
+`lintProposal`, `expandLayout`, `warmUp`, `renderProposal`, `proposalDist`,
+`partsCheck`, `checkParts`, `parsePartsList`, `loadPartsLibrary`, `GROUPS`,
+`SHARED_NAMESPACES`, `promptTwo`, `loadPrompts` and `componentBoxes`. Anything
+else it exports is internal and may change or go in any release:
+`callTools` (how `proposal-render.js` reaches the tools) and `indexLibrary`
+(the parts check's index of a loaded library). The modules behind it
+(`proposal-engine.js`, `proposal-worker.js`, `proposal-parts.js`,
+`proposal-prompts.js`, `proposal-render.js`, `proposal-render-engine.js`,
+`proposal-components.js`, `proposal-load.js`) are not exported on their own.
+
+**The bundle is not in the npm package.** `@portrayal/kit` ships the
+JavaScript only. The Python tools, the per-component files and the prompts are
+the build's `dist/proposal/` folder (`./build.sh`, or
+`spec/tools/portrayal/proposal_bundle.py --out library/dist` alone). A page
+that installs the kit from npm must host that folder itself, from the build of
+the library it checks against, and pass its URL as `bundleUrl` (and
+`loadPrompts`'s `bundleUrl`, and the parts check's `distUrl` for the folder
+above it): the default, `../dist/proposal/` beside the page, only exists where
+the page is served from a Portrayal build.
 
 What it loads: Pyodide 0.28.3 and PyYAML and jsonschema from the jsDelivr CDN
 (`pyodideUrl` overrides; under Node it imports the `pyodide` package), and
