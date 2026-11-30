@@ -142,7 +142,7 @@ shell, the viewer and the rack view.
 | `omnigraffle.js` | OmniGraffle: a `.gstencil` with a named, magnetised shape per port, or one live drawing as a stencil (`toGraffle`) |
 | `ears2d.js` | generic rack ears over a published face in 2D (`drawEars`, `clearEars`), from the plan the 3D viewer builds (`earPlan`); see [Rack ears](#rack-ears) |
 | `housing.js` | a box that opens in two halves (`chassis.halves`): the open state as numbers (`housingPlan`, `bayPlates`), what a page or an agent is told (`describeHalves`, `openViewOf`, `viewFor`), no three.js and no DOM. `createViewer(el, {housing: 'open'})` or `viewer.setHousing('open')` draws it; closed is the default and the only state of a box with no halves |
-| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `warmUp`); see [Checking a proposal](#checking-a-proposal). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, not exported on their own |
+| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `warmUp`), and a parts list sorted against the published index (`partsCheck`); see [Checking a proposal](#checking-a-proposal). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, and `proposal-parts.js` its parts check, not exported on their own |
 | `positions.js` | the Explorer's control for a part that slides (`positionControl`): a slider over the range, a button for each named stop and a reset, written through the shell's `setFields`; see [A part that slides](#a-part-that-slides) |
 
 Plain ES modules. No bundler, no build step.
@@ -2216,6 +2216,41 @@ sends the file set to `python3 spec/tools/portrayal/proposal_server.py` on a
 checkout instead, which runs the same code against the whole library and
 answers with the same shape. It binds 127.0.0.1 only: it is for a live demo
 from the presenter's own machine, never a service visitors' files go to.
+
+### The parts check
+
+Before any YAML is written, `partsCheck` sorts a **parts list** against the
+published library and returns a **parts answer**. It is plain JavaScript over
+the build's `components.json`, `vendors.json` and `standards.json`, with no
+Python, and takes a few milliseconds once they are loaded.
+
+```js
+import { partsCheck } from '@portrayal/kit/proposal';
+
+const answer = await partsCheck(`vendor: cisco
+model: N9K-C93180YC-FX3
+- port: sfp | count: 48 | rows: 2 | form: ganged | face: front
+- port: qsfp28 | count: 6 | rows: 1 | face: front
+- part: cisco/nxa-pac-1100w | count: 2 | face: rear`, { distUrl: '/dist/' });
+// answer.lines   [{n, text, kind, group, blocking, ref, standard, count, rows, face,
+//                  form, forms, choose, candidates, more, reason}]
+// answer.counts  {'in-library', 'new-vendor-component', 'new-shared-component', 'unsure'}
+// answer.newVendorComponents, newSharedComponents, newStandards, unknownVendors, unread
+// answer.blocked true when a new shared component or a new standard stops the device
+```
+
+Each line lands in one group: `in-library` (its `ref` is the reference to
+write), `new-vendor-component` (written with the proposal, at `ref`),
+`new-shared-component` (blocks: it needs its own pull request first) or
+`unsure` (ask a maintainer, or choose from `candidates`, a pick list of at most
+eight). Matching is on standard (`conforms:`), namespace and name only. A port
+line that says `ganged` or `single` gets that form in `forms`, with the
+registry's `pitch` and `rowPitch`; one that says neither gets both forms and
+`choose: 'photo'`. A standard the registry does not hold is listed in
+`newStandards` and blocks; a vendor the vendors registry does not hold is
+listed in `unknownVendors` and does not. The list format and every field are
+documented at the top of `proposal-parts.js`. `{library: {components, vendors,
+standards}}` in place of `distUrl` checks against data already loaded.
 
 ## three.js
 
