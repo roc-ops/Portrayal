@@ -51,45 +51,48 @@ async function main() {
 
   status("importing lint and render");
   py.runPython("import sys; sys.path.insert(0, '/work')");
-  const rc = py.pyimport("run_check");
-  const setup = JSON.parse(JSON.stringify(rc.setup("/work").toJs({ dict_converter: Object.fromEntries })));
+  const runCheck = py.pyimport("run_check");
+  const setup = JSON.parse(JSON.stringify(runCheck.setup("/work").toJs({ dict_converter: Object.fromEntries })));
   lap("import_tools");
 
   status("first check: lint and render");
-  const first = JSON.parse(rc.check());
+  const first = JSON.parse(runCheck.check());
   stages.lint = first.lint_s; stages.render = first.render_s;
   lap("first_check");
   const firstTotal = (performance.now() - T0) / 1000;
-  log(`FIRST CHECK TOTAL: ${firstTotal.toFixed(2)} s  (lint ${first.lint_s.toFixed(2)}, render ${first.render_s.toFixed(2)})`);
-  document.getElementById("front").innerHTML = rc.front_svg();
+  // from navigation start (timeOrigin), so pyodide.js's own download and the
+  // page load before main() ran are counted too
+  const firstFromNav = performance.now() / 1000;
+  log(`FIRST CHECK TOTAL: ${firstTotal.toFixed(2)} s, ${firstFromNav.toFixed(2)} s from navigation  (lint ${first.lint_s.toFixed(2)}, render ${first.render_s.toFixed(2)})`);
+  document.getElementById("front").innerHTML = runCheck.front_svg();
 
   // RE-CHECKS: a one-line edit (the chassis silkscreen text), then lint and
   // render again. Timed from the edit to the drawing being in the page.
-  const re = [];
+  const rechecksDone = [];
   let label = "OVL-SW";
   for (let i = 1; i <= rechecks; i++) {
     status(`re-check ${i}`);
     const next = `OVL-SW-${i}`;
     const a = performance.now();
-    rc.edit(`text: ${label},`, `text: ${next},`);
-    const r = JSON.parse(rc.check());
-    document.getElementById("front").innerHTML = rc.front_svg();
+    runCheck.edit(`text: ${label},`, `text: ${next},`);
+    const r = JSON.parse(runCheck.check());
+    document.getElementById("front").innerHTML = runCheck.front_svg();
     const total = (performance.now() - a) / 1000;
-    const shown = rc.front_svg().includes(next);
-    re.push({ total, lint: r.lint_s, render: r.render_s, edit_shown: shown, errors: r.errors.length });
+    const shown = runCheck.front_svg().includes(next);
+    rechecksDone.push({ total, lint: r.lint_s, render: r.render_s, edit_shown: shown, errors: r.errors.length });
     log(`re-check ${i}: ${total.toFixed(2)} s (lint ${r.lint_s.toFixed(2)}, render ${r.render_s.toFixed(2)}), edit drawn: ${shown}`);
     label = next;
   }
 
   // NOT VACUOUS: an edit lint must reject (a ref that does not exist, L5)
   status("error re-check");
-  const b = performance.now();
-  rc.edit("ref: std/rj45@2", "ref: std/rj45@9");
-  const bad = JSON.parse(rc.check());
-  const badTotal = (performance.now() - b) / 1000;
+  const errStart = performance.now();
+  runCheck.edit("ref: std/rj45@2", "ref: std/rj45@9");
+  const bad = JSON.parse(runCheck.check());
+  const badTotal = (performance.now() - errStart) / 1000;
   log(`error re-check: ${badTotal.toFixed(2)} s, ${bad.errors.length} error(s): ${bad.errors.map(e => e.slice(e.indexOf("["), e.indexOf("[") + 60)).join(" | ")}`);
 
-  const sorted = re.map(x => x.total).sort((x, y) => x - y);
+  const sorted = rechecksDone.map(x => x.total).sort((x, y) => x - y);
   const result = {
     userAgent: navigator.userAgent,
     hardwareConcurrency: navigator.hardwareConcurrency,
@@ -98,8 +101,9 @@ async function main() {
     libyaml: setup.libyaml,
     stages,
     first_check_total_s: firstTotal,
+    first_check_from_navigation_s: firstFromNav,
     first_check: { lint_exit: first.lint_exit, render_exit: first.render_exit, errors: first.errors, warnings: first.warnings, svgs: first.svgs, lint_tail: first.lint_tail },
-    rechecks: re,
+    rechecks: rechecksDone,
     recheck_median_s: sorted[Math.floor(sorted.length / 2)],
     recheck_max_s: sorted[sorted.length - 1],
     error_recheck: { total_s: badTotal, errors: bad.errors, render_exit: bad.render_exit, render_tail: bad.render_tail },

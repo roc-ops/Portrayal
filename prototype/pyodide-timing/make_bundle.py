@@ -33,8 +33,9 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-OVERLAY = "spec/tests/fixtures/overlay-example"
-DEVICE = f"{OVERLAY}/devices/example/overlay-switch/device.yaml"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_check import LINT_ARGV, OVERLAY, render_argv  # noqa: E402  the timed run's own argv
+
 ROOTS = ["library", OVERLAY]
 SKIP_STACKS = ("_id_corpus_files", "_candidates_files")
 
@@ -58,7 +59,7 @@ def main(out_dir, py313=None):
           f"{time.monotonic() - t0:.1f}s natively")
 
     opened = set()
-    busy = []
+    in_hook = False
 
     def skipped_caller():
         f = sys._getframe(2)
@@ -69,13 +70,14 @@ def main(out_dir, py313=None):
         return False
 
     def hook(event, args):
-        if busy or event != "open" or not args or not isinstance(args[0], (str, os.PathLike)):
+        nonlocal in_hook
+        if in_hook or event != "open" or not args or not isinstance(args[0], (str, os.PathLike)):
             return
-        busy.append(1)
+        in_hook = True          # the frame walk and stat below must not re-enter
         try:
             record(args[0])
         finally:
-            busy.pop()
+            in_hook = False
 
     def record(arg):
         if skipped_caller():
@@ -92,20 +94,17 @@ def main(out_dir, py313=None):
 
     sys.addaudithook(hook)
     scratch = Path(tempfile.mkdtemp(prefix="pyodide-timing-"))
-    for argv, fn in (
-        (["lint.py", "--schemas", "spec/schemas", "--library", "library",
-          "--library", OVERLAY, "--only-root", OVERLAY, "--device", "overlay-switch"], lint.main),
-        (["render.py", DEVICE, "--library", "library", "--library", OVERLAY,
-          "--out", str(scratch)], render.main),
-    ):
-        sys.argv = argv
+    for argv, fn in ((LINT_ARGV, lint.main), (render_argv(scratch), render._cli)):
+        sys.argv = list(argv)
         try:
-            fn()
+            code = fn()
         except SystemExit as e:
-            if e.code not in (0, None):
-                raise
-    sys.addaudithook(lambda *a: None)  # hooks cannot be removed; this one is inert
+            code = e.code
+        if code not in (0, None):
+            raise SystemExit(f"{argv[0]} failed natively ({code}); the bundle would be wrong")
 
+    # `files` is taken from `opened` now, so the hook (which cannot be removed)
+    # recording the zip writes below changes nothing
     # the whole tool package and schema folder, not only the modules touched:
     # the browser imports by package, and a lazily imported module the native
     # run happened not to reach must still be there
@@ -138,13 +137,13 @@ def main(out_dir, py313=None):
                         "unchecked-hash", str(work / "spec/tools"), str(work / "run_check.py")],
                        check=True)
         (work / "id-corpus.json").write_text(json.dumps(vocab, separators=(",", ":")))
-        buf2 = io.BytesIO()
-        with zipfile.ZipFile(buf2, "w", zipfile.ZIP_DEFLATED) as z:
+        pyc_buf = io.BytesIO()
+        with zipfile.ZipFile(pyc_buf, "w", zipfile.ZIP_DEFLATED) as z:
             for q in sorted(work.rglob("*")):
                 if q.is_file():
                     z.write(q, q.relative_to(work).as_posix())
-        pyc_bytes = len(buf2.getvalue())
-        (out_dir / "bundle-pyc.zip").write_bytes(buf2.getvalue())
+        pyc_bytes = len(pyc_buf.getvalue())
+        (out_dir / "bundle-pyc.zip").write_bytes(pyc_buf.getvalue())
 
     lib = [f for f in files if f.startswith("library/")]
     summary = {

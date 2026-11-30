@@ -17,8 +17,12 @@ from pathlib import Path
 OVERLAY = "spec/tests/fixtures/overlay-example"
 DEVICE = f"{OVERLAY}/devices/example/overlay-switch/device.yaml"
 OUT = "out"
+LINT_ARGV = ["lint.py", "--schemas", "spec/schemas", "--library", "library",
+             "--library", OVERLAY, "--only-root", OVERLAY, "--device", "overlay-switch"]
 
-_t = {}
+
+def render_argv(out=OUT):
+    return ["render.py", DEVICE, "--library", "library", "--library", OVERLAY, "--out", str(out)]
 
 
 def setup(root="."):
@@ -58,12 +62,9 @@ def check():
     lint.ERRORS.clear()
     lint.WARNINGS.clear()
     t0 = time.perf_counter()
-    lint_code, lint_out = _run(lint.main, [
-        "lint.py", "--schemas", "spec/schemas", "--library", "library",
-        "--library", OVERLAY, "--only-root", OVERLAY, "--device", "overlay-switch"])
+    lint_code, lint_out = _run(lint.main, LINT_ARGV)
     t1 = time.perf_counter()
-    render_code, render_out = _run(render._cli, [
-        "render.py", DEVICE, "--library", "library", "--library", OVERLAY, "--out", OUT])
+    render_code, render_out = _run(render._cli, render_argv())
     t2 = time.perf_counter()
     svgs = sorted(p.name for p in Path(OUT).glob("*.svg"))
     return json.dumps({
