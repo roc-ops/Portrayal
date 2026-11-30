@@ -90,7 +90,7 @@ import json, os, sys
 os.chdir('/bundle')
 if '/bundle/spec/tools' not in sys.path:
     sys.path.insert(0, '/bundle/spec/tools')
-from portrayal import proposal
+from portrayal import proposal, proposal_layout
 _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
 `);
   const library = stamp ? (({ date, commit }) => ({ date, commit }))(JSON.parse(text(stamp)))
@@ -114,8 +114,9 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
   }
 
   // Write the set as Python globals `_placed` (from `writer`, a Python
-  // function of (files, root)) and `_root`, then fetch every component it
-  // reaches that is not on disk yet. Every op starts here.
+  // function of (files, root)) and `_root`, fetch what it reaches, and expand
+  // any layout box into the device.yaml it becomes (#1950) as `_ex`, fetching
+  // again for what that names. Every op starts here.
   async function prepare(files, writer = 'proposal.write') {
     // a fresh folder per check: lint's caches are cleared by proposal.reset(),
     // and a new path keeps the YAML cache from answering for an old text
@@ -123,20 +124,31 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
     py.globals.set('_files_json', JSON.stringify(files));
     py.globals.set('_root', root);
     py.runPython(`_placed = ${writer}(json.loads(_files_json), _root)`);
-    for (;;) {
-      const missing = JSON.parse(py.runPython(
-        `json.dumps(proposal.unresolved(['${LIB}'], _root))`));
-      const fresh = missing.filter(r => !tried.has(r));
-      if (!fresh.length) break;
-      await Promise.all(fresh.map(fetchComponent));
-    }
+    const resolve = async () => {
+      for (;;) {
+        const missing = JSON.parse(py.runPython(
+          `json.dumps(proposal.unresolved(['${LIB}'], _root))`));
+        const fresh = missing.filter(r => !tried.has(r));
+        if (!fresh.length) break;
+        await Promise.all(fresh.map(fetchComponent));
+      }
+    };
+    await resolve();
+    py.runPython(`_ex = proposal_layout.expand_written(_placed, ['${LIB}'], 'spec/schemas', _root)`);
+    await resolve();
     return root;
   }
 
   async function lint(files) {
     await prepare(files);
     const out = JSON.parse(py.runPython(
-      `json.dumps(proposal.lint_written(_placed, ['${LIB}'], 'spec/schemas', _root, _facts))`));
+      `json.dumps(proposal_layout.point_back(proposal.lint_written(_placed, ['${LIB}'], 'spec/schemas', _root, _facts), _ex))`));
+    return { ...out, library };
+  }
+
+  async function expand(files) {
+    await prepare(files);
+    const out = JSON.parse(py.runPython('json.dumps(proposal_layout.public(_ex))'));
     return { ...out, library };
   }
 
@@ -150,5 +162,5 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
     return run;
   };
 
-  return { lint: serial(lint), library, py, prepare, serial, lib: LIB };
+  return { lint: serial(lint), expand: serial(expand), library, py, prepare, serial, lib: LIB };
 }

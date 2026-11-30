@@ -20,7 +20,8 @@ import { distResolver } from './dist.js';
 export async function renderProposal(files, options = {}) {
   const config = options.config ?? null;
   if (config !== null && typeof config !== 'string') throw new TypeError('renderProposal: config must be a configuration name');
-  return callTools('render', files, options, { config }, engine => renderOn(engine, files, config));
+  return callTools('renderProposal', 'render', 'render', files, options, { config },
+    engine => renderOn(engine, files, config));
 }
 
 const dataUrl = (path, text) =>

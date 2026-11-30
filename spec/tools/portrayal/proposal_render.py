@@ -116,8 +116,8 @@ def device_file(placed, root):
     devs = [rel for rel, f in placed.items()
             if f.get("box") == "device" and rel.startswith("devices/") and rel.endswith("device.yaml")]
     if len(devs) != 1:
-        raise ValueError("renderProposal: the file set needs exactly one device box with a device.yaml"
-                         f" (it has {len(devs)}); expand a layout with expandLayout first")
+        raise ValueError("renderProposal: the file set needs exactly one device, a device box with a"
+                         f" device.yaml or a layout box (it has {len(devs)})")
     return Path(root) / devs[0]
 
 
@@ -134,18 +134,41 @@ def write(files, root):
     return placed
 
 
-def render_files(files, lib_roots, root, config=None):
-    """Write the set under `root` and draw it against `lib_roots`."""
-    return render_written(write(files, root), lib_roots, root, config)
+def render_files(files, lib_roots, root, config=None, schemas="spec/schemas"):
+    """Write the set under `root`, expand a layout box (#1950), and draw it
+    against `lib_roots`."""
+    from portrayal import proposal_layout
+
+    placed = write(files, root)
+    ex = proposal_layout.expand_written(placed, lib_roots, schemas, root)
+    return render_written(placed, lib_roots, root, config, ex)
 
 
-def render_written(placed, lib_roots, root, config=None):
-    """Build the set `proposal.write()` put under `root` against `lib_roots`
+def as_written(placed, root, ex):
+    """A layout box's device.yaml as `expand.py` wrote it: `expand_written`
+    leaves it at `modelled` for lint, and a drawing says what the device
+    states. A layout that did not expand is an error with its message."""
+    if not ex:
+        return
+    if ex.get("problems") and not ex.get("devices"):
+        p = ex["problems"][0]
+        at = f" (line {p['line']})" if p.get("line") else ""
+        raise ValueError(f"renderProposal: the layout {p.get('path')} does not expand{at}: {p.get('message')}")
+    by_path = {d["path"]: d["text"] for d in ex.get("devices") or []}
+    for rel, f in placed.items():
+        if f.get("box") == "device" and f.get("path") in by_path:
+            (Path(root) / rel).write_text(by_path[f["path"]])
+
+
+def render_written(placed, lib_roots, root, config=None, ex=None):
+    """Build the set `write()` put under `root` (with `ex`, what
+    `proposal_layout.expand_written` made of its layout) against `lib_roots`
     and return what `renderProposal` hands back, less `library`."""
     from portrayal import components_index, devices_index, render
 
     root = Path(root)
     out = root.parent / f"{root.name}-dist"
+    as_written(placed, root, ex)
     dev_yaml = device_file(placed, root)
     device = load_yaml(dev_yaml)
     if not isinstance(device, dict) or not device.get("name"):

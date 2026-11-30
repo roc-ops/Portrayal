@@ -11,6 +11,7 @@ Pyodide is installed as test_proposal_lint_js.py installs it, and every test
 asserts the script ran and returned a result: a missing tool must not pass.
 """
 import json
+import re
 import subprocess
 import xml.etree.ElementTree as ET
 
@@ -22,6 +23,8 @@ from test_proposal_lint_js import (BUNDLE, DEVICE_PATH, DEVICE_TEXT, ROOT, file_
 SCRIPT = ROOT / "spec" / "tests" / "js" / "proposal-render.mjs"
 DIST_SCRIPT = ROOT / "spec" / "tests" / "js" / "proposal-render-dist.mjs"
 SIX = ["front", "rear", "top", "bottom", "left", "right"]
+LAYOUT_PATH = "devices/example/layout-switch/layout.yaml"
+LAYOUT_TEXT = (ROOT / "spec" / "tests" / "fixtures" / "proposal-layout" / LAYOUT_PATH).read_text()
 BAND = "PROPOSAL, not reviewed"
 
 
@@ -73,7 +76,8 @@ def results():
                 "two": (device(TWO_CONFIGS), {}),
                 "one-psu": (device(TWO_CONFIGS), {"config": "one-psu"}),
                 "no-such": (device(TWO_CONFIGS), {"config": "no-such"}),
-                "draft": (device(front_and_rear_only()), {})},
+                "draft": (device(front_and_rear_only()), {}),
+                "layout": ([{"box": "layout", "path": LAYOUT_PATH, "text": LAYOUT_TEXT}], {})},
                errors=("no-such",))
 
 
@@ -133,6 +137,17 @@ def test_a_draft_proposal_is_still_drawn_and_names_the_faces_it_is_missing(resul
     assert sorted(r["faces"]) == ["front", "rear"]
     assert all(BAND in svg for svg in r["faces"].values())
     assert r["missing"] == ["top", "bottom", "left", "right"]
+
+
+def test_a_layout_box_is_drawn_as_the_device_it_expands_to(results):
+    """The #1950 fixture's front is one block of 24 ganged RJ45s (`count: 24`
+    in its layout.yaml): the drawing has all 24, port-1 to port-24."""
+    r = results["layout"]
+    assert r["device"] == "layout-switch"
+    assert sorted(r["faces"]) == sorted(SIX)
+    ports = {int(n) for n in re.findall(r'data-path="port-(\d+)"', r["faces"]["front"])}
+    assert ports == set(range(1, 25))
+    assert BAND in r["faces"]["front"]
 
 
 # ---- the 3D viewer's source data ----------------------------------------------

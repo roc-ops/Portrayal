@@ -36,11 +36,11 @@ import { createEngine } from './proposal-engine.js';
 const IS_BROWSER = typeof window !== 'undefined' && typeof Worker !== 'undefined';
 const BOXES = new Set(['device', 'layout', 'component', 'skin']);
 
-function checkFiles(files) {
-  if (!Array.isArray(files)) throw new TypeError('lintProposal: files must be a list of {box, path, text}');
+function checkFiles(files, name = 'lintProposal') {
+  if (!Array.isArray(files)) throw new TypeError(`${name}: files must be a list of {box, path, text}`);
   for (const f of files) {
     if (!f || !BOXES.has(f.box) || typeof f.path !== 'string' || !f.path || typeof f.text !== 'string') {
-      throw new TypeError(`lintProposal: each file needs box (${[...BOXES].join(', ')}), path and text; got ${JSON.stringify(f && { box: f.box, path: f.path })}`);
+      throw new TypeError(`${name}: each file needs box (${[...BOXES].join(', ')}), path and text; got ${JSON.stringify(f && { box: f.box, path: f.path })}`);
     }
   }
 }
@@ -98,7 +98,7 @@ function workerFor(opts) {
 const useWorker = options => options.worker ?? IS_BROWSER;
 
 // ---- the local server: the presenter's fallback -------------------------------
-async function viaServer(server, files, route = 'lint', extra = {}) {
+async function viaServer(server, files, route = 'lint', name = 'lintProposal', extra = {}) {
   const r = await fetch(new URL(route, server.endsWith('/') ? server : `${server}/`), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -106,25 +106,9 @@ async function viaServer(server, files, route = 'lint', extra = {}) {
   });
   const body = await r.json().catch(() => null);
   if (!r.ok || !body || body.error) {
-    throw new Error(`${route}Proposal: ${server}: ${body?.error || `HTTP ${r.status}`}`);
+    throw new Error(`${name}: ${server}: ${body?.error || `HTTP ${r.status}`}`);
   }
   return body;
-}
-
-/**
- * Run one op of the tools over a checked file set, wherever `options.tools`
- * says: a server route, a worker, or a Python on this thread. `local(engine)`
- * is the op on an engine in this thread. For the kit's own modules
- * (proposal-render.js); not part of the page's contract.
- */
-export async function callTools(op, files, options, extra, local) {
-  checkFiles(files);
-  const tools = options.tools ?? 'pyodide';
-  if (typeof tools === 'object' && tools.server) return viaServer(tools.server, files, op, extra);
-  if (tools !== 'pyodide') throw new TypeError(`${op}Proposal: tools must be 'pyodide' or {server: url}, not ${JSON.stringify(tools)}`);
-  const opts = engineOptions(options);
-  if (useWorker(options)) return workerFor(opts)(op, files, extra);
-  return local(await localEngine(opts));
 }
 
 /**
@@ -140,16 +124,40 @@ export async function warmUp(options = {}) {
   return { library: (await localEngine(opts)).library };
 }
 
-/** Lint a proposal against the library at maturity `modelled`. */
-export async function lintProposal(files, options = {}) {
-  checkFiles(files);
+// One call, through whichever tools the options name: `op` is the engine's
+// (and the worker's) operation, `route` the local server's. `extra` rides
+// along to both (renderProposal's `config`), and `local(engine)` is the op on
+// an engine on this thread when it is not the engine's own method.
+// Exported as `callTools` for the kit's own modules (proposal-render.js); not
+// part of the page's contract.
+async function call(name, op, route, files, options, extra = {}, local = e => e[op](files)) {
+  checkFiles(files, name);
   const tools = options.tools ?? 'pyodide';
-  if (typeof tools === 'object' && tools.server) return viaServer(tools.server, files);
-  if (tools !== 'pyodide') throw new TypeError(`lintProposal: tools must be 'pyodide' or {server: url}, not ${JSON.stringify(tools)}`);
+  if (typeof tools === 'object' && tools.server) return viaServer(tools.server, files, route, name, extra);
+  if (tools !== 'pyodide') throw new TypeError(`${name}: tools must be 'pyodide' or {server: url}, not ${JSON.stringify(tools)}`);
   const opts = engineOptions(options);
-  if (useWorker(options)) return workerFor(opts)('lint', files);
-  return (await localEngine(opts)).lint(files);
+  if (useWorker(options)) return workerFor(opts)(op, files, extra);
+  return local(await localEngine(opts));
 }
+export { call as callTools };
+
+/** Lint a proposal against the library at maturity `modelled`. A layout box
+ *  is expanded first and linted as the device.yaml it becomes (#1950). */
+export async function lintProposal(files, options = {}) {
+  return call('lintProposal', 'lint', 'lint', files, options);
+}
+
+/** The device.yaml each layout box of a proposal becomes, by the library's
+ *  own expansion (#1950): `{devices: [{box, path, layout, text, notes}],
+ *  problems, library}`. */
+export async function expandLayout(files, options = {}) {
+  return call('expandLayout', 'expand', 'expand', files, options);
+}
+
+// THE PARTS CHECK (#1951) is plain JavaScript over the published components
+// index, no Python; it lives in its own module. The parts list format and the
+// parts answer shape are documented there.
+export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary, GROUPS, SHARED_NAMESPACES } from './proposal-parts.js';
 
 // renderProposal (#1949) lives in its own module; see proposal-render.js.
 export { renderProposal, proposalDist } from './proposal-render.js';

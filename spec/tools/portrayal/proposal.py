@@ -88,11 +88,20 @@ def unresolved(lib_roots, root):
     root = Path(root)
     refs = []
     for f in sorted(root.glob("devices/**/*.yaml")):
-        dev = load_yaml(f)
+        try:
+            dev = load_yaml(f)
+        except Exception:
+            if f.name != "layout.yaml":
+                raise
+            continue    # expansion reports a layout that does not parse (#1950)
         if isinstance(dev, dict) and dev.get("kind", "device") == "device":
             refs += lint.component_refs(dev)
             refs += [k["ref"] for k in ((dev.get("chassis") or {}).get("kits") or [])
                      if isinstance(k, dict) and k.get("ref")]
+            if f.name == "layout.yaml":
+                # a layout's port blocks name parts expansion reads (#1950)
+                from portrayal.proposal_layout import block_refs
+                refs += block_refs(dev)
     for f in sorted(root.glob("components/**/contract.yaml")):
         spec = load_yaml(f)
         if isinstance(spec, dict):

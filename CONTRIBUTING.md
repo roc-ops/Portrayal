@@ -530,8 +530,10 @@ hashes every component in the library, and the `library` rules in
 still run, because they are about the proposal's own folder: L55 (its vendor
 is registered) and L89 (each component it writes is seated). The output names
 each rule it skipped. A skipped rule has not passed, so the build's overlay
-lint is still the one that passes a library. L62 still reads its vocabulary of
-connector words from the whole library.
+lint is still the one that passes a library. Two reads still cover the whole
+library: L62's vocabulary of connector words, and the accept list that a slot
+or bay naming an `interface` is checked against (L6, L114), which is found by
+reading every contract.
 
 The kit loads the two dists side by side. Give `createShell`, `createViewer`,
 `loadCatalog` and `loadSlots` a list, `[publicDist, overlayDist]`, where they

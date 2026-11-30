@@ -18,6 +18,7 @@ is that a visitor's files are not sent anywhere, and this is for a live demo
 from the presenter's own build, not a service.
 
     POST /lint   {"files": [{box, path, text}, ...]}  ->  the lintProposal result
+    POST /expand {"files": [...]}                      ->  the expandLayout result (#1950)
     POST /render {"files": [...], "config": name|null} ->  the renderProposal result (#1949)
     GET  /       {"library": {date, commit}}           a liveness check
 """
@@ -28,7 +29,7 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from portrayal import proposal, proposal_render
+from portrayal import proposal, proposal_layout, proposal_render
 from portrayal.proposal_bundle import library_stamp, vocabulary_facts
 
 
@@ -40,19 +41,29 @@ class Checker:
         self.work = Path(tempfile.mkdtemp(prefix="proposal-server-"))
         self.n = 0
 
-    def lint(self, files):
+    def _prepare(self, files):
         # a fresh folder per check, as the browser does: lint caches by path
         self.n += 1
         root = self.work / f"p{self.n}"
         placed = proposal.write(files, root)
+        ex = proposal_layout.expand_written(placed, [self.library], self.schemas, root)
+        return root, placed, ex
+
+    def lint(self, files):
+        root, placed, ex = self._prepare(files)
         out = proposal.lint_written(placed, [self.library], self.schemas, root, self.facts)
-        return {**out, "library": self.stamp}
+        return {**proposal_layout.point_back(out, ex), "library": self.stamp}
+
+    def expand(self, files):
+        _root, _placed, ex = self._prepare(files)
+        return {**proposal_layout.public(ex), "library": self.stamp}
 
     def render(self, files, config=None):
-        # the drawing the browser makes, proposal_render over the set
+        # the drawing the browser makes, proposal_render over the set (a
+        # layout expanded first, as for lint)
         self.n += 1
         root = self.work / f"p{self.n}"
-        out = proposal_render.render_files(files, [self.library], root, config)
+        out = proposal_render.render_files(files, [self.library], root, config, self.schemas)
         return {**out, "library": self.stamp}
 
 
@@ -78,9 +89,10 @@ def handler(checker):
             self._send(200, {"library": checker.stamp})
 
         def do_POST(self):
-            route = self.path.rstrip("/")
-            if route not in ("/lint", "/render"):
-                return self._send(404, {"error": f"no such route {self.path}; POST /lint or /render"})
+            route = {"/lint": checker.lint, "/expand": checker.expand,
+                     "/render": checker.render}.get(self.path.rstrip("/"))
+            if route is None:
+                return self._send(404, {"error": f"no such route {self.path}; POST /lint, /expand or /render"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 files = body["files"]
@@ -90,9 +102,9 @@ def handler(checker):
             except Exception:
                 return self._send(400, {"error": "send {\"files\": [{box, path, text}, ...]}"})
             try:
-                if route == "/render":
-                    return self._send(200, checker.render(files, config))
-                self._send(200, checker.lint(files))
+                if route == checker.render:
+                    return self._send(200, route(files, config))
+                self._send(200, route(files))
             except Exception as e:     # a crash is reported, never a clean result
                 self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
