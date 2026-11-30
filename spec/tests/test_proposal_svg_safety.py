@@ -1,0 +1,255 @@
+"""A pasted skin is checked against an allowlist of SVG before it is used
+(portrayal-site#286 review; the kit half of #1946's Add a device page).
+
+A proposal's skin box comes from a chat assistant that read vendor documents,
+so a prompt-injected page can plant markup in it. The renderer copies a skin's
+children into the face as they are, and the 3D viewer reads face SVG into the
+page. So every skin a proposal brings is checked against an ALLOWLIST of SVG
+elements and attributes (proposal_svg.py): whatever falls outside it is an
+error on the skin's box (rule `unsafe-svg`, with its line), and is stripped
+before anything is written, so it never reaches `faces` or `dist`.
+
+Seams: proposal_svg.check (the allowlist, fast), lintProposal and
+renderProposal through the kit (the page's path), and the presenter's server
+(the same answers).
+"""
+import glob
+from pathlib import Path
+
+import pytest
+
+from portrayal import proposal_svg
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "spec" / "tests" / "fixtures" / "proposal-vendor-psu"
+CLEAN = (FIXTURE / "components/example/psu-650w/v1/skins/default.svg").read_text()
+
+
+def planted(extra):
+    """The fixture skin with `extra` inserted as its last child, on line 6."""
+    head, tail = CLEAN.rsplit("</svg>", 1)
+    return head + extra + "\n</svg>" + tail
+
+
+# What a planted skin carries, and the words that must never reach output.
+UNSAFE = {
+    "script": ('<script>alert(1)</script>', ["<script", "alert(1)"]),
+    "onerror": ('<image href="x" onerror="alert(1)"/>', ["onerror", "alert(1)", "<image"]),
+    "foreignObject": ('<foreignObject width="9" height="9"><div xmlns="http://www.w3.org/1999/xhtml">'
+                      '<img src="x"/></div></foreignObject>', ["foreignObject", "<img", "<div"]),
+    "javascript-href": ('<a href="javascript:alert(1)"><rect width="1" height="1"/></a>',
+                        ["javascript:", "alert(1)"]),
+    "external-use": ('<use href="http://evil.example/x.svg#a"/>', ["evil.example"]),
+}
+
+
+def test_a_clean_skin_passes_unchanged():
+    text, problems = proposal_svg.check(CLEAN)
+    assert problems == []
+    assert text == CLEAN, "a clean skin is used byte for byte as pasted"
+
+
+@pytest.mark.parametrize("name", sorted(UNSAFE))
+def test_markup_outside_the_allowlist_is_found_on_its_line_and_stripped(name):
+    extra, words = UNSAFE[name]
+    text, problems = proposal_svg.check(planted(extra))
+    assert problems, f"{name}: nothing found"
+    assert all(p["line"] == len(CLEAN.splitlines()) for p in problems), problems
+    assert all(p["message"] for p in problems)
+    for w in words:
+        assert w not in text, f"{name}: {w!r} survived:\n{text}"
+    # what was safe is still there
+    assert 'id="latch"' in text and "#2f6fb2" in text
+
+
+@pytest.mark.parametrize("extra, word", [
+    ('<rect width="1" height="1" style="fill:url(http://evil.example/p)"/>', "evil.example"),
+    ('<rect width="1" height="1" fill="url(http://evil.example/p#g)"/>', "evil.example"),
+    ('<rect width="1" height="1" style="width:expression(alert(1))"/>', "expression"),
+    ('<use xlink:href="data:image/svg+xml,&lt;svg/&gt;" xmlns:xlink="http://www.w3.org/1999/xlink"/>',
+     "data:"),
+    ('<style>rect{fill:red}</style>', "<style"),
+    ('<set attributeName="href" to="javascript:alert(1)"/>', "javascript:"),
+    ('<rect width="1" height="1" ONCLICK="alert(1)"/>', "alert(1)"),
+])
+def test_other_ways_out_are_refused(extra, word):
+    text, problems = proposal_svg.check(planted(extra))
+    assert problems and word not in text, (problems, text)
+
+
+def test_a_same_document_use_is_kept():
+    skin = planted('<use href="#latch" x="-10"/>')
+    text, problems = proposal_svg.check(skin)
+    assert problems == [] and text == skin
+
+
+@pytest.mark.parametrize("decl", [
+    '<!DOCTYPE svg [<!ENTITY x "boom">]>\n',
+    '<!DOCTYPE svg SYSTEM "http://evil.example/x.dtd">\n',
+    '<?xml-stylesheet href="http://evil.example/s.css"?>\n',
+])
+def test_a_doctype_entity_or_stylesheet_refuses_the_whole_skin(decl):
+    text, problems = proposal_svg.check(decl + CLEAN)
+    assert problems and problems[0]["line"] == 1
+    assert text is None, "nothing of a skin that declares a DTD or entities is used"
+
+
+def test_a_skin_that_does_not_parse_is_refused():
+    text, problems = proposal_svg.check(CLEAN.replace("</svg>", ""))
+    assert problems and text is None
+
+
+def test_every_library_skin_is_inside_the_allowlist():
+    """The allowlist was drawn from the library's own skins: a vendor part
+    pasted from one of them, or drawn the way they are, is never refused."""
+    skins = sorted(glob.glob(str(ROOT / "library/components/**/skins/*.svg"), recursive=True))
+    assert len(skins) > 1000, "the library's skins were not found"
+    refused = {}
+    for f in skins:
+        _, problems = proposal_svg.check(Path(f).read_text())
+        if problems:
+            refused[f] = problems[:2]
+    assert not refused, list(refused.items())[:5]
+
+
+# ---- through the kit, as the Add a device page calls it -----------------------
+
+import test_proposal_lint_js as lint_js  # noqa: E402
+import test_proposal_render_js as render_js  # noqa: E402
+from test_proposal_components_js import CONTRACT_PATH, SKIN_PATH, with_skin  # noqa: E402
+from test_proposal_lint_js import server  # noqa: E402,F401
+
+
+def with_planted(name):
+    extra, _ = UNSAFE[name]
+    return [dict(f, text=planted(extra)) if f["box"] == "skin" else f for f in with_skin()]
+
+
+def kit_cases():
+    return {name: with_planted(name) for name in UNSAFE}
+
+
+def unsafe(r):
+    return [p for p in r["problems"] if p["rule"] == "unsafe-svg"]
+
+
+# HEAVY: one Node process boots Pyodide and lints six proposals.
+@pytest.fixture(scope="module")
+def linted():
+    return lint_js.run({"clean": with_skin(), **kit_cases()})
+
+
+@pytest.fixture(scope="module")
+def drawn():
+    return render_js.run({"clean": (with_skin(), {}), **{n: (f, {}) for n, f in kit_cases().items()}})
+
+
+@pytest.mark.heavy
+@pytest.mark.parametrize("name", sorted(UNSAFE))
+def test_an_unsafe_skin_is_an_error_on_its_box_at_its_line(linted, name):
+    found = unsafe(linted[name])
+    assert found, linted[name]["problems"]
+    for p in found:
+        assert (p["box"], p["path"], p["severity"]) == ("skin", SKIN_PATH, "error")
+        assert p["line"] == len(CLEAN.splitlines())
+        assert p["meaning"] and "#id" in p["hint"] and p["message"]
+
+
+@pytest.mark.heavy
+def test_a_clean_skin_gets_no_unsafe_svg_finding(linted):
+    assert unsafe(linted["clean"]) == []
+
+
+def everything(r):
+    """Every byte the render hands back: the faces and the overlay build."""
+    return "\n".join(list(r["faces"].values()) + list(r["dist"].values()))
+
+
+@pytest.mark.parametrize("name", sorted(UNSAFE))
+def test_nothing_unsafe_reaches_the_faces_or_the_build(drawn, name):
+    r = drawn[name]
+    out = everything(r)
+    for w in UNSAFE[name][1]:
+        assert w not in out, f"{name}: {w!r} reached the output"
+    assert r["faces"]["rear"].count("#2f6fb2") >= 2, "the safe rest of the skin is still drawn"
+    assert [p["rule"] for p in r["problems"]] and {p["rule"] for p in r["problems"]} == {"unsafe-svg"}
+
+
+# HEAVY: a second render of the fixture on the server's path, against the whole library.
+@pytest.mark.heavy
+def test_a_clean_skin_is_drawn_byte_for_byte_as_before(drawn, tmp_path, monkeypatch):
+    """The check passes a clean skin through untouched, so its drawing is the
+    one it had before the check existed: the same render with the check
+    switched off gives the same faces and build, byte for byte."""
+    from portrayal import proposal_render
+
+    r = drawn["clean"]
+    assert r["problems"] == []
+    monkeypatch.setattr(proposal_svg, "check", lambda text: (text, []))
+    monkeypatch.setattr(proposal_svg, "output_faults", lambda text: [])
+    before = proposal_render.render_files(with_skin(), [str(ROOT / "library")], tmp_path / "proposal",
+                                          schemas=str(ROOT / "spec" / "schemas"))
+    assert before["faces"] == r["faces"]
+    assert {k: v for k, v in before["dist"].items() if k.endswith(".svg")} == \
+        {k: v for k, v in r["dist"].items() if k.endswith(".svg")}
+
+
+def with_device_text(old, new):
+    return [dict(f, text=f["text"].replace(old, new, 1)) if f["box"] == "device" else f for f in with_skin()]
+
+
+SCRIPT_TEXT = "<script>alert(1)</script>"
+IMG_TEXT = '"><img src=x onerror=alert(1)>'
+
+
+@pytest.fixture(scope="module")
+def drawn_text():
+    """Proposal text that is not a skin but reaches the SVG: a silkscreen
+    legend, the model, a silkscreen fill."""
+    yaml_text = with_device_text("text: OVL-SW,", f"text: '{SCRIPT_TEXT}',")
+    yaml_text = [dict(f, text=f["text"].replace("model: OVERLAY-SWITCH", f"model: '{IMG_TEXT}'", 1))
+                 if f["box"] == "device" else f for f in yaml_text]
+    return render_js.run({
+        "text": (yaml_text, {}),
+        "fill": (with_device_text("fill: '#e8eaec', for: chassis", "fill: 'url(http://evil.example/p#a)', for: chassis"),
+                 {}),
+    }, errors=("fill",))
+
+
+def test_text_from_the_device_reaches_the_drawing_escaped(drawn_text):
+    r = drawn_text["text"]
+    out = "\n".join(list(r["faces"].values()) + [t for k, t in r["dist"].items() if k.endswith(".svg")])
+    assert "<script" not in out and "<img" not in out
+    # the build's JSON carries the same text as a JSON string: data, for a page to escape
+    assert "<script" in r["dist"]["overlay-switch.source.json"]
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r["faces"]["front"], "the legend is drawn, as text"
+
+
+def test_a_value_from_the_device_that_loads_from_outside_stops_the_drawing(drawn_text):
+    assert "runs or loads from outside" in drawn_text["fill"]["error"]
+
+
+def test_no_library_face_trips_the_render_tripwire():
+    """The tripwire refuses a drawing only for what the library never draws."""
+    faces = sorted((ROOT / "library" / "dist").rglob("*.svg"))
+    assert len(faces) > 1000, "library/dist is not built: run ./build.sh first"
+    tripped = {}
+    for f in faces:
+        faults = proposal_svg.output_faults(f.read_text())
+        if faults:
+            tripped[str(f)] = faults[:3]
+    assert not tripped, list(tripped.items())[:5]
+
+
+# HEAVY: the server reads the whole library's L62 facts at start, about 8 s.
+@pytest.mark.heavy
+def test_the_server_gives_the_same_answers(linted, drawn, server):
+    names = ["clean", "onerror", "script"]
+    via = lint_js.run({n: ({"clean": with_skin()} | kit_cases())[n] for n in names}, tools={"server": server})
+    for n in names:
+        assert via[n]["problems"] == linted[n]["problems"], n
+    via = render_js.run({n: (({"clean": with_skin()} | kit_cases())[n], {}) for n in names},
+                        tools={"server": server})
+    for n in names:
+        assert via[n]["faces"] == drawn[n]["faces"], n
+        assert via[n]["problems"] == drawn[n]["problems"], n

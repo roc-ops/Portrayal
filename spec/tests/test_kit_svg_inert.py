@@ -1,0 +1,101 @@
+"""The kit reads face SVG into the page without running anything in it
+(portrayal-site#286, the second wall behind proposal_svg.py).
+
+The 3D viewer measures every face in the live document: the hit index, relief
+extraction, zone layout and lamp phases. `div.innerHTML = text` would run an
+`<image onerror=...>` in the page's origin, and the Add a device page hands
+the viewer a stranger's proposal build. kit/svg-inert.js parses as XML,
+removes what could run or load, and imports the root.
+
+Seams: svg-inert.js run in Node over fake-dom.mjs's JSON trees, and the four
+modules' sources (no face text goes through innerHTML).
+"""
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "spec" / "tests" / "js" / "svg-inert.mjs"
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+
+FACE = {"t": "svg", "a": {"viewBox": "0 0 10 10", "data-proposal": "not reviewed"}, "c": [
+    {"t": "style", "a": {}, "c": []},
+    {"t": "defs", "a": {}, "c": [{"t": "path", "a": {"id": "p", "d": "M0 0h1"}}]},
+    {"t": "g", "a": {"id": "psu-1", "data-path": "psu-1", "data-class": "psu"}, "c": [
+        {"t": "rect", "a": {"width": "4", "height": "4", "fill": "url(#grad)", "class": "body"}},
+        {"t": "use", "a": {"href": "#p", "xlink:href": "#p"}}]}]}
+
+
+def planted(*extra, attrs=None):
+    face = json.loads(json.dumps(FACE))
+    face["c"][2]["c"] += list(extra)
+    face["c"][2]["a"].update(attrs or {})
+    return face
+
+
+CASES = {
+    "library": FACE,
+    "script": planted({"t": "script", "a": {}, "c": []}),
+    "onerror": planted({"t": "image", "a": {"href": "x", "onerror": "alert(1)"}}),
+    "foreignObject": planted({"t": "foreignObject", "a": {}, "c": [{"t": "iframe", "a": {"src": "x"}}]}),
+    "javascript": planted({"t": "a", "a": {"href": "javascript:alert(1)"}}),
+    "external-use": planted({"t": "use", "a": {"xlink:href": "http://evil.example/x.svg#a"}}),
+    "onload-root-attr": planted(attrs={"ONLOAD": "alert(1)", "style": "fill:url(http://evil.example/p)"}),
+    "set": planted({"t": "set", "a": {"attributeName": "href", "to": "javascript:alert(1)"}}),
+}
+
+
+@pytest.fixture(scope="module")
+def results():
+    p = subprocess.run(["node", str(SCRIPT)], input=json.dumps({"cases": CASES}),
+                       capture_output=True, text=True, cwd=ROOT, timeout=60)
+    assert p.returncode == 0, p.stderr[-3000:]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out["ran"] is True
+    assert set(out["results"]) == set(CASES)
+    return out["results"]
+
+
+def test_a_library_face_is_read_unchanged(results):
+    r = results["library"]
+    assert r["removed"] == 0
+    assert r["svg"] == full(FACE)
+
+
+def full(tree):
+    """`tree` as fake-dom writes it back: every node with its children list."""
+    return {"t": tree["t"], "a": tree.get("a", {}), "c": [full(c) for c in tree.get("c", [])]}
+
+
+@pytest.mark.parametrize("name", sorted(set(CASES) - {"library"}))
+def test_what_could_run_or_load_is_removed_and_the_rest_kept(results, name):
+    r = results[name]
+    assert r["removed"] >= 1, name
+    text = json.dumps(r["svg"])
+    for word in ("script", "onerror", "alert", "foreignObject", "iframe", "evil.example", "javascript",
+                 "ONLOAD", '"set"'):
+        assert word not in text, (name, word, text)
+    assert '"psu-1"' in text and '"#p"' in text and "url(#grad)" in text
+
+
+FACE_READERS = {
+    "viewer3d.js": "buildHitIndex",
+    "relief.js": "extractRelief",
+    "lamps.js": "openDoc",
+    "zones.js": "layoutZones",
+}
+
+
+@pytest.mark.parametrize("module", sorted(FACE_READERS))
+def test_no_face_svg_goes_through_inner_html(module):
+    src = (ROOT / "kit" / module).read_text()
+    assert "from './svg-inert.js'" in src, module
+    assert "setSvg(div," in src, f"{module}: {FACE_READERS[module]} no longer reads through setSvg"
+    # an innerHTML ASSIGNMENT of anything but '' or a literal template is a face read
+    bad = [m.group(0) for m in re.finditer(r"\.innerHTML\s*=\s*(?!['\"`]\s*['\"`])[^;\n]+", src)]
+    assert not bad, f"{module} assigns innerHTML: {bad}"

@@ -2422,6 +2422,25 @@ it. Three cases come back as problems on the box, from
 | `bad-path` | error | the path is absolute, has `..`, `.`, an empty part, a backslash or a drive letter, leads out of the proposal, or is not where its box goes: a device or layout box at `<vendor>/<model>/<file>.yaml`, a component box at `<ns>/<name>/v<N>/contract.yaml`, a skin box at `<ns>/<name>/v<N>/skins/<skin>.svg` (each may start with `devices/` or `components/`) | not written, so not linted or drawn; the rest of the set is |
 | `shared` | error | the box's checked path is in `std/`, `common/` or `generic/`, whatever the box | not used: a shared component needs its own pull request first. A device that names it gets L5 from lint, and cannot be drawn |
 | `library-has` | warning | the library already has the ref | set aside, and the library's part is used (ADR 0002), so the 3D indexes never meet two parts with one ref |
+| `unsafe-svg` | error | a skin (any `.svg` of the set) holds markup outside the allowlist | removed before anything is written; one problem per element or attribute, at its line. A DOCTYPE, entity, processing instruction or a skin that does not parse refuses the whole skin, and the part is drawn skinless |
+
+**A pasted skin is a stranger's file.** The assistant that wrote it read vendor
+documents, so a prompt-injected page can plant markup in it. Every proposal SVG
+passes an ALLOWLIST (`spec/tools/portrayal/proposal_svg.py`) before it is
+written, whichever caller writes it: the elements `svg g defs symbol use title
+desc path rect circle ellipse line polyline polygon text tspan clipPath mask
+pattern marker linearGradient radialGradient stop`, their geometry, paint, text
+and transform attributes, `data-*`, and `href`/`xlink:href` only as a
+same-document `#id`. No value may hold `javascript:`, `expression(`,
+`@import`, a backslash or a `url()` other than `url(#id)`. A clean skin is used
+byte for byte. `renderProposal` then refuses (throws) a drawing whose faces or
+dist SVG could run or load anything, whatever of the proposal put it there.
+
+The 3D viewer reads face SVG through `@portrayal/kit/svg-inert`
+(`setSvg(div, text)`, `inertSvg(text)`, `scrubSvg(root)`): parsed with
+`DOMParser` as `image/svg+xml`, scripts, `foreignObject`, embeds, SMIL, `on*`
+handlers, `javascript:` and outside hrefs removed, then imported. A host that
+puts face SVG into its own page should do the same rather than use `innerHTML`.
 
 `componentBoxes({answer, files, library})` lists the box pairs a page should
 offer: one per ref the parts answer marks `new-vendor-component`, and one per

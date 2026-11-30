@@ -19,7 +19,14 @@ each component and skin box:
     placeholder skin, the contract's outline and elements labelled
     "no skin yet". A clean proposal means what it means in a checkout.
 
-The rules (`shared`, `library-has`) are the kit's own, like
+EVERY SVG FILE of the set (a skin box, or any path ending `.svg`) that is
+written goes through `proposal_svg.check` first, whatever calls `write`: what
+falls outside its allowlist is an `unsafe-svg` error on the box, at its line,
+and is stripped before the file is written, so it never reaches a face or the
+overlay build (portrayal-site#286). A skin with nothing usable is not written,
+and its part is drawn as a skinless one.
+
+The rules (`shared`, `library-has`, `unsafe-svg`) are the kit's own, like
 `expand`: lint has no opinion on what a proposal may bring.
 """
 import re
@@ -36,6 +43,8 @@ RULES = {
                "namespace; a new shared part needs its own pull request first"),
     "library-has": ("the library wins over a proposal with the same ref",
                     "drop the box, or, if the part really differs, give it a new name or major"),
+    "unsafe-svg": ("a proposal's SVG holds only the shapes and text a skin may use",
+                   None),           # the hint is proposal_svg.HINT
 }
 
 # the hint on lint's L3 for a skinless contract, in place of lint's own
@@ -51,11 +60,25 @@ def part_of(rel):
     return (m.group(1), m.group(2), int(m.group(3)), m.group(4)) if m else None
 
 
-def _problem(rule, f, message):
+def _problem(rule, f, message, line=None):
     from portrayal.proposal import problem
+    from portrayal.proposal_svg import HINT
 
     meaning, hint = RULES[rule]
-    return problem(f, "error" if rule == "shared" else "warning", rule, meaning, hint, message)
+    return problem(f, "warning" if rule == "library-has" else "error", rule, meaning, hint or HINT,
+                   message, line)
+
+
+def _safe_svg(rel, f, kept, notes):
+    """An SVG file of the set through proposal_svg's allowlist: kept as
+    pasted when clean, kept stripped of what was found, or left out when
+    none of it may be used. Each finding is an `unsafe-svg` error on its box."""
+    from portrayal.proposal_svg import check
+
+    text, found = check(f.get("text") or "")
+    notes += [_problem("unsafe-svg", f, x["message"], x["line"]) for x in found]
+    if text is not None:
+        kept.append((rel, f if not found else dict(f, text=text)))
 
 
 def _in_library(ns, name, major, lib_roots):
@@ -84,7 +107,10 @@ def screen(files, lib_roots, overlay_path):
         rel = overlay_path(f)
         part = part_of(rel)    # by the checked path, whatever the box (#1975 review)
         if not part:
-            kept.append((rel, f))
+            if rel.lower().endswith(".svg"):
+                _safe_svg(rel, f, kept, notes)
+            else:
+                kept.append((rel, f))
             continue
         ns, name, major, _ = part
         ref = f"{ns}/{name}@{major}"
@@ -96,6 +122,8 @@ def screen(files, lib_roots, overlay_path):
             notes.append(_problem("library-has", f, (
                 f"the library already has {ref}, so this {f['box']} file was set aside and the library's "
                 f"{ref} is used")))
+        elif rel.lower().endswith(".svg"):
+            _safe_svg(rel, f, kept, notes)
         else:
             kept.append((rel, f))
     skins = {rel.rsplit("/skins/", 1)[0] for rel, f in kept if "/skins/" in rel}
