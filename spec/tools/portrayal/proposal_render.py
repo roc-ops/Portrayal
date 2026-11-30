@@ -178,6 +178,9 @@ def refuse_unsafe(faces, dist):
                              f"({', '.join(sorted(set(faults))[:5])}); a proposal's text may not put it in a drawing")
 
 
+SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
+
+
 def render_written(placed, lib_roots, root, config=None, ex=None):
     """Build the set `write()` put under `root` (with `ex`, what
     `proposal_layout.expand_written` made of its layout) against `lib_roots`
@@ -197,6 +200,17 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
                          f"{f' (line {at})' if at else ''}: {str(exc).splitlines()[0]}") from None
     if not isinstance(device, dict) or not device.get("name"):
         raise ValueError("renderProposal: the device box does not hold a device with a `name`")
+    # NAMES BECOME FILE NAMES. render writes `{name}.{config}.{view}.svg` and
+    # friends under the build folder, so a `name: ../../x` wrote outside it on
+    # the presenter's server (#1975 review). Lint says the same (L1, segment),
+    # but render does not wait for lint.
+    names = [("name", device["name"])]
+    names += [(f"configuration {k!r}", k) for k in (device.get("configurations") or {})]
+    names += [(f"view {k!r}", k) for k in (device.get("views") or {})]
+    for what, value in names:
+        if not isinstance(value, str) or not SLUG.match(value):
+            raise ValueError(f"renderProposal: the device's {what} must be lower-case letters, digits and "
+                             f"hyphens (it names the drawing's files): {str(value)[:60]!r}")
     libs = []
     for r in [str(r) for r in lib_roots] + [str(root)]:
         libs += ["--library", r]

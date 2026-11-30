@@ -27,7 +27,7 @@ const LOADS = /\\|@import|expression\(|image-set\(|\b(?:src|image|cross-fade|ele
 // loads as soon as it is imported, shown or not
 const LIVE_NS = new Set(['http://www.w3.org/1999/xhtml', 'http://www.w3.org/1998/Math/MathML']);
 // attributes that load whatever element carries them
-const LOADING = new Set(['src', 'srcset', 'poster', 'background', 'action', 'formaction', 'data']);
+const LOADING = new Set(['src', 'srcset', 'poster', 'background', 'action', 'formaction', 'data', 'ping']);
 
 /** Remove from the element tree under `root` (itself included in the
  *  attribute pass) whatever could run or load: the elements in DROP, every
@@ -48,6 +48,12 @@ export function scrubSvg(root) {
         // any attribute, not only style: a presentation attribute (`fill`, `mask`) loads too
         || LOADS.test(a.value);
       if (bad) { el.removeAttribute(a.name); removed++; }
+    }
+    // comments and processing instructions: inert in XML, but `restyleText` and
+    // `nodeSvg` hand the face on as HTML-serialised text, where `<!--><img ...>`
+    // would come alive the moment anything re-parsed it as HTML
+    for (const c of [...(el.childNodes || [])]) {
+      if (c.nodeType === 7 || c.nodeType === 8) { c.remove(); removed++; }
     }
     for (const c of [...(el.children || [])]) {
       const tag = String(c.localName || c.tagName || '').toLowerCase();

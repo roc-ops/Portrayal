@@ -275,9 +275,27 @@ def test_the_server_gives_the_same_answers(linted, drawn, server):
     '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:u\\72l(http://evil.example/x)}</style></svg>',
     '<svg xmlns="http://www.w3.org/2000/svg"><img xmlns="http://www.w3.org/1999/xhtml" src="http://evil.example/i.png"/></svg>',
     '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" src="http://evil.example/i.png"/></svg>',
-], ids=["entity-split", "newline-split", "css-escape", "xhtml-img", "src-attribute"])
+    '<svg xmlns="http://www.w3.org/2000/svg"><style><g/>@import url(http://evil.example/a.css);</style></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1" ping="http://evil.example/p"/></svg>',
+], ids=["entity-split", "newline-split", "css-escape", "xhtml-img", "src-attribute", "style-with-child", "ping"])
 def test_the_tripwire_reads_a_style_whole_and_knows_live_markup(face):
     """Second re-review of #1975: expat hands a <style>'s text over in pieces,
     so a check per piece missed `ur&#108;(`; and an XHTML <img src> loads
     inside an SVG wherever it sits."""
     assert proposal_svg.output_faults(face), face
+
+
+@pytest.mark.parametrize("old,new", [
+    ("name: overlay-switch", "name: ../../ESCAPED-name"),
+    ("name: overlay-switch", "name: /tmp/ESCAPED-abs"),
+], ids=["relative", "absolute"])
+def test_a_device_name_that_leaves_the_build_folder_is_refused_before_render(tmp_path, old, new):
+    """Third re-review of #1975: render names its files after the device (and
+    its configurations), so `name: ../../x` wrote two levels above the work
+    folder on the presenter's server, before the tripwire ever ran."""
+    from portrayal import proposal_render
+    root = tmp_path / "a" / "b" / "proposal"
+    with pytest.raises(ValueError, match="names the drawing's files"):
+        proposal_render.render_files(with_device_text(old, new), [str(ROOT / "library")], root,
+                                     schemas=str(ROOT / "spec" / "schemas"))
+    assert not list(tmp_path.rglob("ESCAPED-*")), list(tmp_path.rglob("*"))

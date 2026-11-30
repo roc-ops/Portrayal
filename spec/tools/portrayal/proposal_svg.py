@@ -72,7 +72,7 @@ BAD_VALUE = ("javascript:", "vbscript:", "expression(", "@import", "\\", "-moz-b
 # <video poster> loads the moment it is parsed, shown or not (#1975 re-review)
 LIVE_NS = frozenset({"http://www.w3.org/1999/xhtml", "http://www.w3.org/1998/Math/MathML"})
 # attributes that load whatever element carries them
-LOADING_ATTRIBUTES = frozenset({"src", "srcset", "poster", "background", "action", "formaction", "data"})
+LOADING_ATTRIBUTES = frozenset({"src", "srcset", "poster", "background", "action", "formaction", "data", "ping"})
 
 HINT = ("a skin is plain shapes and text: remove scripts, event handlers (on...), links, images, "
         "foreignObject, style elements and anything that loads from outside; an href may only "
@@ -231,8 +231,11 @@ def output_faults(text):
 
     def start(name, attrs):
         ns, local = _split(name)
-        in_style[0] = local.lower() == "style"
-        style.clear()
+        # a <style> stays open across any element inside it: `<style><g/>@import`
+        # reset the flag at the <g> and the text after it went unread
+        if local.lower() == "style":
+            in_style[0] = True
+            style.clear()
         if local in NEVER or local.lower() in {n.lower() for n in NEVER} or ns in LIVE_NS:
             faults.append(f"<{local}>")
         for k, v in attrs.items():
@@ -250,7 +253,9 @@ def output_faults(text):
         if in_style[0]:
             style.append(data)
 
-    def end(_name):
+    def end(name):
+        if _split(name)[1].lower() != "style":
+            return
         if in_style[0] and style:
             css = "".join(style)
             # a backslash is a CSS escape (`u\72l(`), which no library face needs

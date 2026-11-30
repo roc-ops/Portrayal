@@ -56,6 +56,7 @@ CASES = {
     "xhtml-img": planted({"t": "img", "ns": "http://www.w3.org/1999/xhtml", "a": {"width": "1"}}),
     "video-poster": planted({"t": "video", "a": {"poster": "http://evil.example/p.png"}}),
     "src-function": planted(attrs={"style": "mask-image:src('http://evil.example/m.png')"}),
+    "ping": planted({"t": "a", "a": {"href": "#r", "ping": "http://evil.example/ping"}}),
 }
 
 
@@ -108,3 +109,17 @@ def test_no_face_svg_goes_through_inner_html(module):
     # an innerHTML ASSIGNMENT of anything but '' or a literal template is a face read
     bad = [m.group(0) for m in re.finditer(r"\.innerHTML\s*=\s*(?!['\"`]\s*['\"`])[^;\n]+", src)]
     assert not bad, f"{module} assigns innerHTML: {bad}"
+
+
+def test_the_shell_reads_its_2d_face_through_svg_inert_and_escapes_its_rows():
+    """Third re-review of #1975: the shell's stage parsed a face with a bare
+    DOMParser and imported it, so a proposal's <image onerror> ran; and its
+    tree rows put a legend's words into innerHTML unescaped."""
+    src = (ROOT / "kit" / "shell.js").read_text()
+    assert "from './svg-inert.js'" in src
+    assert "inertSvg(txt)" in src
+    assert not re.search(r"parseFromString\(txt, 'image/svg\+xml'\)", src)
+    # every text the face supplies goes through esc() on its way into a row
+    for raw in ("${labelFor(n)}", "${n.group}", "${heading}", "${cls}</span>", "<code>${path}</code>",
+                "<b>${state.module}</b>", "<code>${e.dataset.members}</code>"):
+        assert raw not in src, raw
