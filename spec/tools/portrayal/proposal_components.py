@@ -111,7 +111,8 @@ def screen(files, lib_roots, overlay_path):
     return kept, notes, skinless
 
 
-def _num(v, default=0.0):
+def _float_or(v, default=0.0):
+    """`v` as a float, or `default` when it is not a number."""
     try:
         return float(v)
     except (TypeError, ValueError):
@@ -123,7 +124,7 @@ def placeholder_skin(spec):
     element's box, dashed, and the words "no skin yet". None for a part with
     no face size."""
     size = spec.get("size") or {}
-    w, h = _num(size.get("w")), _num(size.get("h"))
+    w, h = _float_or(size.get("w")), _float_or(size.get("h"))
     if w <= 0 or h <= 0:
         return None
     ink = "#9ca3af"
@@ -139,8 +140,8 @@ def placeholder_skin(spec):
         if len(at) < 2 or len(sz) < 2:
             continue
         led = ' fill="var(--led-color, none)"' if el.get("class") == "led" else ' fill="none"'
-        out.append(f'  <rect id="{eid}" x="{_num(at[0]):g}" y="{_num(at[1]):g}" width="{_num(sz[0]):g}" '
-                   f'height="{_num(sz[1]):g}"{led} stroke="{ink}" stroke-width="{sw / 2:g}"/>')
+        out.append(f'  <rect id="{eid}" x="{_float_or(at[0]):g}" y="{_float_or(at[1]):g}" width="{_float_or(sz[0]):g}" '
+                   f'height="{_float_or(sz[1]):g}"{led} stroke="{ink}" stroke-width="{sw / 2:g}"/>')
     out += _label(spec, w, h, ink)
     out.append("</svg>")
     return "\n".join(out) + "\n"
@@ -154,10 +155,10 @@ def _boxes(spec):
     for el in (spec.get("elements") or {}).values():
         if isinstance(el, dict) and len(el.get("at") or []) >= 2 and len(el.get("size") or []) >= 2:
             (x, y), (bw, bh) = el["at"][:2], el["size"][:2]
-            out.append((_num(x), _num(y), _num(x) + _num(bw), _num(y) + _num(bh)))
+            out.append((_float_or(x), _float_or(y), _float_or(x) + _float_or(bw), _float_or(y) + _float_or(bh)))
     for part in spec.get("parts") or []:
         if isinstance(part, dict) and len(part.get("at") or []) >= 2:
-            x, y = _num(part["at"][0]), _num(part["at"][1])
+            x, y = _float_or(part["at"][0]), _float_or(part["at"][1])
             out.append((x, y, x, y))
     return out
 

@@ -63,7 +63,8 @@ def _run(module, argv):
     return out.getvalue()
 
 
-def _num(s):
+def _leading_number(s):
+    """The number an SVG length starts with, its unit dropped: '12.5mm' is 12.5."""
     return float(re.match(r"\s*(-?[\d.]+)", s).group(1))
 
 
@@ -83,7 +84,7 @@ def band(svg):
     hm = re.search(r'height="([^"]+)"', head)
     if hm:
         unit = re.sub(r"^\s*-?[\d.]+", "", hm.group(1))
-        new = new.replace(hm.group(0), f'height="{_num(hm.group(1)) + bh:g}{unit}"', 1)
+        new = new.replace(hm.group(0), f'height="{_leading_number(hm.group(1)) + bh:g}{unit}"', 1)
     new = new[:-1] + ' data-proposal="not reviewed">'
     # wide enough for the words at this size, but never wider than the face
     natural = 0.6 * fs * len(BAND)
