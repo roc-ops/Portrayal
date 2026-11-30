@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""A proposal drawn by the library's own renderer: the Python behind
+`renderProposal` in `@portrayal/kit/proposal` (#1949).
+
+The file set is written out as an overlay library exactly as `proposal.write`
+writes it for lint, and then built the way `build.sh --overlay-library` builds
+an overlay: `render.py` over the proposal's device with the library beneath
+it, then `devices_index.py` and `components_index.py` with `--only-root` the
+proposal. Nothing in the renderer is reimplemented; each tool's `main()` runs
+with the argv its command line gives it.
+
+What comes back:
+
+  faces    {face: svg text} for the chosen configuration, each with the
+           PROPOSAL band added ABOVE the drawing (the viewBox grows upward, so
+           no part of the face is covered). This is what the page shows and
+           what a visitor downloads.
+  dist     {path: text}, the overlay build: what the kit's 3D viewer reads,
+           beside the library's own build. Its faces are the renderer's bytes
+           with only a `data-proposal` mark on the root, because the viewer
+           maps a face's viewBox onto the box, and a band there would squash
+           the face.
+  missing  the six faces the device does not draw, by capability.py's own
+           test (a size and something on it, or an `empty:` sentence): what a
+           `draft` proposal is told it lacks.
+
+The same code runs in Pyodide (sparse library, components fetched by the kit
+first) and on the presenter's local server (a checkout's whole library).
+"""
+import contextlib
+import io
+import json
+import re
+import sys
+from pathlib import Path
+
+from portrayal import capability
+from portrayal.manifest import load_yaml
+
+BAND = "PROPOSAL, not reviewed"
+BAND_FILL = "#b91c1c"
+BAND_INK = "#ffffff"
+
+
+def _run(module, argv):
+    """`module.main()` with `argv`, its output swallowed. A non-zero exit is
+    an error naming what the tool said: a failed render is never a drawing."""
+    out = io.StringIO()
+    saved = sys.argv
+    sys.argv = argv
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                module.main()
+            except SystemExit as e:
+                if e.code not in (0, None):
+                    raise RuntimeError(f"{argv[0]} stopped ({e.code}): {out.getvalue()[-2000:]}") from None
+    finally:
+        sys.argv = saved
+    return out.getvalue()
+
+
+def _num(s):
+    return float(re.match(r"\s*(-?[\d.]+)", s).group(1))
+
+
+def band(svg):
+    """The face with the PROPOSAL band drawn in a strip above it. The viewBox
+    and the height grow by the strip; the drawing's own coordinates do not
+    move. The band is ordinary SVG text, so it survives a download."""
+    m = re.search(r"<svg\b[^>]*>", svg)
+    if not m:
+        raise ValueError("not an SVG")
+    head = m.group(0)
+    vb = re.search(r'viewBox="([^"]+)"', head)
+    x, y, w, h = (float(v) for v in vb.group(1).replace(",", " ").split())
+    bh = round(min(max(0.2 * min(w, h), 5.0), 16.0), 2)
+    fs = round(bh * 0.6, 2)
+    new = head.replace(vb.group(0), f'viewBox="{x:g} {y - bh:g} {w:g} {h + bh:g}"', 1)
+    hm = re.search(r'height="([^"]+)"', head)
+    if hm:
+        unit = re.sub(r"^\s*-?[\d.]+", "", hm.group(1))
+        new = new.replace(hm.group(0), f'height="{_num(hm.group(1)) + bh:g}{unit}"', 1)
+    new = new[:-1] + ' data-proposal="not reviewed">'
+    # wide enough for the words at this size, but never wider than the face
+    natural = 0.6 * fs * len(BAND)
+    fit = f' textLength="{0.94 * w:g}" lengthAdjust="spacingAndGlyphs"' if natural > 0.94 * w else ""
+    strip = (f'<g id="proposal-band" data-proposal-band="">'
+             f'<rect x="{x:g}" y="{y - bh:g}" width="{w:g}" height="{bh:g}" fill="{BAND_FILL}"/>'
+             f'<text x="{x + w / 2:g}" y="{y - bh / 2:g}" font-family="sans-serif" font-size="{fs:g}" '
+             f'font-weight="bold" fill="{BAND_INK}" text-anchor="middle" dominant-baseline="central"'
+             f'{fit}>{BAND}</text></g>')
+    # last in the document, so nothing the face draws paints over it
+    i = svg.rindex("</svg>")
+    return svg[:m.start()] + new + svg[m.end():i] + strip + "\n" + svg[i:]
+
+
+def mark(svg):
+    """A dist face: the renderer's bytes, marked as a proposal on its root."""
+    return re.sub(r"<svg\b([^>]*)>", r'<svg\1 data-proposal="not reviewed">', svg, count=1)
+
+
+def missing_faces(device):
+    """The six faces the device does not draw, in capability.py's order and by
+    its test: a face with a size and something on it, or with an `empty:`
+    sentence, is drawn."""
+    views = device.get("views") or {}
+    ch = device.get("chassis") or {}
+    return [n for n in capability.FACES
+            if not (n in views and capability.effective_size(n, views[n], ch)
+                    and capability._has_content(views[n]))]
+
+
+def device_file(placed, root):
+    """The proposal's device.yaml under `root`."""
+    devs = [rel for rel, f in placed.items()
+            if f.get("box") == "device" and rel.startswith("devices/") and rel.endswith("device.yaml")]
+    if len(devs) != 1:
+        raise ValueError("renderProposal: the file set needs exactly one device, a device box with a"
+                         f" device.yaml or a layout box (it has {len(devs)})")
+    return Path(root) / devs[0]
+
+
+def write(files, root):
+    """Write the set under `root` as `proposal.write` does for lint, but with
+    the device's text as the visitor wrote it: lint reads a proposal at
+    `modelled`, a drawing (and its source.json) says what the device states."""
+    from portrayal import proposal
+
+    placed = proposal.write(files, root)
+    for rel, f in placed.items():
+        if f.get("box") == "device":
+            (Path(root) / rel).write_text(f.get("text") or "")
+    return placed
+
+
+def render_files(files, lib_roots, root, config=None, schemas="spec/schemas"):
+    """Write the set under `root`, expand a layout box (#1950), and draw it
+    against `lib_roots`."""
+    from portrayal import proposal_layout
+
+    placed = write(files, root)
+    ex = proposal_layout.expand_written(placed, lib_roots, schemas, root)
+    return render_written(placed, lib_roots, root, config, ex)
+
+
+def as_written(placed, root, ex):
+    """A layout box's device.yaml as `expand.py` wrote it: `expand_written`
+    leaves it at `modelled` for lint, and a drawing says what the device
+    states. A layout that did not expand is an error with its message."""
+    if not ex:
+        return
+    if ex.get("problems") and not ex.get("devices"):
+        p = ex["problems"][0]
+        at = f" (line {p['line']})" if p.get("line") else ""
+        raise ValueError(f"renderProposal: the layout {p.get('path')} does not expand{at}: {p.get('message')}")
+    by_path = {d["path"]: d["text"] for d in ex.get("devices") or []}
+    for rel, f in placed.items():
+        if f.get("box") == "device" and f.get("path") in by_path:
+            (Path(root) / rel).write_text(by_path[f["path"]])
+
+
+def render_written(placed, lib_roots, root, config=None, ex=None):
+    """Build the set `write()` put under `root` (with `ex`, what
+    `proposal_layout.expand_written` made of its layout) against `lib_roots`
+    and return what `renderProposal` hands back, less `library`."""
+    from portrayal import components_index, devices_index, render
+
+    root = Path(root)
+    out = root.parent / f"{root.name}-dist"
+    as_written(placed, root, ex)
+    dev_yaml = device_file(placed, root)
+    device = load_yaml(dev_yaml)
+    if not isinstance(device, dict) or not device.get("name"):
+        raise ValueError("renderProposal: the device box does not hold a device with a `name`")
+    libs = []
+    for r in [str(r) for r in lib_roots] + [str(root)]:
+        libs += ["--library", r]
+    _run(render, ["render.py", str(dev_yaml), *libs, "--out", str(out)])
+    _run(devices_index, ["devices_index.py", *libs, "--only-root", str(root), "--out", str(out)])
+    # THE PROPOSAL'S OWN PARTS, indexed only when it has some: the index walks
+    # the library for its seat counts, ten seconds on a checkout, for an empty
+    # list. A root with no parts has no components.json, as in a dist.
+    if any(f.get("box") == "component" for f in placed.values()):
+        _run(components_index, ["components_index.py", *libs, "--only-root", str(root), "--out", str(out)])
+
+    name = device["name"]
+    index = json.loads((out / f"{name}.configs.json").read_text())
+    names = [c["name"] for c in index["configs"]]
+    chosen = config or index["default"]
+    if chosen not in names:
+        raise ValueError(f"renderProposal: no configuration {chosen!r}; the device has {', '.join(names)}")
+    files = next(c for c in index["configs"] if c["name"] == chosen)["files"]
+    faces = {view: band((out / f).read_text()) for view, f in files.items()}
+
+    # THE DEFAULT CONFIGURATION'S COPIES (`<device>.<face>.svg`) are left out:
+    # the viewer finds every face through configs.json, and they would double
+    # what the worker hands the page
+    copies = {f"{name}.{v}{ext}" for c in index["configs"] for v in c["files"]
+              for ext in (".svg", ".elements.json")}
+    dist = {}
+    for f in sorted(p for p in out.rglob("*") if p.is_file()):
+        rel = f.relative_to(out).as_posix()
+        if rel in copies:
+            continue
+        text = f.read_text()
+        dist[rel] = mark(text) if rel.endswith(".svg") and not rel.startswith("components/") else text
+    return {
+        "device": name,
+        "config": chosen,
+        "configs": [{"name": c["name"], "default": c["name"] == index["default"],
+                     "description": c.get("description") or ""} for c in index["configs"]],
+        "faces": faces,
+        "missing": missing_faces(device),
+        "dist": dist,
+    }

@@ -142,7 +142,7 @@ shell, the viewer and the rack view.
 | `omnigraffle.js` | OmniGraffle: a `.gstencil` with a named, magnetised shape per port, or one live drawing as a stencil (`toGraffle`) |
 | `ears2d.js` | generic rack ears over a published face in 2D (`drawEars`, `clearEars`), from the plan the 3D viewer builds (`earPlan`); see [Rack ears](#rack-ears) |
 | `housing.js` | a box that opens in two halves (`chassis.halves`): the open state as numbers (`housingPlan`, `bayPlates`), what a page or an agent is told (`describeHalves`, `openViewOf`, `viewFor`), no three.js and no DOM. `createViewer(el, {housing: 'open'})` or `viewer.setHousing('open')` draws it; closed is the default and the only state of a box with no halves |
-| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `warmUp`), a parts list sorted against the published index (`partsCheck`), and prompt 2 assembled from a parts answer (`promptTwo`, `loadPrompts`); see [Checking a proposal](#checking-a-proposal). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, `proposal-parts.js` its parts check and `proposal-prompts.js` its prompts, not exported on their own |
+| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `expandLayout`, `warmUp`), a parts list sorted against the published index (`partsCheck`), and prompt 2 assembled from a parts answer (`promptTwo`, `loadPrompts`); see [Checking a proposal](#checking-a-proposal). `renderProposal` and `proposalDist` draw it (see [Drawing a proposal](#drawing-a-proposal)). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, `proposal-parts.js` its parts check, `proposal-prompts.js` its prompts, and `proposal-render.js` and `proposal-render-engine.js` its drawing, not exported on their own |
 | `positions.js` | the Explorer's control for a part that slides (`positionControl`): a slider over the range, a button for each named stop and a reset, written through the shell's `setFields`; see [A part that slides](#a-part-that-slides) |
 
 Plain ES modules. No bundler, no build step.
@@ -2217,6 +2217,26 @@ checkout instead, which runs the same code against the whole library and
 answers with the same shape. It binds 127.0.0.1 only: it is for a live demo
 from the presenter's own machine, never a service visitors' files go to.
 
+**A layout box.** A proposal may carry a `layout.yaml` (box `layout`) instead
+of a `device.yaml`: port blocks for runs of identical ports, longhand for the
+rest. `expandLayout(files, options)` runs the library's own `expand.py` on it,
+against the library and then the proposal's own new vendor components, and
+returns the `device.yaml` it becomes, byte for byte what `expand.py` writes:
+
+```js
+const x = await expandLayout(files, { bundleUrl: '/dist/proposal/' });
+// x.devices   [{box: 'device', path, layout, text, notes}]  - one per layout that expanded
+// x.problems  [{box: 'layout', path, line, severity: 'error', rule: 'expand', meaning, hint, message}]
+// x.library   {date, commit}
+```
+
+`lintProposal` given a layout expands it first and lints the device it becomes.
+A finding on that device comes back against the layout box: at the block that
+made the item it names, else at the layout's own line for what it names, else
+at no line, with `expanded: {path, line}` on the device.yaml. A layout that
+does not expand is one `expand` error against the layout box, on its block's
+line where one block is at fault; it is never thrown.
+
 ### The parts check
 
 Before any YAML is written, `partsCheck` sorts a **parts list** against the
@@ -2285,6 +2305,50 @@ after a heading line `### <box> box: <path>`, where box is one of
 ```
 
 Each prompt stays under 8,000 characters for the test fixtures.
+
+### Drawing a proposal
+
+`renderProposal(files, options)` draws the same file set with the library's
+own renderer (#1949): a layout box expanded as `lintProposal` expands it
+(#1950), then `render.py` over the proposal's device, then
+`devices_index.py` and `components_index.py`, as `build.sh --overlay-library`
+builds an overlay. It takes `lintProposal`'s options, plus `config`, the
+configuration to draw (the device's default when left out):
+
+```js
+import { renderProposal, proposalDist } from '@portrayal/kit/proposal';
+import { createViewer } from '@portrayal/kit/viewer3d';
+
+const r = await renderProposal(files, { bundleUrl: '/dist/proposal/', config: 'base' });
+// r.faces    {front: svg, rear: svg, ...}  the configuration's faces, each with the band
+// r.configs  [{name, default, description}] every configuration, for a switcher
+// r.config   the one drawn;  r.device  the device's name
+// r.missing  ['top', ...]  the six faces the device does not draw (a `draft` proposal)
+// r.dist     {path: text}  the proposal's overlay build, the 3D viewer's source
+// r.library  {date, commit}
+const viewer = createViewer(el, { dist: proposalDist(r, '/dist/') });
+await viewer.load({ device: r.device, config: r.config });
+```
+
+Every face in `faces` carries a **PROPOSAL, not reviewed** band: a red strip
+of SVG text above the drawing (the viewBox grows upward, so nothing on the face
+is covered), and it stays in the file a visitor saves. The faces in `dist` are
+the renderer's bytes with `data-proposal="not reviewed"` on the root and no
+band, because the viewer stretches a face's viewBox over the box; label the 3D
+view on the page. A face is `missing` by `capability.py`'s test: it has a
+size and something on it, or an `empty:` sentence.
+
+`dist` holds every configuration, as a build does, so switching configuration
+is `renderProposal` again with another `config` for the faces (it renders
+again, well under a second for a small device) and `viewer.load({device, config})` on the same viewer.
+A changed proposal is a new result: dispose the viewer and create one over the
+new `proposalDist`, because the viewer keeps a device's configs.json by name.
+
+`proposalDist(result, library)` is the `dist` the viewer (and the shell)
+reads: a path the proposal built is served from `result.dist` as a `data:`
+URL, and every other path from `library` (a base URL, or a path -> URL
+function such as `packageDist` returns). `components.json` is read as
+`layeredDist` reads it, so the proposal's own parts join the library's.
 
 ## three.js
 
