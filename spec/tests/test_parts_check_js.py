@@ -199,9 +199,15 @@ def test_a_new_standard_blocks():
 
 
 def test_a_vendor_part_conforming_to_a_new_standard_blocks():
+    """Blocking, so not a part to write with the proposal: it is in the new
+    shared group with no ref, as a port of a new standard is."""
     a = one("vendor: cisco\n- part: cisco/psu-x | conforms: m-crps")
     assert a["newStandards"] == ["m-crps"] and a["blocked"] is True
-    assert line(a)["blocking"] is True
+    r = line(a)
+    assert (r["group"], r["blocking"], r["ref"], r["standard"]) == ("new-shared-component", True, None, "m-crps")
+    assert "m-crps" in r["reason"] and "pull request" in r["reason"]
+    assert a["newVendorComponents"] == []
+    assert a["counts"]["new-vendor-component"] == 0
 
 
 def test_an_unknown_vendor_is_flagged_and_does_not_block():

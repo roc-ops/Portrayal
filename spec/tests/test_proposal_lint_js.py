@@ -85,12 +85,25 @@ def line_of(text, needle):
     return text.count("\n", 0, i) + 1
 
 
+# A broken YAML block is the common case from a chat assistant: an unclosed
+# flow sequence at `views:`.
+BROKEN = DEVICE_TEXT.replace("views:", "views: [unclosed\n  - : :", 1)
+BROKEN_CONTRACT = {"box": "component", "path": "example/led-broken/v1/contract.yaml",
+                   "text": "name: led-broken\nkind: component\nskins: [default\nsize: {w: 3\n"}
+
+
+# HEAVY, EVERY TEST THAT READS IT: one Node process boots Pyodide (about 2.5 s)
+# and lints four proposals, about 4 s in all, paid again on each worker that
+# runs one of its tests. Only the browser path answers what lintProposal hands
+# back; the server parity test below reuses it.
 @pytest.fixture(scope="module")
 def results():
     bad = DEVICE_TEXT.replace("ref: std/sfp@1,", "ref: std/no-such-part@7,", 1)
-    return run({"clean": device(), "unknown-ref": device(bad)})
+    return run({"clean": device(), "unknown-ref": device(bad), "broken-yaml": device(BROKEN),
+                "broken-contract": device() + [BROKEN_CONTRACT]})
 
 
+@pytest.mark.heavy
 def test_an_all_in_library_device_has_no_errors_and_names_what_was_skipped(results):
     r = results["clean"]
     assert [p for p in r["problems"] if p["severity"] == "error"] == []
@@ -101,6 +114,7 @@ def test_an_all_in_library_device_has_no_errors_and_names_what_was_skipped(resul
     assert re.fullmatch(r"[0-9a-f]{7,40}", r["library"]["commit"])
 
 
+@pytest.mark.heavy
 def test_a_ref_in_neither_the_library_nor_the_proposal_is_l5_on_its_line(results):
     bad = DEVICE_TEXT.replace("ref: std/sfp@1,", "ref: std/no-such-part@7,", 1)
     l5 = [p for p in results["unknown-ref"]["problems"] if p["rule"] == "L5"]
@@ -111,6 +125,21 @@ def test_a_ref_in_neither_the_library_nor_the_proposal_is_l5_on_its_line(results
     assert p["path"] == DEVICE_PATH
     assert p["line"] == line_of(bad, "std/no-such-part@7")
     assert p["meaning"] and p["hint"]
+
+
+@pytest.mark.heavy
+def test_a_device_that_does_not_parse_is_l0_on_its_line_not_a_crash(results):
+    l0 = [p for p in results["broken-yaml"]["problems"] if p["rule"] == "L0"]
+    assert [(p["severity"], p["box"], p["path"]) for p in l0] == [("error", "device", DEVICE_PATH)], \
+        results["broken-yaml"]["problems"]
+    assert l0[0]["line"] in (line_of(BROKEN, "views: [unclosed"), line_of(BROKEN, "views: [unclosed") + 1)
+
+
+@pytest.mark.heavy
+def test_a_contract_that_does_not_parse_is_l0_on_its_box_not_a_crash(results):
+    l0 = [p for p in results["broken-contract"]["problems"] if p["rule"] == "L0"]
+    assert [(p["box"], p["path"]) for p in l0] == [("component", BROKEN_CONTRACT["path"])], \
+        results["broken-contract"]["problems"]
 
 
 # ---- parity with the lint command line ---------------------------------------
@@ -200,8 +229,9 @@ def server():
 @pytest.mark.heavy
 def test_the_same_call_against_a_local_server_returns_the_same_result(results, server):
     bad = DEVICE_TEXT.replace("ref: std/sfp@1,", "ref: std/no-such-part@7,", 1)
-    via = run({"clean": device(), "unknown-ref": device(bad)}, tools={"server": server})
-    for name in ("clean", "unknown-ref"):
+    via = run({"clean": device(), "unknown-ref": device(bad), "broken-yaml": device(BROKEN),
+               "broken-contract": device() + [BROKEN_CONTRACT]}, tools={"server": server})
+    for name in ("clean", "unknown-ref", "broken-yaml", "broken-contract"):
         assert via[name]["problems"] == results[name]["problems"], name
         assert via[name]["skipped"] == results[name]["skipped"]
         assert via[name]["maturity"] == "modelled"
@@ -209,6 +239,9 @@ def test_the_same_call_against_a_local_server_returns_the_same_result(results, s
     assert any(q["rule"] == "L5" for q in via["unknown-ref"]["problems"])
 
 
+# HEAVY: its own Node process boots Pyodide and lints three times, about 5 s.
+# The cache it guards lives only in the browser's long-lived Python.
+@pytest.mark.heavy
 def test_a_re_check_sees_the_new_text_of_a_proposal_component(tmp_path):
     """Lint caches by ref for the life of a process, and the browser's Python
     checks one version of a proposal after another: a fixed component must not

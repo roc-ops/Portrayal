@@ -69,6 +69,9 @@ def line_of(text, needle):
     return text.count("\n", 0, i) + 1
 
 
+# HEAVY: a Node process boots Pyodide (about 2.5 s) beside expand.py over the
+# library, about 6 s. Only the browser path answers byte equality with the tool.
+@pytest.mark.heavy
 def test_a_layout_with_a_ganged_block_expands_to_what_the_expansion_tool_writes(tmp_path):
     expected = expand_cli(tmp_path)
     # the block is there, so this is not two empty files agreeing
@@ -209,6 +212,9 @@ def test_the_same_calls_against_a_local_server_return_the_same_results(linted, s
         assert via[name]["skipped"] == linted[name]["skipped"]
 
 
+# HEAVY: its own Node process boots Pyodide, about 5 s. The proposal's part is
+# read only on the browser path's sparse library.
+@pytest.mark.heavy
 def test_a_block_of_a_new_vendor_component_expands_against_the_proposal(tmp_path):
     """The block's part is in the proposal, not the library: expansion reads its
     contract from the proposal's component box, so the cutouts it punches have

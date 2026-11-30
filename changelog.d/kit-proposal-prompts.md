@@ -8,4 +8,7 @@
   reference in the answer and no other, the device-writing rules, the
   port-block rule (8 or more identical ports go in a `layout.yaml`), the
   six-face rule, and one code block per file under a `### <box> box: <path>`
-  heading that `lintProposal` reads.
+  heading (the page splits a reply on those headings and hands
+  `lintProposal` the boxes). Prompt 2 stays under 8,000 characters however
+  long the parts list: alike lines share an entry, and a list too long even
+  then is cut, and the prompt says which lines it left out.

@@ -31,6 +31,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import yaml
+
 from portrayal import lint
 from portrayal.manifest import load_yaml
 
@@ -49,11 +51,58 @@ SKIPPED_LINE = re.compile(r"^LINT: SCOPED RUN.*skipped, not passed: (.*)$", re.M
 
 
 def overlay_path(f):
-    """Where a file of the set sits inside the overlay root."""
-    path = str(f["path"]).lstrip("/")
+    """Where a file of the set sits inside the overlay root. Call it only on a
+    file `bad_path(f)` passed: it trusts the path."""
+    path = str(f["path"])
     if path.split("/")[0] in ("devices", "components"):
         return path
     return f"{BOX_FOLDER.get(f.get('box'), 'devices')}/{path}"
+
+
+# WHERE EACH BOX MAY GO (review of #1975). A path comes from a chat reply or a
+# page anyone can post to, and becomes a file write: on the presenter's server,
+# on their own disk. So it is checked before anything is written, and must sit
+# where its box kind belongs, which also keeps a device box from bringing a
+# shared contract in by its path.
+SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+PLACE = {
+    "device": re.compile(r"devices/[^/]+/[^/]+/[^/]+\.yaml\Z"),
+    "layout": re.compile(r"devices/[^/]+/[^/]+/[^/]+\.yaml\Z"),
+    "component": re.compile(r"components/[a-z0-9-]+/[a-z0-9-]+/v\d+/[^/]+\.yaml\Z"),
+    "skin": re.compile(r"components/[a-z0-9-]+/[a-z0-9-]+/v\d+/skins/[^/]+\.svg\Z"),
+}
+WHERE = {
+    "device": "<vendor>/<model>/device.yaml",
+    "layout": "<vendor>/<model>/layout.yaml",
+    "component": "<ns>/<name>/v<N>/contract.yaml",
+    "skin": "<ns>/<name>/v<N>/skins/<skin>.svg",
+}
+BAD_PATH = ("a file's path must stay inside the proposal and sit where its box belongs",
+            "give the box a plain relative path: a device box <vendor>/<model>/device.yaml, a layout box "
+            "<vendor>/<model>/layout.yaml, a component box <ns>/<name>/v<N>/contract.yaml, a skin box "
+            "<ns>/<name>/v<N>/skins/<skin>.svg (each may start with devices/ or components/)")
+
+
+def bad_path(f, root):
+    """Why the file `f` may not be written under `root`, or None when its
+    path is fine: relative, normalised, no backslash or drive letter, inside
+    `root`, and where its box kind belongs."""
+    path, box = f.get("path"), f.get("box")
+    if not isinstance(path, str) or not path:
+        return "its path is not a string"
+    if box not in PLACE:
+        return f"{box!r} is not a box kind (device, layout, component, skin)"
+    if path.startswith("/") or "\\" in path or re.match(r"[A-Za-z]:", path):
+        return f"{path!r} is not a relative path with forward slashes"
+    if not all(SEGMENT.match(seg) for seg in path.split("/")):
+        return f"{path!r} is not a plain path: no '..', '.', empty or hidden parts"
+    rel = overlay_path(f)
+    if not PLACE[box].match(rel):
+        return f"a {box} box goes at {WHERE[box]}, not {path!r}"
+    real = Path(root).resolve() / rel
+    if not real.resolve().is_relative_to(Path(root).resolve()):
+        return f"{path!r} leads out of the proposal"
+    return None
 
 
 def at_modelled(text):
@@ -78,6 +127,18 @@ class Placed(dict):
         self.modelled = modelled
 
 
+def unparsed(f):
+    """Lint's L0 for a file of the set that does not parse as YAML, at the
+    line YAML stops at, or None when it parses."""
+    try:
+        yaml.safe_load(f.get("text") or "")
+    except yaml.YAMLError as exc:
+        entry = lint.RULES.get("L0") or ("", "", "")
+        return problem(f, "error", "L0", entry[1], entry[2],
+                       f"will not parse: {str(exc).splitlines()[0]}", parse_error_line(f.get("text") or ""))
+    return None
+
+
 def write(files, root, lib_roots=(), modelled=True):
     """Write the set under `root`, less the component and skin boxes
     `proposal_components.screen` keeps out (a shared namespace, a ref one of
@@ -87,8 +148,20 @@ def write(files, root, lib_roots=(), modelled=True):
     from portrayal import proposal_components
 
     root = Path(root)
-    kept, notes, skinless = proposal_components.screen(files, [str(r) for r in lib_roots], overlay_path)
-    placed = Placed(notes=notes, skinless=skinless, modelled=modelled)
+    good, refused = [], []
+    for f in files:
+        why = bad_path(f, root)
+        if why:
+            refused.append(problem(f, "error", "bad-path", *BAD_PATH,
+                                   f"{why}, so this {f.get('box')} file was not used"))
+        elif f.get("box") == "component" and (broken := unparsed(f)):
+            # lint's rules read contracts without a guard, so one that does
+            # not parse is reported here, as lint's L0, and not written
+            refused.append(broken)
+        else:
+            good.append(f)
+    kept, notes, skinless = proposal_components.screen(good, [str(r) for r in lib_roots], overlay_path)
+    placed = Placed(notes=refused + notes, skinless=skinless, modelled=modelled)
     for rel, f in kept:
         text = f.get("text") or ""
         if modelled and f.get("box") == "device" and rel.endswith("device.yaml"):
@@ -110,10 +183,10 @@ def unresolved(lib_roots, root):
     for f in sorted(root.glob("devices/**/*.yaml")):
         try:
             dev = load_yaml(f)
-        except Exception:
-            if f.name != "layout.yaml":
-                raise
-            continue    # expansion reports a layout that does not parse (#1950)
+        except yaml.YAMLError:
+            # lint reports a device that does not parse as L0, and expansion a
+            # layout (#1950); it reaches nothing until it parses
+            continue
         if isinstance(dev, dict) and dev.get("kind", "device") == "device":
             refs += lint.component_refs(dev)
             refs += [k["ref"] for k in ((dev.get("chassis") or {}).get("kits") or [])
@@ -123,7 +196,10 @@ def unresolved(lib_roots, root):
                 from portrayal.proposal_layout import block_refs
                 refs += block_refs(dev)
     for f in sorted(root.glob("components/**/contract.yaml")):
-        spec = load_yaml(f)
+        try:
+            spec = load_yaml(f)
+        except yaml.YAMLError:
+            continue    # lint reports it as L0
         if isinstance(spec, dict):
             refs += lint.drawn_refs(spec)
             if spec.get("kind") == "kit":
@@ -199,6 +275,17 @@ def line_of(text, message):
     return None
 
 
+def parse_error_line(text):
+    """The 1-based line YAML stops at in `text`, or None when it parses.
+    Lint's L0 names the error but not where (#1975 review)."""
+    try:
+        yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+        return mark.line + 1 if mark else None
+    return None
+
+
 def findings(raw, severity, root, placed):
     root = str(Path(root))
     out = []
@@ -210,6 +297,8 @@ def findings(raw, severity, root, placed):
         rel = path[len(root) + 1:] if path.startswith(root + "/") else None
         src = placed.get(rel) if rel else None
         line = line_of(src.get("text") or "", message) if src else None
+        if rule == "L0" and src and line is None:
+            line = parse_error_line(src.get("text") or "")
         shown = src["path"] if src else (rel or path)
         if rel and not src:
             # A FOLDER OF THE PROPOSAL, such as L55's vendor folder: the

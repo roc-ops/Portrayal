@@ -899,7 +899,10 @@ def scoped_reach(walked, lib_roots):
     their accessories too - with what it composes."""
     reached = set()
     for f in libwalk.iter_devices(walked):
-        reached |= device_dependencies(f, lib_roots)
+        try:
+            reached |= device_dependencies(f, lib_roots)
+        except yaml.YAMLError:
+            continue        # lint_device reports it as L0; it reaches nothing
     reached |= _composed_files([libwalk.ref_of(f) for f in libwalk.iter_components(walked)],
                                lib_roots)
     return {p for p in reached if p.name == "contract.yaml"}
@@ -1754,7 +1757,10 @@ def _composed_files(refs, lib_roots, missing=None):
                 missing.add(ref)
             continue
         files.add(cp)
-        spec = load_yaml(cp) or {}
+        try:
+            spec = load_yaml(cp) or {}
+        except yaml.YAMLError:
+            continue        # lint_component reports it as L0; it composes nothing
         for sk in (spec.get("skins") or []):
             sp = cp.parent / "skins" / f"{sk}.svg"
             if sp.exists():
@@ -13004,7 +13010,10 @@ def _id_corpus_trace(outcome, lib_roots, files, parsed0, t0):
 
 
 def _id_corpus_doc(data):
-    return (_id_corpus_parse(data) if data is not None else None) or {}
+    try:
+        return (_id_corpus_parse(data) if data is not None else None) or {}
+    except yaml.YAMLError:
+        return {}       # gives no ids; lint reports the file as L0
 
 
 # WHAT EACH FILE CONTRIBUTES, MEMOISED BY THE HASH OF ITS BYTES. A cache miss

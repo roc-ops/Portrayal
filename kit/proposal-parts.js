@@ -300,9 +300,11 @@ function checkPart(lib, l, r, vendorNs) {
   const conformsTo = l.fields.conforms ? standardsFor(lib, l.fields.conforms) : null;
   if (conformsTo && conformsTo.length === 1) r.standard = conformsTo[0];
   if (conformsTo && conformsTo.length === 0) {
-    r.standard = slug(l.fields.conforms);
-    r._standard = r.standard;
-    r.blocking = true;
+    // BLOCKING, SO NEVER A PART TO WRITE (#1975 review): it waits on its
+    // standard, as a port of a new standard does
+    const std = slug(l.fields.conforms);
+    return newStandard(r, std, `the part conforms to ${std}, which is not in the standards registry: `
+      + 'a new standard needs its own pull request first');
   }
   if (ref) {
     const key = `${ref.ns}/${ref.name}`;

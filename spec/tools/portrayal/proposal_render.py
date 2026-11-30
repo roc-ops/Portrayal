@@ -39,6 +39,8 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 from portrayal import capability
 from portrayal.manifest import load_yaml
 
@@ -163,13 +165,19 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
     """Build the set `write()` put under `root` (with `ex`, what
     `proposal_layout.expand_written` made of its layout) against `lib_roots`
     and return what `renderProposal` hands back, less `library`."""
-    from portrayal import components_index, devices_index, render
+    from portrayal import components_index, devices_index, proposal, render
 
     root = Path(root)
     out = root.parent / f"{root.name}-dist"
     expanded_or_raise(ex)
     dev_yaml = device_file(placed, root)
-    device = load_yaml(dev_yaml)
+    try:
+        device = load_yaml(dev_yaml)
+    except yaml.YAMLError as exc:
+        # not a crash: the page shows lint's L0 on the same line (#1975 review)
+        at = proposal.parse_error_line(dev_yaml.read_text())
+        raise ValueError(f"renderProposal: the device box does not parse"
+                         f"{f' (line {at})' if at else ''}: {str(exc).splitlines()[0]}") from None
     if not isinstance(device, dict) or not device.get("name"):
         raise ValueError("renderProposal: the device box does not hold a device with a `name`")
     libs = []

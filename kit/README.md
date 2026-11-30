@@ -2237,7 +2237,21 @@ is the default under Node.
 sends the file set to `python3 spec/tools/portrayal/proposal_server.py` on a
 checkout instead, which runs the same code against the whole library and
 answers with the same shape. It binds 127.0.0.1 only: it is for a live demo
-from the presenter's own machine, never a service visitors' files go to.
+from the presenter's own machine, never a service visitors' files go to. It
+writes each request's files to disk, so it answers only pages on this machine:
+a POST must be `application/json` (415 otherwise, so a plain form or
+text/plain POST from any site is refused unread); a request with an `Origin`
+is answered only for `localhost`, `127.0.0.1` or `[::1]` on any port, or an
+origin given with `--allow-origin` (403 otherwise, preflight included); the
+`Host` must be this machine (DNS rebinding); a body over `--max-bytes`
+(default 4 MB) is 413. Each request's work folder is removed once it has
+answered (`--work` picks the folder; the default temporary one goes at exit).
+Every box path is checked before anything is written (`bad-path`, under "New
+vendor components"), here and in the browser alike.
+
+A box that does not parse is lint's L0 on its box, at the line YAML stops at,
+never a throw; `renderProposal` of a device that does not parse throws an
+Error naming that line.
 
 **A layout box.** A proposal may carry a `layout.yaml` (box `layout`) instead
 of a `device.yaml`: port blocks for runs of identical ports, longhand for the
@@ -2332,7 +2346,16 @@ after a heading line `### <box> box: <path>`, where box is one of
 ### skin box: cisco/nxa-pac-3000w-hv/v1/skins/default.svg (optional)
 ```
 
-Each prompt stays under 8,000 characters for the test fixtures.
+Each prompt stays under 8,000 characters. Prompt 2 says each thing once: lines
+the parts check answers alike share one entry (`lines 4, 9 (...)`), and past
+four new vendor components their box headings are given once as a pattern. A
+list too long even then (tested at 60 distinct lines) loses the port-block
+example, then its last PARTS entries, and the prompt names the lines it cut and
+tells the assistant to list them under `gaps:`.
+
+A part that conforms to a standard the registry lacks blocks: the parts check
+puts it in `new-shared-component` with no ref, as a port of a new standard,
+and prompt 2 marks it STOP rather than asking for its contract.
 
 ### Drawing a proposal
 
@@ -2353,8 +2376,8 @@ const r = await renderProposal(files, { bundleUrl: '/dist/proposal/', config: 'b
 // r.config   the one drawn;  r.device  the device's name
 // r.missing  ['top', ...]  the six faces the device does not draw (a `draft` proposal)
 // r.dist     {path: text}  the proposal's overlay build, the 3D viewer's source
-// r.problems [{box, path, rule, ...}]  component boxes refused, set aside or drawn
-//            as an outline (#1953; see "New vendor components")
+// r.problems [{box, path, rule, ...}]  boxes not used: a bad path, a shared
+//            namespace, or set aside for the library's part (see "New vendor components")
 // r.library  {date, commit}
 const viewer = createViewer(el, { dist: proposalDist(r, '/dist/') });
 await viewer.load({ device: r.device, config: r.config });
@@ -2391,12 +2414,13 @@ would in a checkout: L3, an error on the contract's box at its `skins:` line,
 whose hint says pasting the skin fixes it. A clean proposal means what it means
 in a checkout. Meanwhile `renderProposal` draws the part as its contract's
 outline and elements, dashed, labelled "no skin yet", and adds no problem for
-it. Two cases come back as problems on the box, from
+it. Three cases come back as problems on the box, from
 `lintProposal` and in `renderProposal`'s `problems`, never as a throw:
 
 | rule | severity | when | what happens |
 |---|---|---|---|
-| `shared` | error | the box is in `std/`, `common/` or `generic/` | not used: a shared component needs its own pull request first. A device that names it gets L5 from lint, and cannot be drawn |
+| `bad-path` | error | the path is absolute, has `..`, `.`, an empty part, a backslash or a drive letter, leads out of the proposal, or is not where its box goes: a device or layout box at `<vendor>/<model>/<file>.yaml`, a component box at `<ns>/<name>/v<N>/contract.yaml`, a skin box at `<ns>/<name>/v<N>/skins/<skin>.svg` (each may start with `devices/` or `components/`) | not written, so not linted or drawn; the rest of the set is |
+| `shared` | error | the box's checked path is in `std/`, `common/` or `generic/`, whatever the box | not used: a shared component needs its own pull request first. A device that names it gets L5 from lint, and cannot be drawn |
 | `library-has` | warning | the library already has the ref | set aside, and the library's part is used (ADR 0002), so the 3D indexes never meet two parts with one ref |
 
 `componentBoxes({answer, files, library})` lists the box pairs a page should

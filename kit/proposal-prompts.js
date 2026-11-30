@@ -42,6 +42,13 @@ function plural(n, word) {
   return n === 1 ? word : `${word}s`;
 }
 
+// UNDER 8,000 CHARACTERS (#1946), however long the parts list (#1975 review):
+// lines that say the same thing are one PARTS entry ("lines 4, 9 (...)"), a
+// STOP line does not repeat what the STOP note says, and past `HEADINGS_MAX`
+// new vendor components their box headings are given once as a pattern.
+export const PROMPT_MAX = 8000;
+const HEADINGS_MAX = 4;
+
 function what(l) {
   const bits = [];
   const n = l.count ?? null;
@@ -53,7 +60,7 @@ function what(l) {
     bits.push(`${n ?? 'some'} ${plural(n ?? 2, 'part')}${l.standard ? ` conforming to ${l.standard}` : ''}`);
   }
   if (l.face) bits.push(l.face);
-  return `line ${l.n} (${bits.join(', ')})`;
+  return `(${bits.join(', ')})`;
 }
 
 function mm(v) {
@@ -65,13 +72,14 @@ function pitchOf(f) {
   return bits.length ? ` (registry ${bits.join(', ')})` : '';
 }
 
+/** What PARTS says about a line, less its line number. */
 function partLine(l) {
-  const head = `- ${what(l)}: `;
+  const head = `${what(l)}: `;
   if (l.group === 'new-shared-component') {
-    return `${head}STOP. ${l.reason}. Leave it out of the files and list it under \`gaps:\`.`;
+    return `${head}STOP. ${l.reason}.`;
   }
   if (l.group === 'new-vendor-component') {
-    return `${head}a new vendor component. Reference it as ${l.ref} and write its contract in a component box.`;
+    return `${head}new vendor component ${l.ref}; write its contract.`;
   }
   if (l.choose === 'photo' && l.forms) {
     const { single, ganged } = l.forms;
@@ -124,12 +132,21 @@ export function promptTwo(answer, prompts) {
     out.push('Some parts cannot come with this proposal (marked STOP): each needs its own pull request first. '
       + 'Write everything else, leave those parts out, and list each under `gaps:`.');
   }
-  out.push('', 'PARTS', ...answer.lines.map(partLine));
-  if (answer.newVendorComponents?.length) {
+  // one entry per distinct statement, at its first line, naming every line
+  const said = new Map();
+  for (const l of answer.lines) {
+    const t = partLine(l);
+    if (!said.has(t)) said.set(t, []);
+    said.get(t).push(l.n);
+  }
+  const entries = [...said].map(([t, ns]) => ({ ns, text: `- ${ns.length > 1 ? 'lines' : 'line'} ${ns.join(', ')} ${t}` }));
+  const at = out.length + 2;     // where PARTS entries start, after '' and the heading
+  out.push('', 'PARTS', ...entries.map((e) => e.text));
+  const vendorParts = answer.newVendorComponents || [];
+  if (vendorParts.length) {
     out.push('', 'NEW VENDOR COMPONENTS',
-      `Write each as a contract (format, kind, name, version, class, size, provenance), version 1.0.0, in its own component box. `
+      `Write each new vendor component above as a contract (format, kind, name, version, class, size, provenance), version 1.0.0, in its own component box. `
       + 'A skin (an SVG in millimetres, viewBox the contract\'s size) is optional; without one the page draws its outline.');
-    for (const k of answer.newVendorComponents) out.push(`- ${k}@1`);
   }
 
   out.push('', 'FILES TO WRITE');
@@ -138,20 +155,46 @@ export function promptTwo(answer, prompts) {
       + 'write a layout box with port blocks, not a device box.');
   }
   out.push(`### ${deviceBox} box: ${fill(two.boxPaths[deviceBox], { ns, model })}`);
-  for (const k of answer.newVendorComponents || []) {
-    const [cns, name] = k.split('/');
-    out.push(`### component box: ${fill(two.boxPaths.component, { ns: cns, name })}`);
-    out.push(`### skin box: ${fill(two.boxPaths.skin, { ns: cns, name })} (optional)`);
+  if (vendorParts.length > HEADINGS_MAX) {
+    out.push(`For each new vendor component <ns>/<name>@1:`,
+      `### component box: ${fill(two.boxPaths.component, {})}`,
+      `### skin box: ${fill(two.boxPaths.skin, {})} (optional)`);
+  } else {
+    for (const k of vendorParts) {
+      const [cns, name] = k.split('/');
+      out.push(`### component box: ${fill(two.boxPaths.component, { ns: cns, name })}`);
+      out.push(`### skin box: ${fill(two.boxPaths.skin, { ns: cns, name })} (optional)`);
+    }
   }
 
+  let example = -1;
   for (const r of two.rules) {
     out.push('', r.title, r.text);
     if (r.id !== 'port-block') continue;
-    if (runs.length && r.example) out.push(r.example);
+    if (runs.length && r.example) example = out.push(r.example) - 1;
     if (!runs.length) out.push(`No line above is a run of ${blockMin}, so a device box is expected; if you find such a run, write a layout box instead.`);
   }
   out.push('', CLOSING);
-  return out.join('\n') + '\n';
+  return capped(out, entries, at, example);
+}
+
+const joined = (lines) => lines.join('\n') + '\n';
+
+/** The prompt under PROMPT_MAX: as it is; else without the port-block
+ *  example; else with PARTS cut from the end, the cut lines named and the
+ *  assistant told why (a list this long is rare). */
+function capped(out, entries, at, example) {
+  if (joined(out).length < PROMPT_MAX) return joined(out);
+  if (example >= 0) out[example] = 'Write each block as the rule above says (an example is left out to keep this prompt short).';
+  if (joined(out).length < PROMPT_MAX) return joined(out);
+  for (let keep = entries.length - 1; keep >= 0; keep -= 1) {
+    const cut = entries.slice(keep).flatMap((e) => e.ns);
+    const note = `- lines ${cut.join(', ')}: not listed, to keep this prompt under ${PROMPT_MAX} characters. `
+      + 'Leave them out and list them under `gaps:`; add them in a second round once these files are clean.';
+    const lines = [...out.slice(0, at + keep), note, ...out.slice(at + entries.length)];
+    if (joined(lines).length < PROMPT_MAX) return joined(lines);
+  }
+  return joined(out);
 }
 
 // ---- loading ----------------------------------------------------------------

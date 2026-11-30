@@ -138,6 +138,11 @@ model: N9K-SHARED
 model: N9K-OSFP
 - port: osfp-xd | count: 8 | rows: 1 | form: single | face: front
 """,
+    "new-standard-part": """vendor: cisco
+model: N9K-MCRPS
+- port: sfp | count: 4 | rows: 1 | form: single | face: front
+- part: cisco/psu-x | conforms: m-crps | count: 2 | face: rear
+""",
     "unknown-vendor": """vendor: Acme Networks
 model: AX-8
 - port: rj45 | count: 8 | rows: 1 | form: ganged | face: front
@@ -208,8 +213,46 @@ def test_prompt_two_names_no_bare_component_beyond_the_answer():
 
 
 @needs_node
+def test_a_part_conforming_to_a_new_standard_is_never_one_to_write():
+    """It blocks, so prompt 2 tells the assistant to leave it out, and names
+    no box for it."""
+    t = run_two({"x": CASES["new-standard-part"]})["x"]["prompt"]
+    assert "cisco/psu-x@" not in t
+    assert "NEW VENDOR COMPONENTS" not in t
+    assert "component box: cisco/psu-x" not in t
+    assert re.search(r"^- line 4 .*STOP", t, re.M), t
+
+
+# A large parts list: 25 lines, every kind of line the check gives, as a big
+# chassis would be described.
+LARGE = "vendor: cisco\nmodel: N9K-BIG\n" + "".join(
+    [f"- port: sfp | count: 48 | rows: 2 | form: ganged | face: front\n",
+     f"- port: rj45 | count: 24 | rows: 2 | face: front\n",
+     f"- part: keystone insert | conforms: keystone-opening | count: 24 | face: front\n",
+     f"- part: common/fan-120mm | count: 1 | face: rear\n",
+     f"- port: osfp-xd | count: 8 | rows: 1 | form: single | face: front\n"] * 2
+    + [f"- part: cisco/nxa-pac-{w}w | count: 2 | face: rear\n" for w in range(1000, 1015)])
+
+
+# Far past any real list: 60 parts, each its own pick list.
+HUGE = "vendor: cisco\nmodel: N9K-HUGE\n" + "".join(
+    f"- part: keystone insert | conforms: keystone-opening | count: {n} | face: front\n" for n in range(1, 61))
+
+
+@needs_node
+def test_a_list_too_long_to_carry_is_cut_and_the_prompt_says_so():
+    r = run_two({"huge": HUGE})["huge"]
+    t = r["prompt"]
+    assert len(t) < LIMIT, len(t)
+    assert "not listed, to keep this prompt under 8000 characters" in t
+    assert "- line 3 " in t and "60" in t.split("not listed")[0].rsplit("- lines", 1)[1]
+
+
+@needs_node
 def test_each_prompt_two_is_under_8000_characters():
-    for name, r in run_two().items():
+    results = run_two({**CASES, "large": LARGE})
+    assert len(results["large"]["answer"]["lines"]) == 25
+    for name, r in results.items():
         assert len(r["prompt"]) < LIMIT, (name, len(r["prompt"]))
 
 
@@ -272,7 +315,7 @@ def test_prompt_two_carries_the_writing_port_block_and_six_face_rules():
     assert "components.blocks" in results["ganged-block"]["prompt"]
     assert "components.blocks" not in results["all-in-library"]["prompt"]
     # a blocked answer says what to leave out
-    for name in ("new-shared-component", "new-standard"):
+    for name in ("new-shared-component", "new-standard", "new-standard-part"):
         assert results[name]["answer"]["blocked"] is True
         assert "STOP" in results[name]["prompt"], name
     assert "STOP" not in results["all-in-library"]["prompt"]

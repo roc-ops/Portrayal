@@ -82,7 +82,7 @@ def screen(files, lib_roots, overlay_path):
     kept, notes = [], []
     for f in files:
         rel = overlay_path(f)
-        part = part_of(rel) if f.get("box") in ("component", "skin") else None
+        part = part_of(rel)    # by the checked path, whatever the box (#1975 review)
         if not part:
             kept.append((rel, f))
             continue

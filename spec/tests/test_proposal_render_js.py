@@ -70,6 +70,13 @@ def front_and_rear_only(text=DEVICE_TEXT):
     return f"{head}\nviews:\n{views}\nconfigurations:\n{tail.split('configurations:', 1)[1]}"
 
 
+BROKEN = DEVICE_TEXT.replace("views:", "views: [unclosed\n  - : :", 1)
+
+
+# HEAVY, EVERY TEST THAT READS IT: one Node process boots Pyodide (about 2.5 s)
+# and draws seven proposals, about 6 s in all, paid again on each worker that
+# runs one of its tests. Only the browser path answers what renderProposal
+# hands back; the server parity test reuses it.
 @pytest.fixture(scope="module")
 def results():
     return run({"default": (device(), {}),
@@ -77,10 +84,12 @@ def results():
                 "one-psu": (device(TWO_CONFIGS), {"config": "one-psu"}),
                 "no-such": (device(TWO_CONFIGS), {"config": "no-such"}),
                 "draft": (device(front_and_rear_only()), {}),
-                "layout": ([{"box": "layout", "path": LAYOUT_PATH, "text": LAYOUT_TEXT}], {})},
-               errors=("no-such",))
+                "layout": ([{"box": "layout", "path": LAYOUT_PATH, "text": LAYOUT_TEXT}], {}),
+                "broken-yaml": (device(BROKEN), {})},
+               errors=("no-such", "broken-yaml"))
 
 
+@pytest.mark.heavy
 def test_every_face_of_the_configuration_is_drawn_and_banded(results):
     r = results["default"]
     assert sorted(r["faces"]) == sorted(SIX)
@@ -96,6 +105,7 @@ def viewbox(root):
     return [float(v) for v in root.get("viewBox").split()]
 
 
+@pytest.mark.heavy
 def test_the_band_is_svg_text_in_a_strip_above_the_face_covering_none_of_it(results):
     """The library's front of this fixture is 440 x 43.6 at the origin (its
     device.yaml says so). The band is a strip above it: the drawing's own box
@@ -112,6 +122,7 @@ def test_the_band_is_svg_text_in_a_strip_above_the_face_covering_none_of_it(resu
     assert "".join(band.find(f"{SVG}text").itertext()) == BAND
 
 
+@pytest.mark.heavy
 def test_the_configurations_are_listed_and_the_chosen_one_is_drawn(results):
     two, one = results["two"], results["one-psu"]
     assert [c["name"] for c in two["configs"]] == ["base", "one-psu"]
@@ -123,15 +134,25 @@ def test_the_configurations_are_listed_and_the_chosen_one_is_drawn(results):
     assert one["faces"]["rear"].count("psu-550w") < two["faces"]["rear"].count("psu-550w")
 
 
+@pytest.mark.heavy
 def test_an_unknown_configuration_is_an_error_that_names_the_ones_there_are(results):
     err = results["no-such"]["error"]
     assert "no-such" in err and "base" in err and "one-psu" in err
 
 
+@pytest.mark.heavy
+def test_a_device_that_does_not_parse_is_an_error_naming_its_line_not_a_crash(results):
+    err = results["broken-yaml"]["error"]
+    assert "does not parse" in err and "line 101" in err, err
+    assert "ValueError: renderProposal: the device box does not parse" in err, err
+
+
+@pytest.mark.heavy
 def test_a_six_face_proposal_misses_no_face(results):
     assert results["default"]["missing"] == []
 
 
+@pytest.mark.heavy
 def test_a_draft_proposal_is_still_drawn_and_names_the_faces_it_is_missing(results):
     r = results["draft"]
     assert sorted(r["faces"]) == ["front", "rear"]
@@ -139,6 +160,7 @@ def test_a_draft_proposal_is_still_drawn_and_names_the_faces_it_is_missing(resul
     assert r["missing"] == ["top", "bottom", "left", "right"]
 
 
+@pytest.mark.heavy
 def test_a_layout_box_is_drawn_as_the_device_it_expands_to(results):
     """The #1950 fixture's front is one block of 24 ganged RJ45s (`count: 24`
     in its layout.yaml): the drawing has all 24, port-1 to port-24."""
@@ -152,6 +174,9 @@ def test_a_layout_box_is_drawn_as_the_device_it_expands_to(results):
 
 # ---- the 3D viewer's source data ----------------------------------------------
 
+# HEAVY: its own Node process boots Pyodide and draws, about 6 s. The viewer's
+# reads through proposalDist are only on the browser path.
+@pytest.mark.heavy
 def test_the_viewer_reads_the_proposal_build_over_the_library(tmp_path):
     """What viewer3d.js reads before it builds a scene, read through
     `proposalDist` with dist.js's own `faceFile` and `readIndex`: the device's
