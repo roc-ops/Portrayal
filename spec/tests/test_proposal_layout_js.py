@@ -125,6 +125,33 @@ def test_a_finding_on_a_placement_a_block_made_points_at_the_block(linted):
 
 
 @pytest.mark.heavy
+def test_one_bad_ref_in_a_24_port_block_is_one_problem_with_a_count(linted, tmp_path):
+    """Every port the block made has the bad ref, so lint says it 24 times, all
+    on the block's line: the page shows one row, counted, with every expanded
+    place still there."""
+    l5 = [p for p in linted["block-ref"]["problems"] if p["rule"] == "L5"]
+    assert len(l5) == 1, l5
+    [p] = l5
+    assert p["count"] == 24
+    assert len(p["expandedAll"]) == 24
+    assert p["expandedAll"][0] == {**p["expanded"], "message": p["message"]}
+    expanded = expand_cli(tmp_path, BAD_BLOCK_REF)
+    assert sorted(e["line"] for e in p["expandedAll"]) == sorted(
+        line_of(expanded, f"id: port-{n},") for n in range(1, 25))
+    assert {e["message"] for e in p["expandedAll"]} == {
+        f"unresolvable ref common/no-such-jack@1 (port-{n})" for n in range(1, 25)}
+
+
+@pytest.mark.heavy
+def test_findings_on_a_longhand_placement_are_not_folded(linted):
+    """A finding that came from no block, or names nothing a block made, keeps
+    its own row, with count 1."""
+    for p in linted["longhand-ref"]["problems"]:
+        if p["rule"] == "L5":
+            assert p["count"] == 1 and len(p["expandedAll"]) == 1
+
+
+@pytest.mark.heavy
 def test_a_finding_on_a_longhand_placement_points_at_its_own_line(linted):
     l5 = [p for p in linted["longhand-ref"]["problems"] if p["rule"] == "L5"]
     assert l5, linted["longhand-ref"]["problems"]
@@ -162,8 +189,9 @@ def test_a_finding_that_names_an_id_points_at_that_id_in_both_files(linted):
 @pytest.mark.heavy
 def test_the_expanded_line_of_a_block_placement_is_its_own(linted, tmp_path):
     expanded = expand_cli(tmp_path, BAD_BLOCK_REF)
-    p = next(q for q in linted["block-ref"]["problems"] if q["rule"] == "L5" and "(port-7)" in q["message"])
-    assert p["expanded"]["line"] == line_of(expanded, "id: port-7,")
+    [p] = [q for q in linted["block-ref"]["problems"] if q["rule"] == "L5"]
+    e = next(e for e in p["expandedAll"] if "(port-7)" in e["message"])
+    assert e["line"] == line_of(expanded, "id: port-7,")
 
 
 # ---- the presenter's fallback: the same calls, pointed at a local server -----

@@ -2255,7 +2255,13 @@ const x = await expandLayout(files, { bundleUrl: '/dist/proposal/' });
 `lintProposal` given a layout expands it first and lints the device it becomes.
 A finding on that device comes back against the layout box: at the block that
 made the item it names, else at the layout's own line for what it names, else
-at no line, with `expanded: {path, line}` on the device.yaml. A layout that
+at no line, with `expanded: {path, line}` on the device.yaml. Findings that
+differ only in which expanded item they name, on the same layout line with the
+same rule, severity and meaning (one bad ref in a block of 24 ports), fold into
+one: the first, with `count: 24` and `expandedAll: [{path, line, message}]`,
+every place it was found, the first being `expanded` and `message`. Every
+finding handed back to a layout has `count` and `expandedAll` (a lone one has
+count 1); a page that ignores them shows one row. A layout that
 does not expand is one `expand` error against the layout box, on its block's
 line where one block is at fault; it is never thrown.
 

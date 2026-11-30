@@ -243,22 +243,49 @@ def _layout_line(src, dline, message):
     return _id_line(ltext, message)
 
 
+def _fold_key(p, made):
+    """What two findings on one layout share when they differ only in which
+    expanded item they name: the box, path, line, rule, severity and meaning,
+    and the message with every item a block made put as one placeholder."""
+    words = re.split(r"([A-Za-z0-9][\w-]*)", p.get("message") or "")
+    message = "".join("\0" if w in made else w for w in words)
+    return (p.get("box"), p.get("path"), p.get("line"), p.get("rule"), p.get("severity"),
+            p.get("meaning"), message)
+
+
 def point_back(out, ex):
     """Hand findings on an expanded device.yaml back to the layout it came
-    from, and put the layouts' own problems first."""
-    problems = []
+    from, and put the layouts' own problems first.
+
+    A block of 24 ports with one bad ref gives 24 findings that differ only in
+    the port they name, all on the block's line: they FOLD into the first, which
+    gains `count` (24) and `expandedAll`, every place with its own message
+    ([{path, line, message}], the first being `expanded` and `message`). Every
+    finding handed back has both keys, a lone one with count 1; findings on
+    other files are as lint wrote them."""
+    problems, folded = [], {}
     for p in out.get("problems") or []:
         src = ex["_from"].get(p.get("path"))
-        if src:
-            # the expanded line: an id the message names wins over the first
-            # line holding its ref, which is the block's first port
-            dline = _id_line(src["text"], p.get("message") or "") or p.get("line")
-            p = {**p, "box": src["layout"].get("box"), "path": src["layout"]["path"],
-                 "line": _layout_line(src, dline, p.get("message") or ""),
-                 "expanded": {"path": p["path"], "line": dline}}
+        if not src:
+            problems.append(p)
+            continue
+        # the expanded line: an id the message names wins over the first
+        # line holding its ref, which is the block's first port
+        message = p.get("message") or ""
+        dline = _id_line(src["text"], message) or p.get("line")
+        place = {"path": p["path"], "line": dline}
+        p = {**p, "box": src["layout"].get("box"), "path": src["layout"]["path"],
+             "line": _layout_line(src, dline, message), "expanded": place}
+        key = _fold_key(p, src["made"])
+        if key in folded:
+            first = folded[key]
+            first["count"] += 1
+            first["expandedAll"].append({**place, "message": message})
+            continue
+        p = {**p, "count": 1, "expandedAll": [{**place, "message": message}]}
+        folded[key] = p
         problems.append(p)
     return {**out, "problems": ex["problems"] + problems}
-
 
 def public(ex):
     """What `expandLayout` returns, less `library`."""
