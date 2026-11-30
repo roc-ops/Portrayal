@@ -23,6 +23,9 @@ What comes back:
   missing  the six faces the device does not draw, by capability.py's own
            test (a size and something on it, or an `empty:` sentence): what a
            `draft` proposal is told it lacks.
+  problems the component and skin boxes the drawing did not use as pasted
+           (#1953, proposal_components.py): refused (`shared`), set aside for
+           the library's (`library-has`), or drawn as an outline (`no-skin`).
 
 The same code runs in Pyodide (sparse library, components fetched by the kit
 first) and on the presenter's local server (a checkout's whole library).
@@ -121,16 +124,19 @@ def device_file(placed, root):
     return Path(root) / devs[0]
 
 
-def write(files, root):
+def write(files, root, lib_roots=()):
     """Write the set under `root` as `proposal.write` does for lint, but with
     the device's text as the visitor wrote it: lint reads a proposal at
-    `modelled`, a drawing (and its source.json) says what the device states."""
-    from portrayal import proposal
+    `modelled`, a drawing (and its source.json) says what the device states.
+    A contract that came with no skin gets the "no skin yet" placeholder
+    (#1953)."""
+    from portrayal import proposal, proposal_components
 
-    placed = proposal.write(files, root)
+    placed = proposal.write(files, root, lib_roots)
     for rel, f in placed.items():
         if f.get("box") == "device":
             (Path(root) / rel).write_text(f.get("text") or "")
+    proposal_components.write_placeholders(placed.skinless, root)
     return placed
 
 
@@ -139,7 +145,7 @@ def render_files(files, lib_roots, root, config=None, schemas="spec/schemas"):
     against `lib_roots`."""
     from portrayal import proposal_layout
 
-    placed = write(files, root)
+    placed = write(files, root, lib_roots)
     ex = proposal_layout.expand_written(placed, lib_roots, schemas, root)
     return render_written(placed, lib_roots, root, config, ex)
 
@@ -213,4 +219,7 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
         "faces": faces,
         "missing": missing_faces(device),
         "dist": dist,
+        # the boxes the drawing left out or drew as an outline (#1953):
+        # lintProposal's problems with rules `shared`, `library-has`, `no-skin`
+        "problems": list(getattr(placed, "notes", ())),
     }

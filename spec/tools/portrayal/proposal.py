@@ -64,12 +64,25 @@ def at_modelled(text):
     return text + ("" if text.endswith("\n") or not text else "\n") + f"maturity: {MATURITY}\n"
 
 
-def write(files, root):
-    """Write the set under `root`. Returns {overlay path: the file it came from}."""
+class Placed(dict):
+    """{overlay path: the file it came from}, with what `write` set aside:
+    `notes`, the problems on boxes it did not write (#1953), and `skinless`,
+    the contracts that came with no skin, {overlay path: contract}."""
+    notes = ()
+    skinless = {}
+
+
+def write(files, root, lib_roots=()):
+    """Write the set under `root`, less the component and skin boxes
+    `proposal_components.screen` keeps out (a shared namespace, a ref one of
+    `lib_roots` already has). Returns a `Placed`."""
+    from portrayal import proposal_components
+
     root = Path(root)
-    placed = {}
-    for f in files:
-        rel = overlay_path(f)
+    kept, notes, skinless = proposal_components.screen(files, [str(r) for r in lib_roots], overlay_path)
+    placed = Placed()
+    placed.notes, placed.skinless = notes, skinless
+    for rel, f in kept:
         text = f.get("text") or ""
         if f.get("box") == "device" and rel.endswith("device.yaml"):
             text = at_modelled(text)
@@ -199,7 +212,7 @@ def findings(raw, severity, root, placed):
 def lint_files(files, lib_roots, schemas, root):
     """Write the set under `root` and lint it against `lib_roots`. Returns the
     result `lintProposal` hands back, less `library`."""
-    return lint_written(write(files, root), lib_roots, schemas, root)
+    return lint_written(write(files, root, lib_roots), lib_roots, schemas, root)
 
 
 def lint_written(placed, lib_roots, schemas, root, facts=None):
@@ -233,8 +246,12 @@ def lint_written(placed, lib_roots, schemas, root, facts=None):
         raise RuntimeError(f"lint did not finish a scoped run: {text[-2000:]}")
     skipped = [{"rule": c, "reason": LOCK_REASON if c == "L53" else LIBRARY_REASON}
                for c in m.group(1).split()]
-    problems = (findings(lint.ERRORS, "error", root, placed)
-                + findings(lint.WARNINGS, "warning", root, placed))
+    # a contract that came with no skin is not told its skin is missing (L3):
+    # the skin box is optional, and `notes` says it is drawn as its outline
+    bare = {placed[rel]["path"] for rel in getattr(placed, "skinless", {}) if rel in placed}
+    problems = list(getattr(placed, "notes", ())) + [
+        p for p in findings(lint.ERRORS, "error", root, placed) + findings(lint.WARNINGS, "warning", root, placed)
+        if not (p["rule"] == "L3" and p["path"] in bare)]
     return {"problems": problems, "skipped": skipped, "maturity": MATURITY}
 
 

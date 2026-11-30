@@ -161,3 +161,7 @@ export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary,
 
 // renderProposal (#1949) lives in its own module; see proposal-render.js.
 export { renderProposal, proposalDist } from './proposal-render.js';
+
+// The box pairs a proposal's new vendor components need (#1953); see
+// proposal-components.js.
+export { componentBoxes } from './proposal-components.js';
