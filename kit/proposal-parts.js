@@ -62,6 +62,8 @@
 // description or a photo. A line resolves to `in-library` only when exactly one
 // reference fits; several are `unsure` with a pick list, never a guess.
 
+import { besidePage, once, readJson } from './proposal-load.js';
+
 export const GROUPS = ['in-library', 'new-vendor-component', 'new-shared-component', 'unsure'];
 export const SHARED_NAMESPACES = ['std', 'common', 'generic'];
 const SHARED = new Set(SHARED_NAMESPACES);
@@ -380,32 +382,15 @@ export function checkParts(partsList, library) {
 
 // ---- loading ----------------------------------------------------------------
 
-const LOADED = new Map();
-
-async function fetchJson(url) {
-  if (url.startsWith('file:')) {
-    const { readFile } = await import('node:fs/promises');
-    return JSON.parse(await readFile(new URL(url), 'utf8'));
-  }
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`partsCheck: ${url} answered ${res.status}`);
-  return res.json();
-}
-
 /** Fetch the published library the parts check reads: components.json,
  *  vendors.json and standards.json from a build's dist folder. Cached per URL.
  *  `distUrl` defaults to `../dist/` beside the page. */
 export function loadPartsLibrary({ distUrl } = {}) {
-  const base = distUrl || (typeof location !== 'undefined' ? new URL('../dist/', location.href).href : null);
+  const base = distUrl || besidePage('../dist/');
   if (!base) throw new TypeError('partsCheck: give distUrl (the build\'s dist folder) or library');
-  if (!LOADED.has(base)) {
-    const p = Promise.all(['components.json', 'vendors.json', 'standards.json']
-      .map((f) => fetchJson(new URL(f, base).href)))
-      .then(([c, vendors, standards]) => ({ components: c.components, vendors, standards }));
-    p.catch(() => LOADED.delete(base));
-    LOADED.set(base, p);
-  }
-  return LOADED.get(base);
+  return once(`parts ${base}`, () => Promise.all(['components.json', 'vendors.json', 'standards.json']
+    .map((f) => readJson(new URL(f, base).href, 'partsCheck')))
+    .then(([c, vendors, standards]) => ({ components: c.components, vendors, standards })));
 }
 
 /** The parts check. `partsList` is the pasted text (or parsePartsList's

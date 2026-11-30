@@ -25,6 +25,8 @@
 // promptTwo is synchronous and plain JavaScript. It throws TypeError on an
 // answer that is not format 1 or prompts with no `two`.
 
+import { asFolder, besidePage, once, readJson } from './proposal-load.js';
+
 const CLOSING = 'Reply with the files only, each in its own code block under its heading line.';
 
 /** The model or a part name as a library folder name. */
@@ -154,27 +156,12 @@ export function promptTwo(answer, prompts) {
 
 // ---- loading ----------------------------------------------------------------
 
-const LOADED = new Map();
-
 /** The build's prompts.json from its `proposal/` folder; cached per URL.
  *  `bundleUrl` defaults to `../dist/proposal/` beside the page, as
  *  lintProposal's does. Resolves to {format, library, one, two}. */
 export function loadPrompts({ bundleUrl } = {}) {
-  const base = bundleUrl || (typeof location !== 'undefined' ? new URL('../dist/proposal/', location.href).href : null);
+  const base = bundleUrl || besidePage('../dist/proposal/');
   if (!base) throw new TypeError('loadPrompts: give bundleUrl (the build\'s dist/proposal/ folder)');
-  if (!LOADED.has(base)) {
-    const url = new URL('prompts.json', base.endsWith('/') ? base : `${base}/`).href;
-    const p = (async () => {
-      if (url.startsWith('file:')) {
-        const { readFile } = await import('node:fs/promises');
-        return JSON.parse(await readFile(new URL(url), 'utf8'));
-      }
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`loadPrompts: ${url} answered ${res.status}`);
-      return res.json();
-    })();
-    p.catch(() => LOADED.delete(base));
-    LOADED.set(base, p);
-  }
-  return LOADED.get(base);
+  const url = new URL('prompts.json', asFolder(base)).href;
+  return once(`prompts ${url}`, () => readJson(url, 'loadPrompts'));
 }

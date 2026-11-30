@@ -32,6 +32,7 @@
 //   worker      false runs Pyodide on the calling thread; the default is a
 //               worker in a browser and the calling thread under Node
 import { createEngine } from './proposal-engine.js';
+import { besidePage } from './proposal-load.js';
 
 const IS_BROWSER = typeof window !== 'undefined' && typeof Worker !== 'undefined';
 const BOXES = new Set(['device', 'layout', 'component', 'skin']);
@@ -46,8 +47,7 @@ function checkFiles(files, name = 'lintProposal') {
 }
 
 function engineOptions(options) {
-  const bundleUrl = options.bundleUrl
-    || (typeof location !== 'undefined' ? new URL('../dist/proposal/', location.href).href : undefined);
+  const bundleUrl = options.bundleUrl || besidePage('../dist/proposal/') || undefined;
   return { bundleUrl, pyodideUrl: options.pyodideUrl };
 }
 
