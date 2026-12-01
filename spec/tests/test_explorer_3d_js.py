@@ -47,7 +47,7 @@ import yaml
 import libdata
 import warmrender
 from portrayal import render as R
-from test_lifted_seat_js import LIB, RENDER, SPEC, build_components, numbers, skin_file, spec_of
+from test_lifted_seat_js import LIB, RENDER, SPEC, SWAP_SIBLING, build_components, numbers, skin_file, spec_of
 from portrayal.artifacts import face_file
 
 SCRIPT = SPEC / "tests/js/explorer-3d.mjs"
@@ -613,6 +613,8 @@ def test_a_mutated_back_seat_fails_the_parity(world, seated_backs, tmp_path, lab
     assert src.count(old) == 1, f"{label}: the anchor is not in swap.js exactly once"
     mutant = tmp_path / "swap.js"
     mutant.write_text(src.replace(old, new))
+    # swap.js imports svg-inert.js beside it (#1975), so the mutant needs it too
+    shutil.copy(SWAP_SIBLING, tmp_path)
     out = node("backs", payload, swap=mutant)
     caught = set()
     for name, mod, bay, mp, occ in cases:
@@ -655,6 +657,8 @@ def test_a_mutated_face_pass_fails_the_parity(world, seated_faces, tmp_path, lab
     assert src.count(old) == 1, f"{label}: the anchor is not in swap.js exactly once"
     mutant = tmp_path / "swap.js"
     mutant.write_text(src.replace(old, new))
+    # swap.js imports svg-inert.js beside it (#1975), so the mutant needs it too
+    shutil.copy(SWAP_SIBLING, tmp_path)
     out = node("faces", payload, swap=mutant)
     failing = set()
     for case in out:
@@ -707,6 +711,7 @@ def test_a_mutated_body_role_breaks_the_ruling(world, roles, tmp_path, label, ol
     shutil.copy(RELIEF.parent / "states.js", tmp_path / "states.js")   # and this
     shutil.copy(RELIEF.parent / "displays.js", tmp_path / "displays.js")
     shutil.copy(RELIEF.parent / "dist.js", tmp_path / "dist.js")      # and this
+    shutil.copy(RELIEF.parent / "svg-inert.js", tmp_path / "svg-inert.js")
     out = node("roles", {"sets": payload}, relief=mutant)
     broken = set()
     for n in payload:
@@ -1071,6 +1076,7 @@ def test_a_mutated_wall_reading_is_caught(walled, planned, tmp_path, label, old,
     shutil.copy(RELIEF.parent / "states.js", tmp_path / "states.js")
     shutil.copy(RELIEF.parent / "displays.js", tmp_path / "displays.js")
     shutil.copy(RELIEF.parent / "dist.js", tmp_path / "dist.js")
+    shutil.copy(RELIEF.parent / "svg-inert.js", tmp_path / "svg-inert.js")
     if breaks == "plans":
         cases, _ = planned
         assert _plans_ok(cases, walls(cases, relief=mutant)) != []

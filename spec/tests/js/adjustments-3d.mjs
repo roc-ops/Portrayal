@@ -17,7 +17,7 @@ globalThis.document = {createElement: () => {
     set(text) { for (const c of [...div.children]) c.remove(); div.appendChild(build(JSON.parse(text))); },
     get() { return JSON.stringify(toSpec(div.children[0])); }});
   return div;
-}};
+}, importNode: n => n.clone()};   // relief.js reads face text through svg-inert.js
 const R = await import('../../../kit/relief.js');
 const F = await import('../../../kit/fields.js');
 

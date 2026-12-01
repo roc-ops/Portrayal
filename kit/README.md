@@ -142,6 +142,7 @@ shell, the viewer and the rack view.
 | `omnigraffle.js` | OmniGraffle: a `.gstencil` with a named, magnetised shape per port, or one live drawing as a stencil (`toGraffle`) |
 | `ears2d.js` | generic rack ears over a published face in 2D (`drawEars`, `clearEars`), from the plan the 3D viewer builds (`earPlan`); see [Rack ears](#rack-ears) |
 | `housing.js` | a box that opens in two halves (`chassis.halves`): the open state as numbers (`housingPlan`, `bayPlates`), what a page or an agent is told (`describeHalves`, `openViewOf`, `viewFor`), no three.js and no DOM. `createViewer(el, {housing: 'open'})` or `viewer.setHousing('open')` draws it; closed is the default and the only state of a box with no halves |
+| `proposal.js` | **`@portrayal/kit/proposal`**: a proposal (a file set of `{box, path, text}`) linted against the library by the library's own lint, in Pyodide in a background worker (`lintProposal`, `expandLayout`, `warmUp`), a parts list sorted against the published index (`partsCheck`), and prompt 2 assembled from a parts answer (`promptTwo`, `loadPrompts`); see [Checking a proposal](#checking-a-proposal). `renderProposal` and `proposalDist` draw it (see [Drawing a proposal](#drawing-a-proposal)). `proposal-engine.js` and `proposal-worker.js` are its Python and its worker, `proposal-parts.js` its parts check, `proposal-prompts.js` its prompts, `proposal-render.js` and `proposal-render-engine.js` its drawing, `proposal-components.js` its new vendor components' box pairs and `proposal-load.js` its JSON loading, not exported on their own; which exports are the contract is under [Checking a proposal](#checking-a-proposal) |
 | `positions.js` | the Explorer's control for a part that slides (`positionControl`): a slider over the range, a button for each named stop and a reset, written through the shell's `setFields`; see [A part that slides](#a-part-that-slides) |
 
 Plain ES modules. No bundler, no build step.
@@ -2174,6 +2175,281 @@ GLB taken while the 3D viewer's ears are on. `drawEars` replaces what it drew
 before, so a host calls it again after anything that changes the drawing.
 The kit cannot see a device that still places `common/rack-ear@1` of its own,
 which no published face draws, so that device gets the generic pair here too.
+
+## Checking a proposal
+
+`@portrayal/kit/proposal` is the one place the kit handles YAML, and it does
+not read it either: it hands the text to the library's own Python tools, run in
+[Pyodide](https://pyodide.org) (ADR 0001). A **proposal** is a device someone
+wants added, written outside the library, as a file set:
+
+```js
+import { lintProposal, warmUp } from '@portrayal/kit/proposal';
+
+warmUp({ bundleUrl: '/dist/proposal/' });          // optional: start Python on page open
+const r = await lintProposal([
+  { box: 'device', path: 'acme/sw-48/device.yaml', text },
+], { bundleUrl: '/dist/proposal/' });
+// r.problems  [{box, path, line, severity: 'error'|'warning', rule, meaning, hint, message}]
+// r.skipped   [{rule, reason}]  - rules a proposal check does not run (L53 and the whole-library rules)
+// r.library   {date, commit}    - the library checked against
+// r.maturity  'modelled'        - the level the device is linted at, whatever it states
+```
+
+A box is `device`, `layout`, `component` or `skin`. A `path` is where the
+file would sit in the library, with or without its leading `devices/` or
+`components/`. It runs `lint.py --scoped` over the proposal as an overlay on
+the library (#1947), and the findings are what the command line prints for the
+same files; a test holds the two to each other. `line` is `null` when the
+finding names nothing that can be found in its file, and `box` is `null` for a
+finding on no file of the set.
+
+**What is the contract.** These exports of `@portrayal/kit/proposal` are the
+public contract, held to their documented shapes across minor versions:
+`lintProposal`, `expandLayout`, `warmUp`, `renderProposal`, `proposalDist`,
+`partsCheck`, `checkParts`, `parsePartsList`, `loadPartsLibrary`, `GROUPS`,
+`SHARED_NAMESPACES`, `promptTwo`, `loadPrompts` and `componentBoxes`. Anything
+else it exports is internal and may change or go in any release:
+`callTools` (how `proposal-render.js` reaches the tools) and `indexLibrary`
+(the parts check's index of a loaded library). The modules behind it
+(`proposal-engine.js`, `proposal-worker.js`, `proposal-parts.js`,
+`proposal-prompts.js`, `proposal-render.js`, `proposal-render-engine.js`,
+`proposal-components.js`, `proposal-load.js`) are not exported on their own.
+
+**The bundle is not in the npm package.** `@portrayal/kit` ships the
+JavaScript only. The Python tools, the per-component files and the prompts are
+the build's `dist/proposal/` folder (`./build.sh`, or
+`spec/tools/portrayal/proposal_bundle.py --out library/dist` alone). A page
+that installs the kit from npm must host that folder itself, from the build of
+the library it checks against, and pass its URL as `bundleUrl` (and
+`loadPrompts`'s `bundleUrl`, and the parts check's `distUrl` for the folder
+above it): the default, `../dist/proposal/` beside the page, only exists where
+the page is served from a Portrayal build.
+
+What it loads: Pyodide 0.28.3 and PyYAML and jsonschema from the jsDelivr CDN
+(`pyodideUrl` overrides; under Node it imports the `pyodide` package), and
+the build's `proposal/` folder (`bundleUrl`, default `../dist/proposal/`):
+the tools, then one file per component the proposal reaches. In a browser it
+runs in a module worker; `worker: false` runs it on the calling thread, which
+is the default under Node.
+
+**The presenter's fallback.** `tools: { server: 'http://127.0.0.1:8770' }`
+sends the file set to `python3 spec/tools/portrayal/proposal_server.py` on a
+checkout instead, which runs the same code against the whole library and
+answers with the same shape. It binds 127.0.0.1 only: it is for a live demo
+from the presenter's own machine, never a service visitors' files go to. It
+writes each request's files to disk, so it answers only pages on this machine:
+a POST must be `application/json` (415 otherwise, so a plain form or
+text/plain POST from any site is refused unread); a request with an `Origin`
+is answered only for `localhost`, `127.0.0.1` or `[::1]` on any port, or an
+origin given with `--allow-origin` (403 otherwise, preflight included); the
+`Host` must be this machine (DNS rebinding); a body over `--max-bytes`
+(default 4 MB) is 413. Each request's work folder is removed once it has
+answered (`--work` picks the folder; the default temporary one goes at exit).
+Every box path is checked before anything is written (`bad-path`, under "New
+vendor components"), here and in the browser alike.
+
+A box that does not parse is lint's L0 on its box, at the line YAML stops at,
+never a throw; `renderProposal` of a device that does not parse throws an
+Error naming that line.
+
+**A layout box.** A proposal may carry a `layout.yaml` (box `layout`) instead
+of a `device.yaml`: port blocks for runs of identical ports, longhand for the
+rest. `expandLayout(files, options)` runs the library's own `expand.py` on it,
+against the library and then the proposal's own new vendor components, and
+returns the `device.yaml` it becomes, byte for byte what `expand.py` writes:
+
+```js
+const x = await expandLayout(files, { bundleUrl: '/dist/proposal/' });
+// x.devices   [{box: 'device', path, layout, text, notes}]  - one per layout that expanded
+// x.problems  [{box: 'layout', path, line, severity: 'error', rule: 'expand', meaning, hint, message}]
+// x.library   {date, commit}
+```
+
+`lintProposal` given a layout expands it first and lints the device it becomes.
+A finding on that device comes back against the layout box: at the block that
+made the item it names, else at the layout's own line for what it names, else
+at no line, with `expanded: {path, line}` on the device.yaml. Findings that
+differ only in which expanded item they name, on the same layout line with the
+same rule, severity and meaning (one bad ref in a block of 24 ports), fold into
+one: the first, with `count: 24` and `expandedAll: [{path, line, message}]`,
+every place it was found, the first being `expanded` and `message`. Every
+finding handed back to a layout has `count` and `expandedAll` (a lone one has
+count 1); a page that ignores them shows one row. A layout that
+does not expand is one `expand` error against the layout box, on its block's
+line where one block is at fault; it is never thrown.
+
+### The parts check
+
+Before any YAML is written, `partsCheck` sorts a **parts list** against the
+published library and returns a **parts answer**. It is plain JavaScript over
+the build's `components.json`, `vendors.json` and `standards.json`, with no
+Python, and takes a few milliseconds once they are loaded.
+
+```js
+import { partsCheck } from '@portrayal/kit/proposal';
+
+const answer = await partsCheck(`vendor: cisco
+model: N9K-C93180YC-FX3
+- port: sfp | count: 48 | rows: 2 | form: ganged | face: front
+- port: qsfp28 | count: 6 | rows: 1 | face: front
+- part: cisco/nxa-pac-1100w | count: 2 | face: rear`, { distUrl: '/dist/' });
+// answer.lines   [{n, text, kind, group, blocking, ref, standard, count, rows, face,
+//                  form, forms, choose, candidates, more, reason}]
+// answer.counts  {'in-library', 'new-vendor-component', 'new-shared-component', 'unsure'}
+// answer.newVendorComponents, newSharedComponents, newStandards, unknownVendors, unread
+// answer.blocked true when a new shared component or a new standard stops the device
+```
+
+Each line lands in one group: `in-library` (its `ref` is the reference to
+write), `new-vendor-component` (written with the proposal, at `ref`),
+`new-shared-component` (blocks: it needs its own pull request first) or
+`unsure` (ask a maintainer, or choose from `candidates`, a pick list of at most
+eight). Matching is on standard (`conforms:`), namespace and name only. A port
+line that says `ganged` or `single` gets that form in `forms`, with the
+registry's `pitch` and `rowPitch`; one that says neither gets both forms and
+`choose: 'photo'`. A standard the registry does not hold is listed in
+`newStandards` and blocks; a vendor the vendors registry does not hold is
+listed in `unknownVendors` and does not. The list format and every field are
+documented at the top of `proposal-parts.js`. `{library: {components, vendors,
+standards}}` in place of `distUrl` checks against data already loaded.
+
+### The two prompts
+
+A visitor with only a general chat assistant takes part through two prompts.
+**Prompt 1** asks the assistant for a parts list in the format above. The build
+writes it from the library and the modelling guide, never by hand:
+`dist/proposal/prompt-1.txt`, and the same text as `one` in
+`dist/proposal/prompts.json` (`spec/tools/portrayal/proposal_prompts.py`). It
+lists the port standards the library has parts for and names no component the
+library lacks.
+
+**Prompt 2** is assembled from the parts answer:
+
+```js
+import { partsCheck, loadPrompts, promptTwo } from '@portrayal/kit/proposal';
+
+const prompts = await loadPrompts({ bundleUrl: '/dist/proposal/' });  // {format, library, one, two}
+const answer = await partsCheck(pasted, { distUrl: '/dist/' });
+const text = promptTwo(answer, prompts);   // synchronous, plain JavaScript
+```
+
+It carries every reference in the answer and no other, the device-writing
+rules, the port-block rule (a run of 8 or more identical ports goes in a
+`layout.yaml`), the six-face rule, and asks for each file as its own code block
+after a heading line `### <box> box: <path>`, where box is one of
+`lintProposal`'s boxes and path is where `lintProposal` reads the file:
+
+```
+### layout box: cisco/n9k-c93180yc-fx3/layout.yaml
+### component box: cisco/nxa-pac-3000w-hv/v1/contract.yaml
+### skin box: cisco/nxa-pac-3000w-hv/v1/skins/default.svg (optional)
+```
+
+Each prompt stays under 8,000 characters. Prompt 2 says each thing once: lines
+the parts check answers alike share one entry (`lines 4, 9 (...)`), and past
+four new vendor components their box headings are given once as a pattern. A
+list too long even then (tested at 60 distinct lines) loses the port-block
+example, then its last PARTS entries, and the prompt names the lines it cut and
+tells the assistant to list them under `gaps:`.
+
+A part that conforms to a standard the registry lacks blocks: the parts check
+puts it in `new-shared-component` with no ref, as a port of a new standard,
+and prompt 2 marks it STOP rather than asking for its contract.
+
+### Drawing a proposal
+
+`renderProposal(files, options)` draws the same file set with the library's
+own renderer (#1949): a layout box expanded as `lintProposal` expands it
+(#1950), then `render.py` over the proposal's device, then
+`devices_index.py` and `components_index.py`, as `build.sh --overlay-library`
+builds an overlay. It takes `lintProposal`'s options, plus `config`, the
+configuration to draw (the device's default when left out):
+
+```js
+import { renderProposal, proposalDist } from '@portrayal/kit/proposal';
+import { createViewer } from '@portrayal/kit/viewer3d';
+
+const r = await renderProposal(files, { bundleUrl: '/dist/proposal/', config: 'base' });
+// r.faces    {front: svg, rear: svg, ...}  the configuration's faces, each with the band
+// r.configs  [{name, default, description}] every configuration, for a switcher
+// r.config   the one drawn;  r.device  the device's name
+// r.missing  ['top', ...]  the six faces the device does not draw (a `draft` proposal)
+// r.dist     {path: text}  the proposal's overlay build, the 3D viewer's source
+// r.problems [{box, path, rule, ...}]  boxes not used: a bad path, a shared
+//            namespace, or set aside for the library's part (see "New vendor components")
+// r.library  {date, commit}
+const viewer = createViewer(el, { dist: proposalDist(r, '/dist/') });
+await viewer.load({ device: r.device, config: r.config });
+```
+
+Every face in `faces` carries a **PROPOSAL, not reviewed** band: a red strip
+of SVG text above the drawing (the viewBox grows upward, so nothing on the face
+is covered), and it stays in the file a visitor saves. The faces in `dist` are
+the renderer's bytes with `data-proposal="not reviewed"` on the root and no
+band, because the viewer stretches a face's viewBox over the box; label the 3D
+view on the page. A face is `missing` by `capability.py`'s test: it has a
+size and something on it, or an `empty:` sentence.
+
+`dist` holds every configuration, as a build does, so switching configuration
+is `renderProposal` again with another `config` for the faces (it renders
+again, well under a second for a small device) and `viewer.load({device, config})` on the same viewer.
+A changed proposal is a new result: dispose the viewer and create one over the
+new `proposalDist`, because the viewer keeps a device's configs.json by name.
+
+`proposalDist(result, library)` is the `dist` the viewer (and the shell)
+reads: a path the proposal built is served from `result.dist` as a `data:`
+URL, and every other path from `library` (a base URL, or a path -> URL
+function such as `packageDist` returns). `components.json` is read as
+`layeredDist` reads it, so the proposal's own parts join the library's.
+
+### New vendor components
+
+A proposal may bring a **vendor component** the library does not have
+(#1953): a contract box (`box: 'component'`, `ns/name/vN/contract.yaml`) and,
+optionally, a skin box (`box: 'skin'`, `ns/name/vN/skins/<skin>.svg`). Lint
+checks the contract with the component rules, and `renderProposal` draws it
+with the pasted skin. With no skin box, lint reports the missing skin as it
+would in a checkout: L3, an error on the contract's box at its `skins:` line,
+whose hint says pasting the skin fixes it. A clean proposal means what it means
+in a checkout. Meanwhile `renderProposal` draws the part as its contract's
+outline and elements, dashed, labelled "no skin yet", and adds no problem for
+it. Three cases come back as problems on the box, from
+`lintProposal` and in `renderProposal`'s `problems`, never as a throw:
+
+| rule | severity | when | what happens |
+|---|---|---|---|
+| `bad-path` | error | the path is absolute, has `..`, `.`, an empty part, a backslash or a drive letter, leads out of the proposal, or is not where its box goes: a device or layout box at `<vendor>/<model>/<file>.yaml`, a component box at `<ns>/<name>/v<N>/contract.yaml`, a skin box at `<ns>/<name>/v<N>/skins/<skin>.svg` (each may start with `devices/` or `components/`) | not written, so not linted or drawn; the rest of the set is |
+| `shared` | error | the box's checked path is in `std/`, `common/` or `generic/`, whatever the box | not used: a shared component needs its own pull request first. A device that names it gets L5 from lint, and cannot be drawn |
+| `library-has` | warning | the library already has the ref | set aside, and the library's part is used (ADR 0002), so the 3D indexes never meet two parts with one ref |
+| `unsafe-svg` | error | a skin (any `.svg` of the set) holds markup outside the allowlist | removed before anything is written; one problem per element or attribute, at its line. A DOCTYPE, entity, processing instruction or a skin that does not parse refuses the whole skin, and the part is drawn skinless |
+
+**A pasted skin is a stranger's file.** The assistant that wrote it read vendor
+documents, so a prompt-injected page can plant markup in it. Every proposal SVG
+passes an ALLOWLIST (`spec/tools/portrayal/proposal_svg.py`) before it is
+written, whichever caller writes it: the elements `svg g defs symbol use title
+desc path rect circle ellipse line polyline polygon text tspan clipPath mask
+pattern marker linearGradient radialGradient stop`, their geometry, paint, text
+and transform attributes, `data-*`, and `href`/`xlink:href` only as a
+same-document `#id`. No value may hold `javascript:`, `expression(`,
+`@import`, a backslash or a `url()` other than `url(#id)`. A clean skin is used
+byte for byte. `renderProposal` then refuses (throws) a drawing whose faces or
+dist SVG could run or load anything, whatever of the proposal put it there.
+
+The 3D viewer reads face SVG through `@portrayal/kit/svg-inert`
+(`setSvg(div, text)`, `inertSvg(text)`, `scrubSvg(root)`): parsed with
+`DOMParser` as `image/svg+xml`, scripts, `foreignObject`, embeds, SMIL, `on*`
+handlers, `javascript:` and outside hrefs removed, then imported. It also
+removes XHTML and MathML elements, the attributes that load (`src`, `srcset`,
+`poster` and the like), and any value or `<style>` with a backslash (a CSS
+escape) or a function that takes a URL other than `url(#id)`. A host that puts
+face SVG into its own page should do the same rather than use `innerHTML`.
+
+`componentBoxes({answer, files, library})` lists the box pairs a page should
+offer: one per ref the parts answer marks `new-vendor-component`, and one per
+ref a device or layout box names that is neither shared nor in
+`library.components` (the parts check's `components` list). Each entry is
+`{ref, from: ['parts' | 'device'], contract: {box, path}, skin: {box, path}}`.
 
 ## three.js
 

@@ -85,7 +85,11 @@ def test_what_the_gates_run_is_what_the_compiler_holds():
              "changelog", "comment_spelling", "preflight", "overlay", "kitrelease",
              # the site file's format checker, run against a site file as
              # lint is against a manifest (docs/site-file-design.md)
-             "sitefile"}
+             "sitefile",
+             # Add a device (#1946): build.sh writes the browser bundle and the
+             # prompts, and the presenter's fallback server runs the same
+             # proposal code (proposal, _layout, _render, _components)
+             "proposal_bundle", "proposal_prompts", "proposal_server"}
     seen, stack = set(), list(entry)
     while stack:
         m = stack.pop()

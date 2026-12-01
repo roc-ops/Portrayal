@@ -1,0 +1,46 @@
+{
+ "components": [
+  {"ns": "std", "name": "rj45", "class": "port", "major": "v1", "conforms": "rj45", "superseded-by": "std/rj45@2"},
+  {"ns": "std", "name": "rj45", "class": "port", "major": "v2", "conforms": "rj45", "superseded-by": null},
+  {"ns": "std", "name": "rj45-ganged", "class": "port", "major": "v2", "conforms": "rj45-ganged", "superseded-by": null},
+  {"ns": "std", "name": "sfp", "class": "port", "major": "v1", "conforms": "sfp", "superseded-by": null},
+  {"ns": "std", "name": "sfp-ganged", "class": "port", "major": "v1", "conforms": "sfp-ganged", "superseded-by": null},
+  {"ns": "std", "name": "usb-a", "class": "port", "major": "v1", "conforms": "usb-a", "superseded-by": null},
+  {"ns": "std", "name": "qsfp-ganged", "class": "port", "major": "v1", "conforms": "qsfp-ganged", "superseded-by": null},
+  {"ns": "std", "name": "qsfp28", "class": "port", "major": "v1", "conforms": "qsfp28", "superseded-by": null},
+  {"ns": "std", "name": "qsfp56", "class": "port", "major": "v1", "conforms": "qsfp56", "superseded-by": null},
+  {"ns": "common", "name": "psu-550w", "class": "psu", "major": "v2", "conforms": "crps-1u", "superseded-by": null},
+  {"ns": "common", "name": "fan-40mm", "class": "fan", "major": "v1", "conforms": null, "superseded-by": null},
+  {"ns": "common", "name": "keystone-blank", "class": "mechanical", "major": "v1", "conforms": "keystone-opening", "superseded-by": null},
+  {"ns": "common", "name": "keystone-blank", "class": "mechanical", "major": "v2", "conforms": "keystone-opening", "superseded-by": null},
+  {"ns": "common", "name": "keystone-clip", "class": "mechanical", "major": "v3", "conforms": "keystone-opening", "superseded-by": null},
+  {"ns": "fs", "name": "keystone-rj45-cat6", "class": "mechanical", "major": "v1", "conforms": "keystone-opening", "superseded-by": null},
+  {"ns": "cisco", "name": "nxa-pac-1100w", "class": "psu", "major": "v1", "conforms": null, "superseded-by": null},
+  {"ns": "cisco", "name": "nxa-fan-30cfm", "class": "fan", "major": "v1", "conforms": null, "superseded-by": null},
+  {"ns": "cisco", "name": "nxa-fan-30cfm-b", "class": "fan", "major": "v1", "conforms": null, "superseded-by": null}
+ ],
+ "vendors": {
+  "format": 1,
+  "vendors": {
+   "cisco": {"display": "Cisco Systems", "aka": ["Cisco"]},
+   "fs": {"display": "FS.com", "aka": ["FS"]}
+  },
+  "namespaces": {"common": "", "std": "", "generic": ""}
+ },
+ "standards": {
+  "format": 1,
+  "standards": {
+   "rj45": {"w": 11.68, "h": 8.38},
+   "rj45-ganged": {"w": 14.25},
+   "sfp": {"w": 14.0},
+   "sfp-ganged": {"row-pitch": 15.0, "row-pitch-confidence": "measured"},
+   "usb-a": {"w": 12.0},
+   "qsfp28": {"w": 18.5},
+   "qsfp56": {"w": 18.5},
+   "qsfp-ganged": {"pitch": 19.0, "pitch-confidence": "measured", "pitch-kind": "target"},
+   "crps-1u": {"w": 73.5},
+   "keystone-opening": {"pitch": 26.09},
+   "cfp2": {"pitch": 42.5}
+  }
+ }
+}

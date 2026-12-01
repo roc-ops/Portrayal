@@ -39,7 +39,7 @@ import yaml
 
 import warmrender
 from portrayal import libwalk
-from test_lifted_seat_js import (LIB, RENDER, SPEC, build_components, chain_matrix,
+from test_lifted_seat_js import (LIB, RENDER, SPEC, SWAP_SIBLING, build_components, chain_matrix,
                                  descendants, is_occupant, mismatches, numbers, skin_file,
                                  spec_of)
 from portrayal.artifacts import face_file
@@ -576,6 +576,8 @@ def test_a_mutated_fix_fails(world, tmp_path, label, old, new, scen, holds):
     assert holds(world["out"]), f"{label}: the property does not hold on the real kit"
     mutant = tmp_path / "swap.js"
     mutant.write_text(src.replace(old, new))
+    # swap.js imports svg-inert.js beside it (#1975), so the mutant needs it too
+    shutil.copy(SWAP_SIBLING, tmp_path)
     got = node(world["stdin"], swap=mutant)
     crashed = {n: got[n]["error"][:200] for n in scen if isinstance(got[n], dict) and "error" in got[n]}
     assert not crashed, f"{label}: the mutant crashed a scenario rather than flipping it: {crashed}"

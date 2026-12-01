@@ -20,6 +20,8 @@
 // the two-generators problem - two copies of a rule, each right on the day it was
 // written, drifting silently afterwards - and this repository has already paid for
 // it once in the state CSS. One home, two callers.
+import { scrubSvg } from './svg-inert.js';
+
 export const NS = 'http://www.w3.org/2000/svg';
 
 // Place an occupant the way its bay holds it, matching render.py exactly.
@@ -272,6 +274,9 @@ function rekeyFor(el, name, pathHead) {
 // device bay reads exactly as before.
 export function seatModule(ownerDoc, bayId, bay, ref, comp, skinText, idBase = bayId) {
   const doc = new DOMParser().parseFromString(skinText, 'image/svg+xml');
+  // a skin from a proposal's build goes into the face on screen: scrubbed
+  // first, as every other face read is (#1975 review)
+  if (doc.documentElement) scrubSvg(doc.documentElement);
   const wrap = ownerDoc.createElementNS(NS, 'g');
   wrap.setAttribute('id', `${idBase}--module`);
   wrap.setAttribute('data-path', `${bayId}/module`);
@@ -400,6 +405,9 @@ export async function applyRearOverrides(rootEl, overrides, loadSkin, compByRef)
     hole.removeAttribute('data-rear-at');
     if (!loaded) continue;            // emptied, or a module with no back to show
     const doc = new DOMParser().parseFromString(loaded.text, 'image/svg+xml');
+    // a skin from a proposal's build goes into the face on screen: scrubbed
+    // first, as every other face read is (#1975 review)
+    if (doc.documentElement) scrubSvg(doc.documentElement);
     const turn = +hole.getAttribute('data-rear-rotate') || 0;
     const back = loaded.comp?.size || null;
     const [x, y] = rearAt(hole.getAttribute('data-rear-bay'), comp, turn, back);
@@ -811,6 +819,9 @@ export function seatOccupant(ownerDoc, cage, ref, comp, skinText,
                              turnDeg = 0) {
   if (refusalReason(cage)) return null;
   const doc = new DOMParser().parseFromString(skinText, 'image/svg+xml');
+  // a skin from a proposal's build goes into the face on screen: scrubbed
+  // first, as every other face read is (#1975 review)
+  if (doc.documentElement) scrubSvg(doc.documentElement);
   const root = doc.getElementById(comp.name);
   const rootAttrs = {};
   if (root) for (const a of [...root.attributes]) rootAttrs[a.name] = a.value;

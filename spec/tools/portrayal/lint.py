@@ -61,6 +61,30 @@ STATE_BEHAVIORS = {"solid", "blinking", "alternating", "sequence"}
 ERRORS = []
 WARNINGS = []
 
+
+# FILES THAT FAILED THEIR SCHEMA. The rules read the shape the schema promises;
+# handed a `gaps:` list of sentences or a `size-confidence` that is one word,
+# some crash instead of reporting, and the crash took every finding of the run
+# with it. `main` swallows a rule's crash on a file in this set, where the
+# schema errors already say what is wrong, and raises it on any other file.
+# The rules still run, because some (L106's bare `on:`) explain a schema error
+# better than the schema does. Pasted proposals on /add bring these shapes
+# (#1977).
+SCHEMA_FAILED = set()
+
+
+def reset_caches():
+    """Forget every finding and every module-level `*_CACHE` dict. The caches
+    are keyed by ref and live for the process; a caller that lints one tree
+    after another in one process (the proposal check in a browser) calls this
+    between runs, so a ref's new text is read again."""
+    ERRORS.clear()
+    WARNINGS.clear()
+    SCHEMA_FAILED.clear()
+    for name, value in list(globals().items()):
+        if name.endswith("_CACHE") and isinstance(value, dict):
+            value.clear()
+
 # EVERY CODE THE LINTER CAN RAISE, IN ONE PLACE A PERSON CAN READ. A finding
 # prints as `path: [Lnn] message`, and the message says what is wrong with this
 # file; this table says what the rule IS and what to do about it, which the
@@ -887,7 +911,10 @@ def scoped_reach(walked, lib_roots):
     their accessories too - with what it composes."""
     reached = set()
     for f in libwalk.iter_devices(walked):
-        reached |= device_dependencies(f, lib_roots)
+        try:
+            reached |= device_dependencies(f, lib_roots)
+        except yaml.YAMLError:
+            continue        # lint_device reports it as L0; it reaches nothing
     reached |= _composed_files([libwalk.ref_of(f) for f in libwalk.iter_components(walked)],
                                lib_roots)
     return {p for p in reached if p.name == "contract.yaml"}
@@ -1621,6 +1648,7 @@ def lint_component(path, validator):
     for e in schema_errors:
         err(path, "L1", f"{'/'.join(str(p) for p in e.path)}: {e.message}")
     if schema_errors:
+        SCHEMA_FAILED.add(path)
         return data
     check_segment(path, "L2", data["name"])
     check_states(path, data["name"], data.get("states"), data.get("attrs"))
@@ -1724,10 +1752,12 @@ def device_dependencies(dev_path, lib_roots):
     return files | _composed_files(queue, lib_roots)
 
 
-def _composed_files(refs, lib_roots):
+def _composed_files(refs, lib_roots, missing=None):
     """The contracts of `refs`, everything they compose, and their skins: the
     transitive half of `device_dependencies`, which a scoped run also starts
-    from a proposal's own components."""
+    from a proposal's own components. A ref no root holds is added to
+    `missing` when one is given: the browser's library is sparse, and that is
+    what it fetches before lint runs (proposal.py)."""
     files, seen, queue = set(), set(), list(refs)
     while queue:
         ref = queue.pop()
@@ -1736,9 +1766,14 @@ def _composed_files(refs, lib_roots):
         seen.add(ref)
         cp = resolve_component(ref, lib_roots)
         if not cp:
+            if missing is not None:
+                missing.add(ref)
             continue
         files.add(cp)
-        spec = load_yaml(cp) or {}
+        try:
+            spec = load_yaml(cp) or {}
+        except yaml.YAMLError:
+            continue        # lint_component reports it as L0; it composes nothing
         for sk in (spec.get("skins") or []):
             sp = cp.parent / "skins" / f"{sk}.svg"
             if sp.exists():
@@ -12988,7 +13023,10 @@ def _id_corpus_trace(outcome, lib_roots, files, parsed0, t0):
 
 
 def _id_corpus_doc(data):
-    return (_id_corpus_parse(data) if data is not None else None) or {}
+    try:
+        return (_id_corpus_parse(data) if data is not None else None) or {}
+    except yaml.YAMLError:
+        return {}       # gives no ids; lint reports the file as L0
 
 
 # WHAT EACH FILE CONTRIBUTES, MEMOISED BY THE HASH OF ITS BYTES. A cache miss
@@ -14325,6 +14363,7 @@ def lint_device(path, validator, lib_roots):
     for e in schema_errors:
         err(path, "L1", f"{'/'.join(str(p) for p in e.path)}: {e.message}")
     if schema_errors:
+        SCHEMA_FAILED.add(path)
         return data
 
     def resolve(ref):
@@ -15691,97 +15730,108 @@ def main():
             d = lint_component(f, comp_v)
             if not args.allow_audience:
                 lint_public_audience(f, d)
-            # A KIT IS A PARTS LIST, NOT A DRAWING (#905): no size, no skin, no
-            # elements, so the component rules below have nothing to read and
-            # several would index the `size` a kit does not have. It takes the
-            # kit rules and the ones that read any contract, and nothing else.
-            if isinstance(d, dict) and d.get("kind") == "kit":
-                lint_attrs_null(f, d)
-                lint_kit(f, d, args.library)
-                lint_component_superseded_by(f, d, args.library)
-                lint_quoted_prose(f, d)
+            try:
+                # A KIT IS A PARTS LIST, NOT A DRAWING (#905): no size, no skin, no
+                # elements, so the component rules below have nothing to read and
+                # several would index the `size` a kit does not have. It takes the
+                # kit rules and the ones that read any contract, and nothing else.
+                if isinstance(d, dict) and d.get("kind") == "kit":
+                    lint_attrs_null(f, d)
+                    lint_kit(f, d, args.library)
+                    lint_component_superseded_by(f, d, args.library)
+                    lint_quoted_prose(f, d)
+                    n += 1
+                    continue
+                # a file that would not parse has already been reported; running the
+                # rest against None just buries that message under a traceback
+                if d is not None:
+                    comp_matrix.append((f, d))
+                    lint_attrs_null(f, d)
+                    lint_part_number_keys(f, d)
+                    _skin_checks(f, d)
+                    lint_component_parts(f, d, args.library)
+                    lint_component_bay_kits(f, d, args.library)
+                    lint_component_collisions(f, d, args.library)
+                    lint_component_bays_drawn(f, d, args.library)
+                    lint_component_skin_printing(f, d, args.library)
+                    lint_component_states_render(f, d, args.library)
+                    lint_component_mating(f, d, args.library)
+                    lint_component_aperture(f, d, args.library)
+                    lint_component_power(f, d)
+                    lint_component_dc_capacity(f, d)
+                    lint_component_inlet(f, d, args.library)
+                    lint_component_cage_rate(f, d)
+                    lint_component_speed_vocabulary(f, d)
+                    lint_component_size_confidence(f, d)
+                    lint_component_display(f, d)
+                    lint_component_generic(f, d)
+                    lint_component_head(f, d)
+                    lint_component_size_sourced(f, d)
+                    lint_component_role(f, d)
+                    lint_component_forwarded_mate(f, d, args.library)
+                    lint_component_seat_point(f, d)
+                    lint_component_point_turns(f, d)
+                    lint_component_stack_orientation(f, d, args.library)
+                    lint_component_slot_defaults(f, d, args.library)
+                    lint_component_spanned_geometry(f, d, args.library)
+                    lint_component_spanned_exclusion(f, d, args.library)
+                    lint_component_relief_confidence(f, d, args.library)
+                    lint_component_body_boxes(f, d, args.library)
+                    lint_component_fitted_pieces(f, d)
+                    lint_component_faces_once(f, d)
+                    # L83 IS HANDED THE PART'S OWN REF, so it can catch a contract
+                    # naming itself as its own face - a copy-paste away, and
+                    # invisible without it. The path carries both halves: namespace
+                    # in the grandparent directory, major in the `v<N>` one. Same
+                    # derivation components_index.py:55-57 uses, so the string L83
+                    # compares against is the one the rest of the library writes.
+                    lint_component_faces_resolve(
+                        f, d, args.library,
+                        f"{f.parents[2].name}/{d.get('name')}@{f.parent.name[1:]}")
+                    lint_component_superseded_by(f, d, args.library)
+                    lint_component_supersedes(f, d, args.library)
+                    lint_component_dc(f, d)
+                    lint_component_pluggable_rate(f, d)
+                    lint_component_optical_endpoints(f, d, args.library)
+                    lint_component_optical_faces(f, d)
+                    lint_component_optical_face_capacity(f, d, args.library)
+                    lint_component_optical_polish(f, d)
+                    lint_component_optical_rear_kind(f, d)
+                    lint_component_optical_front_order(f, d)
+                    lint_component_optical_conflicts(f, d)
+                    lint_component_optical_combine(f, d)
+                    lint_component_optical_trunk(f, d, args.library)
+                    lint_component_optical_coverage(f, d, args.library)
+                    lint_component_optical_polarity(f, d, args.library)
+                    lint_component_optical_position_nodes(f, d, args.library)
+                    lint_component_composed_pitch(f, d, args.library)
+                    lint_component_sink_context(f, d)
+                    lint_component_facets(f, d, args.library)
+                    lint_component_fields(f, d, args.library)
+                    lint_component_cable_od(f, d)
+                    lint_component_lamp_colour(f, d)
+                    lint_component_slots(f, d)
+                    lint_component_span(f, d, args.library)
+                    lint_component_span_exclusion(f, d, args.library)
+                    lint_component_bay_interface(f, d, args.library)
+                    lint_component_rj45_lamps(f, d, args.library)
+                    lint_component_groups(f, d, args.library)
+                    lint_component_part_interfaces(f, d, args.library)
+                    lint_component_guide(f, d)
+                    lint_component_tray(f, d)
+                    lint_component_logo_zone(f, d)
+                    lint_quoted_prose(f, d)
                 n += 1
-                continue
-            # a file that would not parse has already been reported; running the
-            # rest against None just buries that message under a traceback
-            if d is not None:
-                comp_matrix.append((f, d))
-                lint_attrs_null(f, d)
-                lint_part_number_keys(f, d)
-                _skin_checks(f, d)
-                lint_component_parts(f, d, args.library)
-                lint_component_bay_kits(f, d, args.library)
-                lint_component_collisions(f, d, args.library)
-                lint_component_bays_drawn(f, d, args.library)
-                lint_component_skin_printing(f, d, args.library)
-                lint_component_states_render(f, d, args.library)
-                lint_component_mating(f, d, args.library)
-                lint_component_aperture(f, d, args.library)
-                lint_component_power(f, d)
-                lint_component_dc_capacity(f, d)
-                lint_component_inlet(f, d, args.library)
-                lint_component_cage_rate(f, d)
-                lint_component_speed_vocabulary(f, d)
-                lint_component_size_confidence(f, d)
-                lint_component_display(f, d)
-                lint_component_generic(f, d)
-                lint_component_head(f, d)
-                lint_component_size_sourced(f, d)
-                lint_component_role(f, d)
-                lint_component_forwarded_mate(f, d, args.library)
-                lint_component_seat_point(f, d)
-                lint_component_point_turns(f, d)
-                lint_component_stack_orientation(f, d, args.library)
-                lint_component_slot_defaults(f, d, args.library)
-                lint_component_spanned_geometry(f, d, args.library)
-                lint_component_spanned_exclusion(f, d, args.library)
-                lint_component_relief_confidence(f, d, args.library)
-                lint_component_body_boxes(f, d, args.library)
-                lint_component_fitted_pieces(f, d)
-                lint_component_faces_once(f, d)
-                # L83 IS HANDED THE PART'S OWN REF, so it can catch a contract
-                # naming itself as its own face - a copy-paste away, and
-                # invisible without it. The path carries both halves: namespace
-                # in the grandparent directory, major in the `v<N>` one. Same
-                # derivation components_index.py:55-57 uses, so the string L83
-                # compares against is the one the rest of the library writes.
-                lint_component_faces_resolve(
-                    f, d, args.library,
-                    f"{f.parents[2].name}/{d.get('name')}@{f.parent.name[1:]}")
-                lint_component_superseded_by(f, d, args.library)
-                lint_component_supersedes(f, d, args.library)
-                lint_component_dc(f, d)
-                lint_component_pluggable_rate(f, d)
-                lint_component_optical_endpoints(f, d, args.library)
-                lint_component_optical_faces(f, d)
-                lint_component_optical_face_capacity(f, d, args.library)
-                lint_component_optical_polish(f, d)
-                lint_component_optical_rear_kind(f, d)
-                lint_component_optical_front_order(f, d)
-                lint_component_optical_conflicts(f, d)
-                lint_component_optical_combine(f, d)
-                lint_component_optical_trunk(f, d, args.library)
-                lint_component_optical_coverage(f, d, args.library)
-                lint_component_optical_polarity(f, d, args.library)
-                lint_component_optical_position_nodes(f, d, args.library)
-                lint_component_composed_pitch(f, d, args.library)
-                lint_component_sink_context(f, d)
-                lint_component_facets(f, d, args.library)
-                lint_component_fields(f, d, args.library)
-                lint_component_cable_od(f, d)
-                lint_component_lamp_colour(f, d)
-                lint_component_slots(f, d)
-                lint_component_span(f, d, args.library)
-                lint_component_span_exclusion(f, d, args.library)
-                lint_component_bay_interface(f, d, args.library)
-                lint_component_rj45_lamps(f, d, args.library)
-                lint_component_groups(f, d, args.library)
-                lint_component_part_interfaces(f, d, args.library)
-                lint_component_guide(f, d)
-                lint_component_tray(f, d)
-                lint_component_logo_zone(f, d)
-                lint_quoted_prose(f, d)
-            n += 1
+            except Exception:
+                # A RULE CRASHED ON A FILE THE SCHEMA ALREADY REJECTED. Its
+                # schema errors are reported, and they are the finding: the
+                # rules read the shape the schema promises, and pasted
+                # proposals on /add bring shapes it does not (#1977). On a
+                # file that passed its schema a crash is a lint bug, so it
+                # stays loud.
+                if f not in SCHEMA_FAILED:
+                    raise
+                n += 1
         for f in sorted(root.glob("devices/**/device.yaml")):
             if args.device and not any(sel in str(f) for sel in args.device):
                 continue
@@ -15789,54 +15839,64 @@ def main():
             d = lint_device(f, dev_v, args.library); n += 1
             if not args.allow_audience:
                 lint_public_audience(f, d)
-            if d is not None and d.get("kind") == "device":
-                lint_attrs_null(f, d)
-                lint_device_gap_scope(f, d)
-                lint_device_configuration_kind(f, d)
-                lint_device_top_level_skus(f, d)
-                lint_part_number_keys(f, d)
-                lint_device_empty_declaration(f, d)
-                lint_device_power_redundancy(f, d)
-                lint_device_fan_redundancy(f, d)
-                lint_device_declared_silence(f, d)
-                lint_device_control_plane_redundancy(f, d)
-                waive = ((d.get("lint") or {}).get("waive")) or {}
-                if waive:
-                    WAIVED[str(Path(f).resolve())] = dict(waive)
-                lint_device_key_order(f, d)
-                lint_device_airflow_home(f, d)
-                lint_device_power_home(f, d)
-                lint_device_mount(f, d)
-                lint_device_poe_pd(f, d)
-                lint_device_halves(f, d)
-                lint_device_section(f, d, args.library)
-                lint_device_section_opens(f, d)
-                lint_device_fins(f, d, args.library)
-                lint_device_plan_outline(f, d)
-                lint_device_plan_clip(f, d, args.library)
-                lint_rack_side_portrait(f, d)
-                lint_device_shell(f, d)
-                lint_device_power_outlets(f, d, args.library)
-                lint_device_dc(f, d, args.library)
-                lint_device_pdu_capability(f, d)
-                lint_device_input_rating(f, d)
-                lint_device_lines(f, d, args.library)
-                lint_device_power_stated(f, d)
-                lint_device_airflow_agrees(f, d, args.library)
-                lint_device_provenance_confidence(f, d)
-                lint_quoted_prose(f, d)
-                lint_device_component_attrs_resolve(f, d)
-                lint_device_spanned_exclusion(f, d, args.library)
-                lint_device_span_exclusion(f, d, args.library)
-                lint_device_bevel(f, d, args.library)
-                lint_device_passes(f, d, args.library)
-                lint_device_logo_zone(f, d)
-                try:
-                    dev_maturity[str(f.parent.relative_to(root / "devices"))] = \
-                        d.get("maturity", "draft")
-                except ValueError:
-                    pass
-                matrix.append((f, d))
+            try:
+                if d is not None and d.get("kind") == "device":
+                    lint_attrs_null(f, d)
+                    lint_device_gap_scope(f, d)
+                    lint_device_configuration_kind(f, d)
+                    lint_device_top_level_skus(f, d)
+                    lint_part_number_keys(f, d)
+                    lint_device_empty_declaration(f, d)
+                    lint_device_power_redundancy(f, d)
+                    lint_device_fan_redundancy(f, d)
+                    lint_device_declared_silence(f, d)
+                    lint_device_control_plane_redundancy(f, d)
+                    waive = ((d.get("lint") or {}).get("waive")) or {}
+                    if waive:
+                        WAIVED[str(Path(f).resolve())] = dict(waive)
+                    lint_device_key_order(f, d)
+                    lint_device_airflow_home(f, d)
+                    lint_device_power_home(f, d)
+                    lint_device_mount(f, d)
+                    lint_device_poe_pd(f, d)
+                    lint_device_halves(f, d)
+                    lint_device_section(f, d, args.library)
+                    lint_device_section_opens(f, d)
+                    lint_device_fins(f, d, args.library)
+                    lint_device_plan_outline(f, d)
+                    lint_device_plan_clip(f, d, args.library)
+                    lint_rack_side_portrait(f, d)
+                    lint_device_shell(f, d)
+                    lint_device_power_outlets(f, d, args.library)
+                    lint_device_dc(f, d, args.library)
+                    lint_device_pdu_capability(f, d)
+                    lint_device_input_rating(f, d)
+                    lint_device_lines(f, d, args.library)
+                    lint_device_power_stated(f, d)
+                    lint_device_airflow_agrees(f, d, args.library)
+                    lint_device_provenance_confidence(f, d)
+                    lint_quoted_prose(f, d)
+                    lint_device_component_attrs_resolve(f, d)
+                    lint_device_spanned_exclusion(f, d, args.library)
+                    lint_device_span_exclusion(f, d, args.library)
+                    lint_device_bevel(f, d, args.library)
+                    lint_device_passes(f, d, args.library)
+                    lint_device_logo_zone(f, d)
+                    try:
+                        dev_maturity[str(f.parent.relative_to(root / "devices"))] = \
+                            d.get("maturity", "draft")
+                    except ValueError:
+                        pass
+                    matrix.append((f, d))
+            except Exception:
+                # A RULE CRASHED ON A FILE THE SCHEMA ALREADY REJECTED. Its
+                # schema errors are reported, and they are the finding: the
+                # rules read the shape the schema promises, and pasted
+                # proposals on /add bring shapes it does not (#1977). On a
+                # file that passed its schema a crash is a lint bug, so it
+                # stays loud.
+                if f not in SCHEMA_FAILED:
+                    raise
         if args.device:
             continue
         for f in libwalk.iter_listings([root]):
