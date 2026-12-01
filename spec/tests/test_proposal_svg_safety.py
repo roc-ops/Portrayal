@@ -525,6 +525,31 @@ def test_a_contract_skin_name_that_leaves_its_folder_is_refused(tmp_path):
     bad = _re.sub(r"skins:\s*\[[^\]]*\]", "skins: ['../../../../x']", contract["text"])
     assert bad != contract["text"], "the fixture's contract no longer writes `skins: [...]` on one line"
     files = [dict(f, text=bad) if f is contract else f for f in files]
-    with pytest.raises(Exception, match="names a file"):
-        proposal_render.render_files(files, [str(ROOT / "library")], tmp_path / "proposal",
-                                     schemas=str(ROOT / "spec" / "schemas"))
+    # the box is refused where it is written, so neither lint nor render opens the name
+    from portrayal import proposal
+    linted = proposal.lint_files(files, [str(ROOT / "library")], str(ROOT / "spec" / "schemas"), tmp_path / "lint")
+    named = [p for p in linted["problems"] if p["rule"] == "bad-path" and "skin name" in p["message"]]
+    assert named, linted["problems"][:5]
+    assert not [p for p in linted["problems"] if p["rule"] in ("L3", "L4") and "viewBox" in p["message"]]
+    try:
+        drawn = proposal_render.render_files(files, [str(ROOT / "library")], tmp_path / "proposal",
+                                             schemas=str(ROOT / "spec" / "schemas"))
+    except Exception:
+        return
+    assert [p for p in drawn["problems"] if p["rule"] == "bad-path"], drawn["problems"]
+
+
+@pytest.mark.parametrize("css", [
+    "/<![CDATA[*]]>{} #app{opacity:0} *]]>/",
+    ".state-a{fill:url(#a/*)} #app{opacity:0} .state-b{fill:url(#*/b)}",
+    '.state-a[data-x="\n"]{opacity:0} /*\n]{} #app{opacity:0} /* */',
+], ids=["cdata-marker", "comment-in-url", "newline-in-string"])
+def test_text_the_checks_and_a_browser_read_differently_is_refused(css):
+    """Ninth review: each of these read as a drawing's own rules to both
+    checks and applied `#app{opacity:0}` in Chromium."""
+    assert proposal_svg.style_fault(css), css
+    p = subprocess.run(["node", "--input-type=module", "-e",
+                        "import { styleFault } from './kit/svg-inert.js';"
+                        "console.log(styleFault(process.argv[1]))", css],
+                       capture_output=True, text=True, cwd=ROOT, timeout=60)
+    assert p.stdout.strip() == "true", p.stdout + p.stderr[-500:]

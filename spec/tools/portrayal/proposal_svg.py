@@ -243,21 +243,29 @@ NOT = re.compile(r":not\([^()\s>+~,]*\)")   # one compound: no combinator, no ne
 def _strip_comments(css):
     """`css` without its comments, read as CSS reads them; None when a string
     is not closed or holds a `/*` (a comment a regex would see and CSS not)."""
-    out, i, n = [], 0, len(css)
+    out, i, n, depth = [], 0, len(css), 0
     while i < n:
         c = css[i]
         if c in "\"'":
             j = css.find(c, i + 1)
-            if j < 0 or "/*" in css[i:j] or "*/" in css[i:j]:
+            # CSS ends a string at a line break, so one that holds a break is read
+            # differently from here on by a browser
+            if j < 0 or "/*" in css[i:j] or "*/" in css[i:j] or re.search(r"[\n\r\f]", css[i:j]):
                 return None
             out.append(css[i:j + 1])
             i = j + 1
         elif css.startswith("/*", i):
+            # inside `url(` CSS reads `/*` as part of the address, not as a comment
+            if depth:
+                return None
             j = css.find("*/", i + 2)
             if j < 0:
                 return None
             i = j + 2
+        elif css.startswith("*/", i):
+            return None
         else:
+            depth += (c == "(") - (c == ")" and depth > 0)
             out.append(c)
             i += 1
     return "".join(out)
@@ -318,7 +326,11 @@ def style_fault(css):
     """Why a <style>'s text could reach past its own drawing, or None."""
     if "\ufeff" in css:
         return "a byte-order mark, which Python and JavaScript read differently"
-    css = _strip_comments(css.replace("<![CDATA[", "").replace("]]>", ""))
+    # no library face writes a `<` in a style, and an escaped `&lt;![CDATA[` is text
+    # a browser keeps where a reader that strips CDATA markers would not
+    if "<" in css:
+        return "a `<`, which no drawing's style holds"
+    css = _strip_comments(css)
     if css is None:
         return "a comment or string CSS would read differently"
     i, n = 0, len(css)

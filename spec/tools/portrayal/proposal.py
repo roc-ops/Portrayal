@@ -139,6 +139,21 @@ def unparsed(f):
     return None
 
 
+SKIN_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
+
+
+def bad_skin_name(f):
+    """The first name in a contract's `skins:` that is not a plain file name,
+    or None. The contract parses: `unparsed` is asked first."""
+    data = yaml.safe_load(f.get("text") or "")
+    skins = data.get("skins") if isinstance(data, dict) else None
+    if skins is None:
+        return None
+    if not isinstance(skins, list):
+        return skins
+    return next((n for n in skins if not isinstance(n, str) or not SKIN_NAME.match(n)), None)
+
+
 def write(files, root, lib_roots=(), modelled=True):
     """Write the set under `root`, less the component and skin boxes
     `proposal_components.screen` keeps out (a shared namespace, a ref one of
@@ -158,6 +173,12 @@ def write(files, root, lib_roots=(), modelled=True):
             # lint's rules read contracts without a guard, so one that does
             # not parse is reported here, as lint's L0, and not written
             refused.append(broken)
+        elif f.get("box") == "component" and (name := bad_skin_name(f)) is not None:
+            # lint and render open `skins/<name>.svg` beside the contract, so a
+            # name with a path in it would read a file from anywhere on the machine
+            refused.append(problem(f, "error", "bad-path", *BAD_PATH,
+                                   f"the skin name {str(name)[:60]!r} is not a plain name (lower-case letters, "
+                                   f"digits and hyphens), so this component file was not used"))
         else:
             good.append(f)
     kept, notes, skinless = proposal_components.screen(good, [str(r) for r in lib_roots], overlay_path)
