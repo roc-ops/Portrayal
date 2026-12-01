@@ -99,6 +99,7 @@ function declarations(body) {
 
 /** True when a <style>'s text could reach past its own drawing. */
 export function styleFault(text) {
+  if (String(text || '').includes('\uFEFF')) return true;
   const css = stripComments(String(text || '').replaceAll('<![CDATA[', '').replaceAll(']]>', ''));
   if (css === null) return true;
   const n = css.length;
@@ -166,7 +167,10 @@ export function scrubSvg(root) {
     for (const c of [...(el.children || [])]) {
       const tag = String(c.localName || c.tagName || '').toLowerCase();
       if (DROP.has(tag) || LIVE_NS.has(c.namespaceURI)) { c.remove(); removed++; continue; }
-      if (tag === 'style' && (LOADS.test(c.textContent || '') || styleFault(c.textContent))) {
+      // a browser builds the sheet from a <style>'s own text and drops what a child
+      // element holds, so `#app<g>.state-a</g>{...}` reads as safe and applies `#app{...}`
+      if (tag === 'style' && ((c.children || []).length
+          || LOADS.test(c.textContent || '') || styleFault(c.textContent))) {
         c.textContent = ''; removed++;
       }
       walk(c);

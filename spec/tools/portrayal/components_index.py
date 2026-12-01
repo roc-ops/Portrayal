@@ -28,6 +28,8 @@ import yaml
 from portrayal.manifest import load_yaml, offers
 
 from portrayal.faces import BODY_SIDES, DIRECTIONS, face_ref, side_viewbox  # noqa: E402
+from portrayal.render import _CSS_NAME  # noqa: E402
+_SKIN_NAME = _CSS_NAME["segment"]
 from portrayal.render import (SVG_NS, STATE_CSS, Library, _css_name, instance_group,  # noqa: E402
                     seq_css_name, state_rule, component_cages, component_presents,
                     _pluggable_families, _pluggable_candidates,
@@ -573,6 +575,10 @@ def main():
                 entry["mate"] = list(cmate["at"])
             files = {}
             for skin in entry["skins"]:
+                # the name is a file name: `../../x` would read a file from anywhere
+                if not isinstance(skin, str) or not _SKIN_NAME.match(skin):
+                    raise ValueError(f"{ref}: a skin name {str(skin)[:60]!r} names a file and may only be "
+                                     f"lower-case letters, digits and hyphens")
                 if not (cf.parent / "skins" / f"{skin}.svg").exists():
                     continue
                 w, h = data["size"]["w"], data["size"]["h"]

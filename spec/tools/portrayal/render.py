@@ -1959,6 +1959,11 @@ def instance_group(lib, ref, inst_id, at, label, attrs, group, rel_pos, skin_nam
     comp_name = ref.split("/")[-1].split("@")[0]
     if skin_overrides and comp_name in skin_overrides:
         skin_name = skin_overrides[comp_name]
+    # the name becomes a file name under the part's skins folder, so it is a plain
+    # segment: `../../elsewhere/x` would read any .svg on the machine into the face
+    if not isinstance(skin_name, str) or not _CSS_NAME["segment"].match(skin_name):
+        raise ValueError(f"{ref}: a skin name {str(skin_name)[:60]!r} names a file and may only be "
+                         f"lower-case letters, digits and hyphens")
     # BY COMPONENT NAME, AND THEN BY THIS INSTANCE. `component-attrs` was keyed by
     # the component alone, which says a true thing about every copy of a part and
     # cannot say anything about one of them. The ASR 9001-S is the same metal as
@@ -2011,7 +2016,7 @@ def instance_group(lib, ref, inst_id, at, label, attrs, group, rel_pos, skin_nam
         # One skin means no choice to make, so make it. More than one is a real
         # question and the error now asks it by name.
         declared = [n for n in (contract.get("skins") or [])
-                    if (skins / f"{n}.svg").exists()]
+                    if isinstance(n, str) and _CSS_NAME["segment"].match(n) and (skins / f"{n}.svg").exists()]
         if len(declared) == 1 and skin_name == "default":
             skin_file = skins / f"{declared[0]}.svg"
         else:

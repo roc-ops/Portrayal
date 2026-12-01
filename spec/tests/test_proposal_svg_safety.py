@@ -457,3 +457,74 @@ def test_a_state_colour_cannot_comment_out_the_rest_of_its_face(colour):
     from portrayal import render
     with pytest.raises(ValueError, match="would end the CSS"):
         render.state_style({"color": colour})
+
+
+@pytest.mark.parametrize("face", [
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>#app<g>.state-a</g>{opacity:0}</style></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>.state-a{<g>fill:</g>position:fixed}</style></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><style>.state-a{fill:red}<g/></style></svg>',
+], ids=["selector", "declaration", "empty-child"])
+def test_a_style_holds_text_and_no_element(face):
+    """Eighth review: a browser builds the sheet from a <style>'s own text and
+    drops a child element's, so `#app<g>.state-a</g>{opacity:0}` read as a
+    drawing's rule here and applied `#app{opacity:0}` there."""
+    assert any("element inside" in f for f in proposal_svg.output_faults(face)), proposal_svg.output_faults(face)
+
+
+def test_svg_inert_empties_a_style_that_holds_an_element():
+    script = """
+import { scrubSvg } from './kit/svg-inert.js';
+const node = (localName, kids = [], textContent = '') => ({
+  localName, namespaceURI: 'http://www.w3.org/2000/svg', attributes: [], children: kids, childNodes: kids,
+  textContent, removeAttribute() {}, remove() {} });
+const held = node('style', [node('g')], '#app.state-a{opacity:0}');
+const plain = node('style', [], '.state-a{opacity:0}');
+scrubSvg(node('svg', [held, plain]));
+console.log(JSON.stringify([held.textContent, plain.textContent]));
+"""
+    p = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+                       cwd=ROOT, timeout=60)
+    assert p.returncode == 0, p.stderr[-2000:]
+    assert json.loads(p.stdout) == ["", ".state-a{opacity:0}"]
+
+
+def test_a_byte_order_mark_in_a_style_is_refused_by_both_checks():
+    """JavaScript's `\\s` matches U+FEFF and Python's does not, so the two
+    checks split on it; neither accepts it now."""
+    css = ".state-a\ufeff.state-b{opacity:0}"
+    assert proposal_svg.style_fault(css)
+    p = subprocess.run(["node", "--input-type=module", "-e",
+                        "import { styleFault } from './kit/svg-inert.js';"
+                        "console.log(styleFault(process.argv[1]))", css],
+                       capture_output=True, text=True, cwd=ROOT, timeout=60)
+    assert p.stdout.strip() == "true", p.stdout + p.stderr[-500:]
+
+
+def test_a_skin_name_that_leaves_the_parts_folder_is_refused(tmp_path):
+    """Eighth review: a configuration's `skins:` value became a file name, so
+    `../../<anywhere>/x` drew any .svg on the machine into the face."""
+    from portrayal import proposal_render
+    secret = tmp_path / "elsewhere"
+    secret.mkdir()
+    (secret / "probe.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">'
+                                      '<text>TOP-SECRET-CONTENT</text></svg>')
+    files = with_device_text("configurations:\n",
+                             f"configurations:\n  esc:\n    skins: {{psu-650w: '../../../../../../../../..{secret}/probe'}}\n")
+    assert files != with_skin(), "the fixture no longer has a `configurations:` line to plant into"
+    with pytest.raises(Exception, match="names a file"):
+        proposal_render.render_files(files, [str(ROOT / "library")], tmp_path / "a" / "proposal",
+                                     schemas=str(ROOT / "spec" / "schemas"))
+
+
+def test_a_contract_skin_name_that_leaves_its_folder_is_refused(tmp_path):
+    from portrayal import proposal_render
+    files = with_skin()
+    contract = next(f for f in files if f["box"] == "component")
+    assert "skins: [default]" in contract["text"] or "skins:" in contract["text"]
+    import re as _re
+    bad = _re.sub(r"skins:\s*\[[^\]]*\]", "skins: ['../../../../x']", contract["text"])
+    assert bad != contract["text"], "the fixture's contract no longer writes `skins: [...]` on one line"
+    files = [dict(f, text=bad) if f is contract else f for f in files]
+    with pytest.raises(Exception, match="names a file"):
+        proposal_render.render_files(files, [str(ROOT / "library")], tmp_path / "proposal",
+                                     schemas=str(ROOT / "spec" / "schemas"))

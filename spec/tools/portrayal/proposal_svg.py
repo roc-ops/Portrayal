@@ -316,6 +316,8 @@ def _declarations(body):
 
 def style_fault(css):
     """Why a <style>'s text could reach past its own drawing, or None."""
+    if "\ufeff" in css:
+        return "a byte-order mark, which Python and JavaScript read differently"
     css = _strip_comments(css.replace("<![CDATA[", "").replace("]]>", ""))
     if css is None:
         return "a comment or string CSS would read differently"
@@ -387,6 +389,11 @@ def output_faults(text):
         # a <style> stays open across any element inside it (`<style><g/>@import`),
         # and a <style> inside a <style> neither clears nor ends the text being read
         # (`@imp<style/>ort`): the CSS is checked once, whole, when the outermost closes
+        # a browser builds the sheet from a <style>'s OWN text; text inside a child
+        # element is read here and dropped there (`#app<g>.state-a</g>{opacity:0}`),
+        # so a <style> holds text and nothing else
+        if depth[0]:
+            faults.append("a <style> with an element inside it")
         if local.lower() == "style":
             depth[0] += 1
         if local in NEVER or local.lower() in {n.lower() for n in NEVER} or ns in LIVE_NS:
