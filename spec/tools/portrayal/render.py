@@ -355,7 +355,7 @@ MAX_BAY_DEPTH = 3
 # styles the whole page: `color: '#2c5; } body { display: none } x {'` from a
 # pasted proposal hid the page around it (#1975 review). Render does not wait
 # for lint, so it refuses the characters that end a declaration or a rule.
-_CSS_BREAKS = set(";{}<>\\\n\r@")
+_CSS_BREAKS = set(";{}<>\\\n\r@*\"'")   # `*` and quotes: `red/*` comments out the rest of the face
 
 
 def _css_safe(st):

@@ -336,16 +336,29 @@ STYLE_CASES = {
     "g[data-ref^='acme/psu@'] .state-ok [data-seg='a'] { fill: red; }": None,
     "[data-path] { cursor: pointer; }": None,
     ".portrayal-dim { opacity: .3 }": None,
+    ".state-ok [data-class='led'], .state-ok[data-class='led'] { fill: var(--led-color) }": None,
     "@keyframes k { 0% { opacity: 1 } 50% { opacity: 0 } }": None,
     # what reaches past the drawing, refused (#1975 fifth review)
-    "#sys.state-a,body{display:none}b, #sys .state-a { --led-color: #f00; }": "reaches past",
-    ".warning { display: none }": "reaches past",
-    "#header { display: none }": "reaches past",
-    "*:has(.state-x) { display: none }": "reaches past",
-    "div.state-x { display: none }": "reaches past",
-    "[style] { display: none }": "reaches past",
+    "#sys.state-a,body{opacity:0}b, #sys .state-a { --led-color: #f00; }": "reaches past",
+    ".warning { opacity: 0 }": "reaches past",
+    "#header { opacity: 0 }": "reaches past",
+    "*:has(.state-x) { opacity: 0 }": "reaches past",
+    "div.state-x { opacity: 0 }": "reaches past",
+    "[style] { opacity: 0 }": "reaches past",
     "@media all { #a.state-x { fill: red } }": "at-rule",
-    ".state-a { x: y } .state-b { x: { y } }": "block inside",
+    ".state-a { fill: red } .state-b { fill: { red } }": "block inside",
+    # sixth review: a `/*` inside a string is not a comment to CSS
+    """g[data-ref^='x@'] .state-a{fill:"/*"}body{display:none}.state-b{fill:"*/"}.state-c{fill:red}""":
+        "comment or string",
+    # a data-* anchor is not the drawing's own: the page's HTML carries data-* too
+    "[data-mode] { position: fixed; inset: 0 }": "declaration",
+    "[data-mode] { opacity: 0 }": "reaches past",
+    "[data-path] { opacity: 0 }": "reaches past",
+    "[data-x] * { opacity: 0 }": "reaches past",
+    ".state-a ~ * { opacity: 0 }": "reaches past",
+    ".state-a .warning { opacity: 0 }": "reaches past",
+    "[data-class='led'] { position: fixed }": "declaration",
+    ".state-a { fill: url(http://evil.example/x) }": "declaration",
 }
 
 
@@ -405,3 +418,35 @@ def test_a_state_name_that_would_widen_its_css_rule_stops_the_drawing(tmp_path):
     with pytest.raises(Exception, match="goes into the face's CSS|reaches past"):
         proposal_render.render_files(files, [str(ROOT / "library")], tmp_path / "proposal",
                                      schemas=str(ROOT / "spec" / "schemas"))
+
+
+
+def test_an_unplaced_components_state_name_cannot_widen_its_css(tmp_path):
+    """Sixth review: components_index drew a proposal component that no device
+    places, with its state names in selectors, past render.py's name check."""
+    from portrayal import proposal_render
+    files = with_skin()
+    contract = next(f for f in files if f["box"] == "component")
+    bad_state = """{name: 'a{fill:"/*"}body{display:none}.state-b{fill:"*/"}.state-c', color: '#f00'}"""
+    skin = next(f for f in files if f["box"] == "skin")
+    extra = [dict(contract, path="components/example/psu-x/v1/contract.yaml",
+                  text=contract["text"].replace("name: psu-650w", "name: psu-x")
+                  .replace("{name: fault, color: '#eab308'}", bad_state)),
+             dict(skin, path="components/example/psu-x/v1/skins/default.svg")]
+    assert bad_state in extra[0]["text"]
+    # the control: the same component with a plain state name IS drawn, so the
+    # refusal below is about the name and not about an unplaced part
+    good = [dict(extra[0], text=extra[0]["text"].replace(bad_state, "{name: fault, color: '#eab308'}")), extra[1]]
+    drawn = proposal_render.render_files(files + good, [str(ROOT / "library")], tmp_path / "good" / "proposal",
+                                         schemas=str(ROOT / "spec" / "schemas"))
+    assert "components/example--psu-x--v1--default.svg" in drawn["dist"], sorted(drawn["dist"])[:20]
+    with pytest.raises(Exception, match="goes into the face's CSS|reaches past|comment or string"):
+        proposal_render.render_files(files + extra, [str(ROOT / "library")], tmp_path / "bad" / "proposal",
+                                     schemas=str(ROOT / "spec" / "schemas"))
+
+
+@pytest.mark.parametrize("colour", ["red/*", "'red'", '"red"'])
+def test_a_state_colour_cannot_comment_out_the_rest_of_its_face(colour):
+    from portrayal import render
+    with pytest.raises(ValueError, match="would end the CSS"):
+        render.state_style({"color": colour})

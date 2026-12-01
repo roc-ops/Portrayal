@@ -29,38 +29,79 @@ const LIVE_NS = new Set(['http://www.w3.org/1999/xhtml', 'http://www.w3.org/1998
 // attributes that load whatever element carries them
 const LOADING = new Set(['src', 'srcset', 'poster', 'background', 'action', 'formaction', 'data', 'ping']);
 
-// WHAT A FACE'S <style> MAY SAY: the shape render writes, as proposal_svg.py's
-// style_fault holds it. A <style> in an inline SVG styles the whole page, and
-// classes and ids share the page's namespace, so `body{display:none}` or
-// `.warning{display:none}` loads nothing and still hides the page around the
-// drawing (#1975 review). Every library face fits this.
+// WHAT A FACE'S <style> MAY SAY: the shape render writes, exactly as
+// proposal_svg.py's style_fault holds it (a test keeps the two agreeing). A
+// <style> in an inline SVG styles the whole page, and classes, ids and data-*
+// attributes share the page's namespace, so a rule that loads nothing still
+// hides or covers the page around the drawing (#1975 reviews). Each selector's
+// subject must carry a mark only drawings carry (`state-*`, the kit's
+// highlight/dim, data-class/-seg/-lamped; `[data-path]` may set the cursor and
+// nothing else); declarations name only the properties render writes; and
+// comments are read as CSS reads them. Every library face fits.
 const KEYFRAME_STEP = /^(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%))*$/;
 const PAGE_WIDE = /(^|[^\w-])(html|body|head|:root)(?![\w-])/i;
 const OWN_CLASS = /^(state-[\w-]+|portrayal-highlight|portrayal-dim)$/;
+const DRAWING_MARK = /\.(state-[\w-]+|portrayal-highlight|portrayal-dim)(?![\w-])|\[\s*data-(class|seg|lamped)\b/;
+const PROPERTIES = new Set(['--led-color', '--led-color-alt', 'opacity', 'filter', 'fill', 'cursor',
+  'stroke', 'stroke-width', 'animation']);
 const NOT = /:not\([^()]*\)/g;
 
-function selectorFault(sel) {
+function stripComments(css) {
+  let out = '', i = 0;
+  const n = css.length;
+  while (i < n) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      const j = css.indexOf(c, i + 1);
+      if (j < 0 || css.slice(i, j).includes('/*') || css.slice(i, j).includes('*/')) return null;
+      out += css.slice(i, j + 1); i = j + 1;
+    } else if (css.startsWith('/*', i)) {
+      const j = css.indexOf('*/', i + 2);
+      if (j < 0) return null;
+      i = j + 2;
+    } else { out += c; i++; }
+  }
+  return out;
+}
+
+function selectorFault(sel, props) {
+  if (!sel || PAGE_WIDE.test(sel) || sel.includes('*')) return true;
   const bare = sel.replace(/\[[^\]]*\]/g, '[]');
-  const outside = bare.replace(NOT, '');
-  if (!sel || !/[#.[]/.test(outside) || PAGE_WIDE.test(sel) || /:(?!not\()/.test(bare)) return true;
+  if (/['"]/.test(bare) || /:(?!not\()/.test(bare)) return true;
   if ([...bare.matchAll(/\.([\w-]+)/g)].some(m => !OWN_CLASS.test(m[1]))) return true;
   if ([...sel.matchAll(/\[\s*([\w-]+)/g)].some(m => !m[1].startsWith('data-'))) return true;
   if ([...bare.matchAll(/(?:^|[\s>+~,(])([a-zA-Z][\w-]*)/g)].some(m => m[1] !== 'g')) return true;
-  return !/\.(state-[\w-]+|portrayal-highlight|portrayal-dim)|\[\s*data-/.test(sel.replace(NOT, ''));
+  const parts = sel.replace(/\[[^\]]*\]/g, m => m.replace(/ /g, '')).split(/[\s>+~]+/);
+  const subject = parts[parts.length - 1].replace(NOT, '');
+  if (DRAWING_MARK.test(subject)) return false;
+  return !(/^\[\s*data-path\s*\]$/.test(subject) && [...props].every(p => p === 'cursor'));
+}
+
+function declarations(body) {
+  const props = new Set();
+  for (const d of body.split(';')) {
+    if (!d.trim()) continue;
+    const at = d.indexOf(':');
+    const name = at < 0 ? '' : d.slice(0, at).trim();
+    if (at < 0 || !PROPERTIES.has(name) || /['"]|url\(\s*[^#\s]/i.test(d.slice(at + 1))) return null;
+    props.add(name);
+  }
+  return props;
 }
 
 /** True when a <style>'s text could reach past its own drawing. */
 export function styleFault(text) {
-  const css = String(text || '').replace(/\/\*[\s\S]*?\*\//g, '').replace('<![CDATA[', '').replace(']]>', '');
+  const css = stripComments(String(text || '').replaceAll('<![CDATA[', '').replaceAll(']]>', ''));
+  if (css === null) return true;
   const n = css.length;
   let i = 0;
   const block = j => {
     const k = css.indexOf('}', j + 1);
     return k < 0 || css.slice(j + 1, k).includes('{') ? -1 : k;
   };
-  const ws = j => { while (j < n && ' \t\r\n;'.includes(css[j])) j++; return j; };
+  const skip = j => { while (j < n && ' \t\r\n;'.includes(css[j])) j++; return j; };
   for (;;) {
-    i = ws(i);
+    i = skip(i);
     if (i >= n) return false;
     const o = css.indexOf('{', i);
     if (o < 0) return true;
@@ -69,19 +110,21 @@ export function styleFault(text) {
       if (!/^@keyframes\s+[\w-]+$/.test(head)) return true;
       let j = o + 1;
       for (;;) {
-        j = ws(j);
+        j = skip(j);
         if (j < n && css[j] === '}') { i = j + 1; break; }
         const so = css.indexOf('{', j);
         if (so < 0 || !KEYFRAME_STEP.test(css.slice(j, so).trim())) return true;
         const k = block(so);
-        if (k < 0) return true;
+        if (k < 0 || declarations(css.slice(so + 1, k)) === null) return true;
         j = k + 1;
       }
       continue;
     }
     const k = block(o);
     if (k < 0) return true;
-    if (head.split(',').some(s => selectorFault(s.trim()))) return true;
+    const props = declarations(css.slice(o + 1, k));
+    if (props === null) return true;
+    if (head.split(',').some(s => selectorFault(s.trim(), props))) return true;
     i = k + 1;
   }
 }

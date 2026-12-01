@@ -217,34 +217,105 @@ NEVER = frozenset("script foreignObject iframe object embed a image set animate 
 
 
 # WHAT A FACE'S <style> MAY SAY. A <style> in an inline SVG styles the whole
-# page it sits in, and class names and ids share the page's namespace: a rule
-# that loads nothing (`body{display:none}`, `.warning{display:none}`) still
-# hides what the page says around the drawing (#1975 review). So the CSS of a
-# face is held to the shape render writes: rules whose selectors are anchored
-# on its own classes (`state-*`, the kit's highlight and dim) and `data-*`
-# attributes, ids, `g`, `:not()` and @keyframes. Every library face fits.
+# page it sits in, and classes, ids and attributes share the page's namespace:
+# a rule that loads nothing (`body{display:none}`, `[data-mode]{position:
+# fixed}`) still hides or covers what the page says around the drawing (#1975
+# reviews). So a face's CSS is held to the shape render writes:
+#   - each selector's SUBJECT (its last compound) carries a mark only drawings
+#     carry: a `state-*` class, the kit's `portrayal-highlight`/`portrayal-dim`,
+#     or a `data-class`/`data-seg`/`data-lamped` attribute. `[data-path]`, which
+#     the kit's own HTML also carries, may set the cursor and nothing else;
+#   - no `*`, no type but `g`, no pseudo-class but `:not()`, no at-rule but
+#     @keyframes, no html/body/:root;
+#   - declarations name only the properties render writes, with no quotes, and
+#     comments are read as CSS reads them: `/*` inside a string is not one.
+# Every library face fits; kit/svg-inert.js holds the same shape.
 KEYFRAME_STEP = re.compile(r"(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%))*\Z")
 PAGE_WIDE = re.compile(r"(?<![\w-])(html|body|head|:root)(?![\w-])", re.I)
-ANCHOR = re.compile(r"[#.\[]")
 OWN_CLASS = re.compile(r"(state-[\w-]+|portrayal-highlight|portrayal-dim)\Z")
+DRAWING_MARK = re.compile(r"\.(state-[\w-]+|portrayal-highlight|portrayal-dim)(?![\w-])"
+                          r"|\[\s*data-(class|seg|lamped)\b")
+PROPERTIES = frozenset("--led-color --led-color-alt opacity filter fill cursor stroke stroke-width animation".split())
 TYPE = re.compile(r"(?:^|[\s>+~,(])([a-zA-Z][\w-]*)")
+NOT = re.compile(r":not\([^()]*\)")
+
+
+def _strip_comments(css):
+    """`css` without its comments, read as CSS reads them; None when a string
+    is not closed or holds a `/*` (a comment a regex would see and CSS not)."""
+    out, i, n = [], 0, len(css)
+    while i < n:
+        c = css[i]
+        if c in "\"'":
+            j = css.find(c, i + 1)
+            if j < 0 or "/*" in css[i:j] or "*/" in css[i:j]:
+                return None
+            out.append(css[i:j + 1])
+            i = j + 1
+        elif css.startswith("/*", i):
+            j = css.find("*/", i + 2)
+            if j < 0:
+                return None
+            i = j + 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def _selector_fault(sel, props):
+    if not sel or PAGE_WIDE.search(sel) or "*" in sel:
+        return True
+    bare = re.sub(r"\[[^\]]*\]", "[]", sel)
+    if re.search(r"['\"]", bare) or re.search(r":(?!not\()", bare):
+        return True
+    if any(not OWN_CLASS.match(c) for c in re.findall(r"\.([\w-]+)", bare)):
+        return True
+    if any(not a.startswith("data-") for a in re.findall(r"\[\s*([\w-]+)", sel)):
+        return True
+    if any(t != "g" for t in TYPE.findall(bare)):
+        return True
+    # the subject: the last compound, after any combinator outside brackets
+    subject = re.split(r"[\s>+~]+", re.sub(r"\[[^\]]*\]", lambda m: m.group(0).replace(" ", ""), sel))[-1]
+    subject = NOT.sub("", subject)
+    if DRAWING_MARK.search(subject):
+        return False
+    return not (re.fullmatch(r"\[\s*data-path\s*\]", subject) and props <= {"cursor"})
+
+
+def _declarations(body):
+    """The property names of a block's declarations, or None when one is not
+    a plain `name: value` render would write."""
+    props = set()
+    for d in body.split(";"):
+        if not d.strip():
+            continue
+        name, colon, value = d.partition(":")
+        name = name.strip()
+        if not colon or name not in PROPERTIES or re.search(r"['\"]|url\(\s*[^#\s]", value, re.I):
+            return None
+        props.add(name)
+    return props
 
 
 def style_fault(css):
     """Why a <style>'s text could reach past its own drawing, or None."""
-    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S).replace("<![CDATA[", "").replace("]]>", "")
+    css = _strip_comments(css.replace("<![CDATA[", "").replace("]]>", ""))
+    if css is None:
+        return "a comment or string CSS would read differently"
     i, n = 0, len(css)
 
     def block(j):
-        """End of the {...} that opens at css[j], with nothing nested in it."""
         k = css.find("}", j + 1)
-        if k < 0 or "{" in css[j + 1:k]:
-            return None
-        return k
+        return None if k < 0 or "{" in css[j + 1:k] else k
+
+    def skip(j):
+        while j < n and css[j] in " \t\r\n;":
+            j += 1
+        return j
 
     while True:
-        while i < n and css[i] in " \t\r\n;":
-            i += 1
+        i = skip(i)
         if i >= n:
             return None
         o = css.find("{", i)
@@ -256,8 +327,7 @@ def style_fault(css):
                 return f"an at-rule other than @keyframes ({head[:40]!r})"
             j = o + 1
             while True:
-                while j < n and css[j] in " \t\r\n;":
-                    j += 1
+                j = skip(j)
                 if j < n and css[j] == "}":
                     i = j + 1
                     break
@@ -267,24 +337,19 @@ def style_fault(css):
                 k = block(so)
                 if k is None:
                     return "a rule with a block inside its block"
+                if _declarations(css[so + 1:k]) is None:
+                    return "a declaration render does not write"
                 j = k + 1
             continue
         k = block(o)
         if k is None:
             return "a rule with a block inside its block"
+        props = _declarations(css[o + 1:k])
+        if props is None:
+            return "a declaration render does not write"
         for sel in head.split(","):
-            sel = sel.strip()
-            bare = re.sub(r"\[[^\]]*\]", "[]", sel)   # attribute values say nothing about reach
-            outside = re.sub(r":not\([^()]*\)", "", bare)
-            if (not sel or not ANCHOR.search(outside) or PAGE_WIDE.search(sel)
-                    or re.search(r":(?!not\()", bare)
-                    or any(not OWN_CLASS.match(c) for c in re.findall(r"\.([\w-]+)", bare))
-                    or any(not a.startswith("data-") for a in re.findall(r"\[\s*([\w-]+)", sel))
-                    or any(t != "g" for t in TYPE.findall(bare))
-                    # ids share the page's namespace too: a rule must also name one
-                    # of render's own classes or a data-* attribute
-                    or not re.search(r"\.(state-[\w-]+|portrayal-highlight|portrayal-dim)|\[\s*data-", re.sub(r":not\([^()]*\)", "", sel))):
-                return f"a selector that reaches past the drawing ({sel[:40]!r})"
+            if _selector_fault(sel.strip(), props):
+                return f"a selector that reaches past the drawing ({sel.strip()[:40]!r})"
         i = k + 1
 
 
