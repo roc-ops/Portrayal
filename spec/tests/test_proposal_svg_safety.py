@@ -359,6 +359,13 @@ STYLE_CASES = {
     ".state-a .warning { opacity: 0 }": "reaches past",
     "[data-class='led'] { position: fixed }": "declaration",
     ".state-a { fill: url(http://evil.example/x) }": "declaration",
+    # seventh review: a quoted value is not selector, and :not() holds one compound
+    ':not([data-q=")"].state-a) { opacity: 0 }': "reaches past",
+    ':not([data-q=")"] .state-a) { filter: opacity(0) }': "reaches past",
+    '[data-path=".state-a"] { opacity: 0 }': "reaches past",
+    ":not(:not(.state-a)) { opacity: 0 }": "reaches past",
+    "[data-path] { cursor: none }": "declaration",
+    ".state-ok:not([data-lamped]) { opacity: .4 }": None,
 }
 
 

@@ -41,10 +41,14 @@ const LOADING = new Set(['src', 'srcset', 'poster', 'background', 'action', 'for
 const KEYFRAME_STEP = /^(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%))*$/;
 const PAGE_WIDE = /(^|[^\w-])(html|body|head|:root)(?![\w-])/i;
 const OWN_CLASS = /^(state-[\w-]+|portrayal-highlight|portrayal-dim)$/;
-const DRAWING_MARK = /\.(state-[\w-]+|portrayal-highlight|portrayal-dim)(?![\w-])|\[\s*data-(class|seg|lamped)\b/;
+const DRAWING_MARK = /\.(state-[\w-]+|portrayal-highlight|portrayal-dim)(?![\w-])|\[data-(class|seg|lamped)\]/;
 const PROPERTIES = new Set(['--led-color', '--led-color-alt', 'opacity', 'filter', 'fill', 'cursor',
   'stroke', 'stroke-width', 'animation']);
-const NOT = /:not\([^()]*\)/g;
+const NOT = /:not\([^()\s>+~,]*\)/g;   // one compound: no combinator, no nesting
+// an attribute selector read as CSS reads it, its quoted value holding nothing
+// that is selector; every check runs on the selector with each cut to its name,
+// so `:not([data-q=")"].state-a)` cannot end its :not( early (#1975 review)
+const ATTRIBUTE = /\[\s*([\w-]+)\s*(?:[~|^$*]?=\s*(?:"[^"]*"|'[^']*'|[\w-]+)\s*)?\]/g;
 
 function stripComments(css) {
   let out = '', i = 0;
@@ -66,15 +70,17 @@ function stripComments(css) {
 
 function selectorFault(sel, props) {
   if (!sel || PAGE_WIDE.test(sel) || sel.includes('*')) return true;
-  const bare = sel.replace(/\[[^\]]*\]/g, '[]');
-  if (/['"]/.test(bare) || /:(?!not\()/.test(bare)) return true;
-  if ([...bare.matchAll(/\.([\w-]+)/g)].some(m => !OWN_CLASS.test(m[1]))) return true;
-  if ([...sel.matchAll(/\[\s*([\w-]+)/g)].some(m => !m[1].startsWith('data-'))) return true;
-  if ([...bare.matchAll(/(?:^|[\s>+~,(])([a-zA-Z][\w-]*)/g)].some(m => m[1] !== 'g')) return true;
-  const parts = sel.replace(/\[[^\]]*\]/g, m => m.replace(/ /g, '')).split(/[\s>+~]+/);
+  const norm = sel.replace(ATTRIBUTE, (_, name) => `[${name}]`);
+  if (/['"\\]/.test(norm) || /\[(?![\w-]+\])/.test(norm)) return true;
+  if (/:(?!not\()/.test(norm)) return true;
+  if (/[()]/.test(norm.replace(NOT, ''))) return true;
+  if ([...norm.matchAll(/\.([\w-]+)/g)].some(m => !OWN_CLASS.test(m[1]))) return true;
+  if ([...norm.matchAll(/\[([\w-]+)\]/g)].some(m => !m[1].startsWith('data-'))) return true;
+  if ([...norm.matchAll(/(?:^|[\s>+~,(])([a-zA-Z][\w-]*)/g)].some(m => m[1] !== 'g')) return true;
+  const parts = norm.trim().split(/[\s>+~]+/);
   const subject = parts[parts.length - 1].replace(NOT, '');
   if (DRAWING_MARK.test(subject)) return false;
-  return !(/^\[\s*data-path\s*\]$/.test(subject) && [...props].every(p => p === 'cursor'));
+  return !(subject === '[data-path]' && [...props].every(p => p === 'cursor'));
 }
 
 function declarations(body) {
@@ -84,6 +90,8 @@ function declarations(body) {
     const at = d.indexOf(':');
     const name = at < 0 ? '' : d.slice(0, at).trim();
     if (at < 0 || !PROPERTIES.has(name) || /['"]|url\(\s*[^#\s]/i.test(d.slice(at + 1))) return null;
+    // the one property a rule on [data-path] may set, on the kit's own HTML too
+    if (name === 'cursor' && !['pointer', 'default'].includes(d.slice(at + 1).trim())) return null;
     props.add(name);
   }
   return props;

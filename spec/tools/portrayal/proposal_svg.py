@@ -234,10 +234,10 @@ KEYFRAME_STEP = re.compile(r"(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%
 PAGE_WIDE = re.compile(r"(?<![\w-])(html|body|head|:root)(?![\w-])", re.I)
 OWN_CLASS = re.compile(r"(state-[\w-]+|portrayal-highlight|portrayal-dim)\Z")
 DRAWING_MARK = re.compile(r"\.(state-[\w-]+|portrayal-highlight|portrayal-dim)(?![\w-])"
-                          r"|\[\s*data-(class|seg|lamped)\b")
+                          r"|\[data-(class|seg|lamped)\]")
 PROPERTIES = frozenset("--led-color --led-color-alt opacity filter fill cursor stroke stroke-width animation".split())
 TYPE = re.compile(r"(?:^|[\s>+~,(])([a-zA-Z][\w-]*)")
-NOT = re.compile(r":not\([^()]*\)")
+NOT = re.compile(r":not\([^()\s>+~,]*\)")   # one compound: no combinator, no nesting
 
 
 def _strip_comments(css):
@@ -263,24 +263,36 @@ def _strip_comments(css):
     return "".join(out)
 
 
+# AN ATTRIBUTE SELECTOR, read as CSS reads it: a quoted value may hold `)`, `]`,
+# `.state-a` or anything else, and none of it is selector. Every check below
+# runs on the selector with each one cut to its bare name (`[data-class]`), so
+# `:not([data-q=")"].state-a)` cannot end its `:not(` early or lend the
+# subject a mark it does not carry (#1975 seventh review).
+ATTRIBUTE = re.compile(r"""\[\s*([\w-]+)\s*(?:[~|^$*]?=\s*(?:"[^"]*"|'[^']*'|[\w-]+)\s*)?\]""")
+
+
 def _selector_fault(sel, props):
     if not sel or PAGE_WIDE.search(sel) or "*" in sel:
         return True
-    bare = re.sub(r"\[[^\]]*\]", "[]", sel)
-    if re.search(r"['\"]", bare) or re.search(r":(?!not\()", bare):
+    norm = ATTRIBUTE.sub(lambda m: f"[{m.group(1)}]", sel)
+    if re.search(r"['\"\\]", norm) or re.search(r"\[(?![\w-]+\])", norm):
         return True
-    if any(not OWN_CLASS.match(c) for c in re.findall(r"\.([\w-]+)", bare)):
+    if re.search(r":(?!not\()", norm):
         return True
-    if any(not a.startswith("data-") for a in re.findall(r"\[\s*([\w-]+)", sel)):
+    # one level of :not(), holding no parenthesis of its own
+    if re.search(r"[()]", NOT.sub("", norm)):
         return True
-    if any(t != "g" for t in TYPE.findall(bare)):
+    if any(not OWN_CLASS.match(c) for c in re.findall(r"\.([\w-]+)", norm)):
         return True
-    # the subject: the last compound, after any combinator outside brackets
-    subject = re.split(r"[\s>+~]+", re.sub(r"\[[^\]]*\]", lambda m: m.group(0).replace(" ", ""), sel))[-1]
-    subject = NOT.sub("", subject)
+    if any(not a.startswith("data-") for a in re.findall(r"\[([\w-]+)\]", norm)):
+        return True
+    if any(t != "g" for t in TYPE.findall(norm)):
+        return True
+    # the subject: the last compound, after any combinator, less its :not()s
+    subject = NOT.sub("", re.split(r"[\s>+~]+", norm.strip())[-1])
     if DRAWING_MARK.search(subject):
         return False
-    return not (re.fullmatch(r"\[\s*data-path\s*\]", subject) and props <= {"cursor"})
+    return not (subject == "[data-path]" and props <= {"cursor"})
 
 
 def _declarations(body):
@@ -293,6 +305,10 @@ def _declarations(body):
         name, colon, value = d.partition(":")
         name = name.strip()
         if not colon or name not in PROPERTIES or re.search(r"['\"]|url\(\s*[^#\s]", value, re.I):
+            return None
+        # the cursor is the one property a rule on `[data-path]` may set, and
+        # that attribute is on the kit's own HTML too: a hand or an arrow only
+        if name == "cursor" and value.strip() not in ("pointer", "default"):
             return None
         props.add(name)
     return props

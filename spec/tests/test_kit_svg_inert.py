@@ -170,3 +170,30 @@ def test_every_face_or_skin_the_shell_and_swap_parse_is_scrubbed():
     assert len(parses) == 3, parses
     for i in parses:
         assert any("scrubSvg(doc.documentElement)" in line for line in swap[i:i + 5]), swap[i]
+
+
+def test_svg_inert_keeps_every_library_face_style():
+    """The kit's style check (svg-inert's styleFault) passes every <style> the
+    library builds, as the render tripwire's test holds for the Python one: a
+    face the kit emptied would lose its lamp colours (#1975 seventh review)."""
+    script = r"""
+import { styleFault } from './kit/svg-inert.js';
+import { readFileSync, readdirSync } from 'node:fs';
+const dir = 'library/dist';
+const ent = s => s.replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&quot;/g, '"')
+  .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
+let n = 0; const bad = [];
+for (const f of readdirSync(dir, {recursive: true})) {
+  if (!String(f).endsWith('.svg')) continue;
+  for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
+    n++; if (styleFault(ent(m[1]))) bad.push(String(f));
+  }
+}
+console.log(JSON.stringify({n, bad: bad.slice(0, 5), count: bad.length}));
+"""
+    p = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True,
+                       cwd=ROOT, timeout=600)
+    assert p.returncode == 0, p.stderr[-2000:]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out["n"] > 1000, "library/dist is not built: run ./build.sh first"
+    assert out["count"] == 0, out
