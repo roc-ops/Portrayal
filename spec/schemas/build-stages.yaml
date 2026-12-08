@@ -25,13 +25,21 @@
 #   checks        what must pass before the stage review opens, each of one
 #                 kind. `says` is the sentence a person reads.
 #                   lint:    rule codes; a finding of any of them, error or
-#                            warning, fails the check
+#                            warning, fails the check. With `severity: error`
+#                            only an error of them does, for a rule whose
+#                            warnings are about work a later stage does.
 #                   facts:   names of facts; each must be stated with its
 #                            document and page, or listed as a gap
 #                   device:  the device is named; `fixed` fails a modular
 #                            chassis. A device the library already holds does
 #                            not fail: the person is told, and the stage review
 #                            is where they choose to carry on (ADR 0002)
+#                   ears:    `stated` fails a rack device until its ears are
+#                            said to be built into the face, separate, folded
+#                            back behind the body or absent, and fails a
+#                            statement the chassis width contradicts. It asks
+#                            nothing of a device that is not racked, or of a
+#                            file edited by hand, which lint reads instead.
 #                   figure:  the outcomes the stage accepts for the face-on
 #                            figure: `aligned` (scaled, proved, face-on by the
 #                            orthographic check, and placed), `counted` (angled,
@@ -348,3 +356,172 @@ stages:
           says: The bare panel over the source underlay, with silkscreen left out.
         - id: panel-figures
           says: The chassis width, height and depth, the rack units and the source they come from.
+
+  - id: ears
+    title: The ears and the kits
+    produces: >-
+      For a rack device, whether its ears are built into the face or separate,
+      what the ears span, the positions they can put the faceplate at with the
+      one the device ships in, and each rail kit the device takes.
+    output:
+      - chassis.ears
+      - chassis.kits
+    instructions:
+      guide: 'After the panel: the ears and the kits'
+    tools:
+      - name: set_ears
+        description: >-
+          Say how the device's ears are made, and where they can put the
+          faceplate. `built-in` ears are the ends of a face as wide as the
+          rack; `separate` ears are brackets on a narrower body, and are never
+          drawn on the face. Give a position only as the guide names it, and
+          its `at` only when a source measures it. Each call replaces the
+          last. Only a rack device has ears.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ears, source]
+          properties:
+            ears:
+              type: string
+              enum: [built-in, separate, behind, none]
+              description: >-
+                `built-in`: one piece with a face 480 mm wide or more.
+                `separate`: brackets bolted or folded onto a narrower body.
+                `behind`: flanges folded back behind a body as wide as the
+                rack. `none`: the part is not bolted to the posts at all.
+            positions:
+              type: array
+              description: >-
+                The named places the ears can put the faceplate, each {name,
+                label, at, default, racks, part}. `name` is flush, recessed,
+                mid, rear or proud; `label` is the vendor's own words; `at` is
+                mm from the front of the faceplate back to the plane the ears
+                bolt to; `default: true` marks the one position the device
+                ships in; `racks` lists 4-post, 2-post or 2-post-centre when
+                the source restricts it; `part` is {kit, part} for a position
+                that needs a part of a listed kit.
+            h: {type: number, exclusiveMinimum: 0, description: 'The height the ears span in mm, only when they do not span the chassis height.'}
+            y: {type: number, minimum: 0, description: 'The bottom of the ears above the bottom of the chassis in mm, with `h`.'}
+            color: {type: string, minLength: 1, description: 'The colour of the ears, only when they are not silver.'}
+            source: {type: string, minLength: 1, description: 'The document, page and figure that shows the ears as they ship, and each position.'}
+      - name: add_kit
+        description: >-
+          List a rail, bracket or slide kit the device takes. The kit is one
+          the library holds, named by its ref; it is listed and never placed
+          on a face.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ref, supply]
+          properties:
+            ref: {type: string, minLength: 1, description: 'The kit in the library, namespace/name@major.'}
+            supply: {type: string, enum: [in-box, optional], description: '`in-box` when it ships with the device, `optional` when it is sold separately.'}
+            variant: {type: string, enum: [reversed], description: '`reversed` for a kit that mounts the device with its ports to the hot aisle.'}
+      - name: remove_kit
+        description: Take a kit off the device's list.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ref]
+          properties:
+            ref: {type: string, minLength: 1, description: The kit's ref, as it was listed.}
+    checks:
+      - id: ears-stated
+        says: A rack device says whether its ears are built into the face or separate, and the chassis width agrees.
+        ears: [stated]
+      - id: ears-lint
+        says: The positions hold together, at most one is the shipped one, and every kit listed is a kit the library holds.
+        lint: [L0, L1, L125, L160, L161, L162, L163, L164, L165]
+    review:
+      shows:
+        - id: ears-and-kits
+          says: How the ears are made, the positions they give with the shipped one marked, and the kits the device takes.
+        - id: ears-face
+          says: The front face as the ears leave it, over the source underlay.
+
+  - id: cutouts
+    title: The cutouts
+    produces: >-
+      Every opening in the metal of the front face, one cutout for each, at its
+      measured place and size and named after what will go in it.
+    output:
+      - views.front.panel.cutouts
+    instructions:
+      guide: 'Stage 2: the cutouts'
+    tools:
+      - name: set_cutout
+        description: >-
+          Add one opening to the front face, in millimetres from the face's
+          top-left corner. Calling it again with the same id replaces that
+          opening.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, x, y, w, h]
+          properties:
+            id: {type: string, minLength: 1, description: 'The name of what goes in the opening: lower-case letters, digits and hyphens.'}
+            x: {type: number, description: The opening's left edge, in mm from the left of the face.}
+            y: {type: number, description: The opening's top edge, in mm from the top of the face.}
+            w: {type: number, exclusiveMinimum: 0, description: Its width in mm.}
+            h: {type: number, exclusiveMinimum: 0, description: Its height in mm.}
+            shape: {type: string, enum: [rect, circle, d-sub, slot, octagon], description: 'Left out, it is `rect`.'}
+            rx: {type: number, minimum: 0, description: 'The corner radius of a `rect`, in mm.'}
+      - name: add_cutout_row
+        description: >-
+          Add a row of equal openings on one pitch, left to right: a ganged
+          block of ports is one opening for each port. They are named with the
+          prefix and a number that counts up.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [prefix, count, x, y, w, h, pitch]
+          properties:
+            prefix: {type: string, minLength: 1, description: 'What the openings are named after: `p` gives p1, p2, p3.'}
+            first: {type: integer, minimum: 0, description: 'The number of the first opening. Left out, it is 1.'}
+            count: {type: integer, minimum: 1, description: How many openings the row has.}
+            x: {type: number, description: The left edge of the first opening, in mm from the left of the face.}
+            y: {type: number, description: The top edge of the row, in mm from the top of the face.}
+            w: {type: number, exclusiveMinimum: 0, description: The width of one opening in mm.}
+            h: {type: number, exclusiveMinimum: 0, description: The height of one opening in mm.}
+            pitch: {type: number, exclusiveMinimum: 0, description: 'From the left edge of one opening to the left edge of the next, in mm.'}
+            shape: {type: string, enum: [rect, circle, d-sub, slot, octagon], description: 'Left out, it is `rect`.'}
+      - name: move_cutouts
+        description: >-
+          Move the named openings together by millimetres, right and down.
+          Use it when the person says a block is a little off.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the openings to move.}
+            dx: {type: number, description: Millimetres to the right. A negative number moves them left.}
+            dy: {type: number, description: Millimetres down. A negative number moves them up.}
+      - name: remove_cutouts
+        description: Take the named openings off the face.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the openings to remove.}
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: cutouts-file
+        says: The file parses and fits the schema.
+        lint: [L0, L1]
+      - id: cutouts-apart
+        says: No two openings overlap.
+        lint: [L39]
+        severity: error
+      - id: cutouts-on-face
+        says: Every opening lies on the face, inside its edges.
+        lint: [L150]
+    review:
+      shows:
+        - id: cutouts-over-underlay
+          says: Every opening over the source underlay, with silkscreen left out.
+        - id: cutouts-count
+          says: How many openings there are, and each one's name, place and size.

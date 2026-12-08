@@ -34,14 +34,14 @@ def definitions():
 
 def test_every_stage_is_defined_with_what_it_produces_its_instructions_tools_checks_and_review():
     doc = definitions()
-    assert [s["id"] for s in doc["stages"]] == ["sources", "panel"]
+    assert [s["id"] for s in doc["stages"]] == ["sources", "panel", "ears", "cutouts"]
     for s in doc["stages"]:
         assert s["title"] and s["produces"] and s["instructions"].strip(), s["id"]
         assert s["tools"] and s["checks"] and s["review"]["shows"], s["id"]
         for t in s["tools"]:
             assert t["name"] and t["description"] and t["inputSchema"]["type"] == "object", t
         for c in s["checks"]:
-            kinds = [k for k in ("lint", "facts", "device", "figure") if c.get(k)]
+            kinds = [k for k in ("lint", "facts", "device", "figure", "ears") if c.get(k)]
             assert c["id"] and c["says"] and len(kinds) == 1, c
     assert doc["attempts"] == 3
 
@@ -64,10 +64,11 @@ def test_the_sources_stage_is_the_guides_section_on_sources_and_owns_the_facts_a
 
 
 def test_measuring_is_a_tool_of_every_stage_that_draws_and_is_defined_once():
-    sources, panel = definitions()["stages"]
+    sources, panel, _, cutouts = definitions()["stages"]
     by_name = {t["name"]: t for t in sources["tools"]}
     assert [t["name"] for t in panel["tools"]] == ["set_panel", "underlay_measure", "underlay_status"]
     assert panel["tools"][1:] == [by_name["underlay_measure"], by_name["underlay_status"]]
+    assert cutouts["tools"][-2:] == panel["tools"][1:]
     # the definition names the tool again, it does not describe it again
     assert SOURCE.read_text().count("name: underlay_measure") == 1
     assert "- same: underlay_measure" in SOURCE.read_text()
@@ -109,7 +110,11 @@ def test_a_tool_is_defined_in_one_stage_and_a_check_is_of_one_kind():
         proposal_stages.stages(yaml.safe_dump(doc), GUIDE.read_text())
     doc["stages"][1]["tools"].pop()
     doc["stages"][1]["checks"][0]["facts"] = ["width"]
-    with pytest.raises(ValueError, match="a check needs id, says and one of lint, facts, device, figure"):
+    with pytest.raises(ValueError, match="a check needs id, says and one of lint, facts, device, figure, ears"):
+        proposal_stages.stages(yaml.safe_dump(doc), GUIDE.read_text())
+    del doc["stages"][1]["checks"][0]["facts"]
+    doc["stages"][1]["checks"][0]["severity"] = "warning"
+    with pytest.raises(ValueError, match="`severity: error` goes on a lint check, and is the only severity"):
         proposal_stages.stages(yaml.safe_dump(doc), GUIDE.read_text())
 
 
@@ -123,11 +128,14 @@ def test_a_stage_says_which_keys_of_the_device_are_its_output_and_they_are_read_
     assert proposal_stages.outputs(files, doc) == {
         "sources": {"name": "sw-48", "manufacturer": None, "model": None, "profile": None},
         "panel": {"chassis.width": 440, "chassis.height": 43.6, "chassis.depth": 300, "chassis.ru": 1,
-                  "chassis.mount": None, "views.front.size": {"w": 440, "h": 43.6}}}
+                  "chassis.mount": None, "views.front.size": {"w": 440, "h": 43.6}},
+        "ears": {"chassis.ears": None, "chassis.kits": None},
+        "cutouts": {"views.front.panel.cutouts": None}}
     # a file that does not parse has no output to protect or compare; lint's L0 says why
     files[0]["text"] = "chassis: [unclosed\n"
-    assert proposal_stages.outputs(files, doc) == {"sources": None, "panel": None}
-    assert proposal_stages.outputs([], doc) == {"sources": None, "panel": None}
+    nothing = {"sources": None, "panel": None, "ears": None, "cutouts": None}
+    assert proposal_stages.outputs(files, doc) == nothing
+    assert proposal_stages.outputs([], doc) == nothing
 
 
 # ---- the staged build, driven with scripted calls ------------------------------
@@ -474,8 +482,8 @@ def test_a_review_opens_when_the_checks_pass_and_an_approval_closes_and_protects
     assert tools == []
     assert waiting == {"ok": False, "refused":
                        "The panel stage is waiting for its stage review. Wait for the verdict before changing it."}
-    assert approved == {"ok": True, "approved": True, "next": None}
-    assert stage is None
+    assert approved == {"ok": True, "approved": True, "next": "ears"}
+    assert stage["id"] == "ears"
     assert late == {"ok": False, "refused":
                     "set_panel belongs to the panel stage, which is approved and protected, so it cannot be changed."}
     assert "width: 440\n" in files[0]["text"]       # neither refused call moved the panel
@@ -559,7 +567,7 @@ def test_the_action_record_lists_calls_and_verdicts_and_replaying_it_gives_the_s
     assert record["actions"][-1] == {"stage": "panel", "type": "verdict", "approved": True}
     # the proposal the replay builds is the one the session built, and it is a real one
     assert "width: 438\n" in files[0]["text"]
-    assert replayed == {"files": files, "record": record, "stage": None}
+    assert replayed["files"] == files and replayed["record"] == record and replayed["stage"]["id"] == "ears"
 
 
 @needs_node
@@ -606,6 +614,135 @@ def test_a_record_replays_the_device_the_facts_and_the_alignment_and_asks_the_ho
                            "steps": [{"do": "replay", "record": old}]}}}))
     (step,) = json.loads(p.stdout.strip().splitlines()[-1])["results"]["case"]["steps"]
     assert "not an action record of format 2 (it is format 1" in step["threw"]
+
+
+# ---- the ears and the kits (#1994) ----------------------------------------------
+
+# the panel stage, from its first call to its approval; one check of scripted lint
+PANELLED = SOURCES + [call(), {"do": "submit"}, {"do": "verdict", "approved": True}]
+POSITIONS = [{"name": "flush", "at": 0, "default": True},
+             {"name": "mid", "label": "mid-mount", "racks": ["2-post"]}]
+EARS = {"ears": "separate", "positions": POSITIONS, "h": 40, "y": 1.8,
+        "source": "install guide page 12, Figure 4: the brackets as shipped"}
+KIT = {"ref": "cisco/nxk-acc-kit-1ru@1", "supply": "optional"}
+
+
+def ears_run(steps, **more):
+    """The same, in the ears stage: the sources and the panel are approved first."""
+    more.setdefault("host", {"known": None})
+    return run(PANELLED + steps, **more)[len(PANELLED):]
+
+
+@needs_node
+def test_the_ears_stage_states_built_in_or_separate_ears_with_their_positions_and_lists_the_kits():
+    stage, unstated, built_in, ears, kit, twice, files, passed = ears_run([
+        {"do": "stage"}, {"do": "submit"},
+        call("set_ears", ears="built-in", source="the photograph on page 1"),
+        call("set_ears", **EARS), call("add_kit", **KIT), call("add_kit", **KIT),
+        {"do": "files"}, {"do": "submit"}], lint=[CLEAN, CLEAN, CLEAN])
+    assert stage["id"] == "ears" and stage["title"] == "The ears and the kits"
+    assert unstated["passed"] is False and unstated["review"] is None
+    assert [(f["check"], f["message"]) for f in unstated["failures"]] == [
+        ("ears-stated", "Whether the ears are built into the face or separate is not stated: call set_ears.")]
+    # ears built into the face are the ends of a plate as wide as the rack
+    assert built_in == {"ok": False, "refused":
+                        "set_ears: ears built into the face are the ends of a plate 480 mm wide or more, and this "
+                        "chassis is 440 mm wide. Say `separate` for ears that are not part of the face."}
+    assert ears == {"ok": True, "result": {"ears": "separate", "span": {"h": 40, "y": 1.8}, "positions": POSITIONS}}
+    assert kit == {"ok": True, "result": {"kits": [KIT]}}
+    assert twice == {"ok": False, "refused":
+                     "add_kit: cisco/nxk-acc-kit-1ru@1 is listed already. A kit is listed once."}
+    import yaml
+    dev = yaml.safe_load(files[0]["text"])
+    assert dev["chassis"]["ears"] == {"h": 40, "y": 1.8, "positions": POSITIONS}
+    assert dev["chassis"]["kits"] == [KIT]
+    assert dev["provenance"]["ears"] == {"note": "Separate ears. " + EARS["source"]}
+    assert dev["chassis"]["width"] == 440 and dev["views"] == {"front": {"size": {"w": 440, "h": 43.6}}}
+    assert passed["passed"] is True and passed["review"]["stage"] == "ears"
+
+
+# ---- the cutouts (#1994) --------------------------------------------------------
+
+EARED = PANELLED + [call("set_ears", **EARS), {"do": "submit"}, {"do": "verdict", "approved": True}]
+CUT = {"id": "sys", "x": 9.5, "y": 31.5, "w": 3, "h": 3, "shape": "circle"}
+ROW = {"prefix": "p", "count": 3, "x": 46, "y": 12, "w": 14.25, "h": 10.4, "pitch": 14.25}
+
+
+def cutouts_run(steps, lint=None, **more):
+    """The same, in the cutouts stage. `lint` scripts the checks of this stage
+    only: the two stages before it are given a clean one each."""
+    more.setdefault("host", {"known": None})
+    return run(EARED + steps, lint=None if lint is None else [CLEAN, CLEAN, *lint], **more)[len(EARED):]
+
+
+@needs_node
+def test_each_cutout_is_added_by_a_tool_alone_or_as_a_row_on_a_pitch_and_can_be_moved_and_removed():
+    stage, one, row, again, moved, lost, gone, files = cutouts_run([
+        {"do": "stage"}, call("set_cutout", **CUT), call("add_cutout_row", **ROW),
+        call("set_cutout", **{**CUT, "y": 30}), call("move_cutouts", ids=["p1", "p2", "p3"], dx=2),
+        call("move_cutouts", ids=["p9"], dx=1), call("remove_cutouts", ids=["p3"]), {"do": "files"}], lint=[])
+    assert stage["id"] == "cutouts"
+    assert [t["name"] for t in stage["tools"]] == [
+        "set_cutout", "add_cutout_row", "move_cutouts", "remove_cutouts", "underlay_measure", "underlay_status"]
+    # every answer says where the opening is, in the face's millimetres, for the page to outline
+    assert one == {"ok": True, "result": {
+        "cutout": {"id": "sys", "at": [9.5, 31.5], "size": [3, 3], "shape": "circle"},
+        "face": "front", "box": {"x": 9.5, "y": 31.5, "w": 3, "h": 3}, "count": 1}}
+    assert row == {"ok": True, "result": {
+        "ids": ["p1", "p2", "p3"], "face": "front", "box": {"x": 46, "y": 12, "w": 42.75, "h": 10.4}, "count": 4}}
+    assert again["result"]["cutout"]["at"] == [9.5, 30] and again["result"]["count"] == 4     # the same id is replaced
+    assert moved == {"ok": True, "result": {
+        "ids": ["p1", "p2", "p3"], "face": "front", "box": {"x": 48, "y": 12, "w": 42.75, "h": 10.4}, "count": 4}}
+    assert lost == {"ok": False, "refused": "move_cutouts: there is no cutout p9. The cutouts are: sys, p1, p2, p3."}
+    assert gone["result"] == {"ids": ["p3"], "face": "front", "count": 3}
+    import yaml
+    dev = yaml.safe_load(files[0]["text"])
+    assert dev["views"]["front"] == {"size": {"w": 440, "h": 43.6}, "panel": {"cutouts": [
+        {"id": "sys", "at": [9.5, 30], "size": [3, 3], "shape": "circle"},
+        {"id": "p1", "at": [48, 12], "size": [14.25, 10.4], "shape": "rect"},
+        {"id": "p2", "at": [62.25, 12], "size": [14.25, 10.4], "shape": "rect"}]}}
+    assert dev["chassis"]["ears"]["positions"] == POSITIONS          # the stages before it are still in the file
+
+
+def problem(rule, severity, message):
+    return {"box": "device", "path": "example/sw-48/device.yaml", "line": None, "severity": severity, "rule": rule,
+            "meaning": "", "hint": "", "message": message}
+
+
+@needs_node
+def test_the_cutouts_go_to_review_only_when_none_overlap_and_all_lie_on_the_face():
+    empty = problem("L39", "warning", "front: cutout p1 has nothing in it.")       # the components stage fills it
+    overlap = problem("L39", "error", "front: cutouts p1 and p2 overlap by 2.00 x 10.40 mm.")
+    off = problem("L150", "error", "front: cutout p3 lies outside the face in height")
+    _, both, unfilled = cutouts_run([call("add_cutout_row", **ROW), {"do": "submit"}, {"do": "submit"}],
+                                    lint=[[empty, overlap, off], [empty]])
+    assert both["passed"] is False and both["review"] is None
+    assert [(f["check"], f["rule"], f["severity"]) for f in both["failures"]] == [
+        ("cutouts-apart", "L39", "error"), ("cutouts-on-face", "L150", "error")]
+    # an opening nothing fills yet is what this stage makes, so that warning does not hold it back
+    assert unfilled["passed"] is True and unfilled["review"]["stage"] == "cutouts"
+    assert [s["id"] for s in unfilled["review"]["shows"]] == ["cutouts-over-underlay", "cutouts-count"]
+
+
+@needs_node
+def test_the_librarys_own_lint_finds_an_overlap_an_opening_off_the_face_and_a_kit_the_library_lacks():
+    # no lint is scripted: every check here is the library's lint on this checkout
+    steps = [*PANELLED, call("set_ears", **EARS), call("add_kit", ref="acme/rack-kit@1", supply="in-box"), {"do": "submit"},
+             call("remove_kit", ref="acme/rack-kit@1"), call("add_kit", **KIT), {"do": "submit"},
+             {"do": "verdict", "approved": True},
+             call("add_cutout_row", **{**ROW, "pitch": 12.25}), call("set_cutout", **{**CUT, "x": 438.5}), {"do": "submit"},
+             call("add_cutout_row", **ROW), call("set_cutout", **CUT), {"do": "submit"}]
+    out = run(steps, host={"known": None})
+    no_kit, listed, overlapped, clean = out[len(PANELLED) + 2], out[len(PANELLED) + 5], out[-4], out[-1]
+    assert [(f["check"], f["rule"]) for f in no_kit["failures"]] == [("ears-lint", "L161")]
+    assert "acme/rack-kit@1, which is not in the library" in no_kit["failures"][0]["message"]
+    assert listed["passed"] is True and listed["review"]["stage"] == "ears"
+    found = sorted((f["check"], f["rule"]) for f in overlapped["failures"])
+    assert found[:2] == [("cutouts-apart", "L39"), ("cutouts-apart", "L39")], overlapped["failures"]
+    assert set(found[2:]) == {("cutouts-on-face", "L150")}
+    assert any("cutout sys" in f["message"] for f in overlapped["failures"] if f["rule"] == "L150")
+    assert "cutouts p1 and p2 overlap by 2.00 x 10.40 mm" in " ".join(f["message"] for f in overlapped["failures"])
+    assert clean["passed"] is True and clean["failures"] == []
 
 
 # ---- a file edited by hand (#1993) ---------------------------------------------
@@ -748,7 +885,7 @@ def test_the_checkout_command_runs_both_stages_to_an_approval_and_writes_the_pro
     assert command("verdict", *rec, "notes", "about 2 mm too wide")["approved"] is False
     command("call", *rec, "set_panel", json.dumps({**PANEL, "width": 438}))
     assert command("submit", *rec)["passed"] is True
-    assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": None}
+    assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": "ears"}
     late = command("call", *rec, "set_panel", json.dumps(PANEL))
     assert late["ok"] is False and "approved and protected" in late["refused"]
     out = tmp_path / "library"

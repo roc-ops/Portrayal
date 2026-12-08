@@ -107,7 +107,8 @@
 // stage holds: each named fact stated or a gap, a device that is named and
 // fixed, a figure that is aligned, marked for counting, or absent.
 // THE REST ARE THE LIBRARY'S OWN LINT (ADR 0001). A `lint` check lists rule
-// codes; a finding of one of them, error or warning, fails it. `lint` is
+// codes; a finding of one of them, error or warning, fails it (only an error,
+// for a check that says `severity: error`). `lint` is
 // `files => Promise<{problems}>`: lintProposal by default (give its options as
 // `lintOptions`), or the caller's own, which is how a checkout runs the Python
 // directly.
@@ -266,7 +267,142 @@ const TOOLS = {
       return { chassis: { ...chassis }, front: { w: a.width, h: a.height } };
     },
   },
+
+  set_ears: {
+    writes: true,
+    run(draft, a) {
+      const lone = a.ears === 'none' && ['positions', 'h', 'y', 'color'].find(k => a[k] !== undefined);
+      if (lone) return refuse(`a part with no ears has no \`${lone}\``);
+      if (a.positions && (!a.positions.length || a.positions.some(p => p === null || typeof p !== 'object' || typeof p.name !== 'string'))) {
+        return refuse('`positions` is a list of positions, each with the `name` the guide gives it');
+      }
+      const ears = { ears: a.ears, source: a.source };
+      for (const k of ['h', 'y', 'color', 'positions']) if (a[k] !== undefined) ears[k] = copy(a[k]);
+      const wrong = earsWrong(draft, ears);
+      if (wrong) return refuse(wrong);
+      draft.ears = ears;
+      const span = ears.h !== undefined || ears.y !== undefined ? { span: { ...(ears.h !== undefined ? { h: ears.h } : {}), ...(ears.y !== undefined ? { y: ears.y } : {}) } } : {};
+      return { ears: ears.ears, ...span, ...(ears.color ? { color: ears.color } : {}), ...(ears.positions ? { positions: copy(ears.positions) } : {}) };
+    },
+  },
+  add_kit: {
+    writes: true,
+    run(draft, a) {
+      const wrong = notRacked(draft);
+      if (wrong) return refuse(wrong);
+      if (draft.kits.some(k => k.ref === a.ref)) return refuse(`${a.ref} is listed already. A kit is listed once`);
+      draft.kits.push({ ref: a.ref, supply: a.supply, ...(a.variant ? { variant: a.variant } : {}) });
+      return { kits: copy(draft.kits) };
+    },
+  },
+  remove_kit: {
+    writes: true,
+    run(draft, a) {
+      if (!draft.kits.some(k => k.ref === a.ref)) return refuse(`${a.ref} is not listed. The kits listed are: ${draft.kits.map(k => k.ref).join(', ') || 'none'}`);
+      draft.kits = draft.kits.filter(k => k.ref !== a.ref);
+      return { kits: copy(draft.kits) };
+    },
+  },
+
+  set_cutout: {
+    writes: true,
+    run(draft, a) {
+      if (!SEGMENT.test(a.id)) return refuse(BAD_ID(a.id));
+      const cut = cutoutOf(a.id, a.x, a.y, a);
+      const at = draft.cutouts.findIndex(c => c.id === a.id);
+      if (at < 0) draft.cutouts.push(cut); else draft.cutouts[at] = cut;
+      return { cutout: copy(cut), face: 'front', box: boxOf([cut]), count: draft.cutouts.length };
+    },
+  },
+  add_cutout_row: {
+    writes: true,
+    run(draft, a) {
+      const row = Array.from({ length: a.count }, (_, i) => cutoutOf(`${a.prefix}${(a.first ?? 1) + i}`, a.x + i * a.pitch, a.y, a));
+      const bad = row.find(c => !SEGMENT.test(c.id));
+      if (bad) return refuse(BAD_ID(bad.id));
+      for (const cut of row) {
+        const at = draft.cutouts.findIndex(c => c.id === cut.id);
+        if (at < 0) draft.cutouts.push(cut); else draft.cutouts[at] = cut;
+      }
+      return { ids: row.map(c => c.id), face: 'front', box: boxOf(row), count: draft.cutouts.length };
+    },
+  },
+  move_cutouts: {
+    writes: true,
+    run(draft, a) {
+      const lost = noCutout(draft, a.ids);
+      if (lost) return refuse(lost);
+      const moved = draft.cutouts.filter(c => a.ids.includes(c.id));
+      for (const c of moved) c.at = [mm(c.at[0] + (a.dx ?? 0)), mm(c.at[1] + (a.dy ?? 0))];
+      return { ids: moved.map(c => c.id), face: 'front', box: boxOf(moved), count: draft.cutouts.length };
+    },
+  },
+  remove_cutouts: {
+    writes: true,
+    run(draft, a) {
+      const lost = noCutout(draft, a.ids);
+      if (lost) return refuse(lost);
+      const gone = draft.cutouts.filter(c => a.ids.includes(c.id)).map(c => c.id);
+      draft.cutouts = draft.cutouts.filter(c => !a.ids.includes(c.id));
+      return { ids: gone, face: 'front', count: draft.cutouts.length };
+    },
+  },
 };
+
+// ---- the cutouts ----------------------------------------------------------------
+// An id as the device schema takes one, and a millimetre to three places, so a
+// row on a pitch does not write 60.250000000000004.
+const SEGMENT = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const BAD_ID = id => `an opening's id is lower-case letters, digits and hyphens, got ${JSON.stringify(id)}`;
+const mm = v => Math.round((v + Number.EPSILON) * 1000) / 1000 || 0;
+
+const cutoutOf = (id, x, y, a) => ({ id, at: [mm(x), mm(y)], size: [a.w, a.h], shape: a.shape ?? 'rect', ...(a.rx !== undefined ? { rx: a.rx } : {}) });
+
+// The box that holds the given cutouts, in the face's millimetres.
+function boxOf(cuts) {
+  const x = Math.min(...cuts.map(c => c.at[0])), y = Math.min(...cuts.map(c => c.at[1]));
+  return { x, y, w: mm(Math.max(...cuts.map(c => c.at[0] + c.size[0])) - x), h: mm(Math.max(...cuts.map(c => c.at[1] + c.size[1])) - y) };
+}
+
+function noCutout(draft, ids) {
+  if (!ids.length || ids.some(id => typeof id !== 'string')) return '`ids` is a list of the ids of openings, and it is empty or holds something else';
+  const lost = ids.filter(id => !draft.cutouts.some(c => c.id === id));
+  return lost.length ? `there is no cutout ${lost.join(', ')}. The cutouts are: ${draft.cutouts.map(c => c.id).join(', ') || 'none yet'}` : null;
+}
+
+// ---- the ears -----------------------------------------------------------------
+// A face 480 mm wide or more already has its ears in it (ears.EAR_WIDE in the
+// library's tools, which L43 reads).
+const EAR_WIDE = 480;
+const EARS_SAID = { 'built-in': 'Ears built into the face.', separate: 'Separate ears.', behind: 'Ears folded back behind the body.', none: 'No ears.' };
+
+const notRacked = draft => (draft.panel.chassis.mount === 'rack' ? null
+  : `this device mounts as \`${draft.panel.chassis.mount}\`, and only a rack device has ears and kits. There is nothing to state: submit the stage`);
+
+// Why a statement about the ears cannot be true of this chassis, or null.
+function earsWrong(draft, ears) {
+  const wrong = notRacked(draft);
+  if (wrong) return wrong;
+  const width = draft.panel.chassis.width;
+  if (ears.ears === 'built-in' && width < EAR_WIDE) {
+    return `ears built into the face are the ends of a plate ${EAR_WIDE} mm wide or more, and this chassis is ${width} mm wide. Say \`separate\` for ears that are not part of the face`;
+  }
+  if (ears.ears === 'separate' && width >= EAR_WIDE) {
+    return `a chassis ${width} mm wide is as wide as the rack, so its ears are in the face already. Say \`built-in\`, or \`behind\` for flanges folded back behind the body`;
+  }
+  return null;
+}
+
+// `chassis.ears` as the device file writes it, or undefined when nothing is written.
+function earsValue(ears) {
+  if (ears.ears === 'none') return { none: true };
+  const out = {};
+  for (const k of ['h', 'y', 'color']) if (ears[k] !== undefined) out[k] = ears[k];
+  if (ears.ears === 'behind') out.behind = true;
+  if (ears.positions) out.positions = ears.positions;
+  if (ears.ears === 'behind' && Object.keys(out).length === 1) return 'behind';
+  return Object.keys(out).length ? out : undefined;
+}
 
 // What stops the work before anything is drawn (spec #1984, story 14).
 function stopsOf(draft) {
@@ -299,6 +435,16 @@ function uncheckedOf(draft) {
 // ---- the proposal as files ----------------------------------------------------
 const q = s => JSON.stringify(String(s));   // a JSON string is a YAML double-quoted scalar
 
+// A value on one line, as YAML flow: `{name: flush, at: 0, default: true}`.
+const BARE = /^[A-Za-z][A-Za-z0-9_./@-]*$/;
+const WORD = /^(true|false|null|yes|no|on|off|y|n)$/i;
+function flow(v) {
+  if (Array.isArray(v)) return `[${v.map(flow).join(', ')}]`;
+  if (v && typeof v === 'object') return `{${Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => `${k}: ${flow(x)}`).join(', ')}}`;
+  if (typeof v === 'string') return BARE.test(v) && !WORD.test(v) ? v : q(v);
+  return String(v);
+}
+
 // The device file. Before the panel stage it holds the device's name and
 // nothing to draw; that form is only read for a stage's output, never linted
 // and never handed out by `files()`.
@@ -320,6 +466,7 @@ function deviceYaml(device, draft) {
     '  chassis:',
     `    confidence: ${confidence}`,
     `    note: ${q(source)}`,
+    ...(draft.ears ? ['  ears:', `    note: ${q(`${EARS_SAID[draft.ears.ears]} ${draft.ears.source}`)}`] : []),
     'chassis:',
     `  width: ${chassis.width}`,
     `  height: ${chassis.height}`,
@@ -327,7 +474,18 @@ function deviceYaml(device, draft) {
   );
   if (chassis.ru !== undefined) lines.push(`  ru: ${chassis.ru}`);
   if (chassis.mount !== 'rack') lines.push(`  mount: ${chassis.mount}`);
+  const ears = draft.ears && earsValue(draft.ears);
+  if (typeof ears === 'string') lines.push(`  ears: ${ears}`);
+  else if (ears) {
+    lines.push('  ears:');
+    for (const [k, v] of Object.entries(ears)) {
+      if (k === 'positions') lines.push('    positions:', ...v.map(p => `    - ${flow(p)}`));
+      else lines.push(`    ${k}: ${flow(v)}`);
+    }
+  }
+  if (draft.kits.length) lines.push('  kits:', ...draft.kits.map(k => `  - ${flow(k)}`));
   lines.push('views:', '  front:', `    size: {w: ${chassis.width}, h: ${chassis.height}}`);
+  if (draft.cutouts.length) lines.push('    panel:', '      cutouts:', ...draft.cutouts.map(c => `      - ${flow(c)}`));
   return `${lines.join('\n')}\n`;
 }
 
@@ -361,7 +519,7 @@ function badArgs(schema, args) {
 const copy = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const KINDS = ['lint', 'facts', 'device', 'figure'];
+const KINDS = ['lint', 'facts', 'device', 'figure', 'ears'];
 
 function checkDefinitions(stages) {
   if (!stages || stages.format !== 1 || !Array.isArray(stages.stages) || !stages.stages.length) {
@@ -385,7 +543,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   const defs = stages.stages;
   const limit = stages.attempts ?? 3;
   const lists = name => s => s.tools.some(t => t.name === name);
-  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, figure: null, noFigure: null, panel: null };
+  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, figure: null, noFigure: null, panel: null, ears: null, kits: [], cutouts: [] };
   const approved = new Set();
   const actions = [];
   let review = null;     // the open stage review
@@ -491,6 +649,13 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       return stopsOf(draft).filter(s => c.device.includes(wanted[s.id])).map(s => failure(c,
         `${s.says} Tell the person, and do not go on.`));
     }
+    if (c.ears) {
+      // a file edited by hand is lint's to read; a device that is not racked has no ears to state
+      if (handed || !draft.panel || draft.panel.chassis.mount !== 'rack') return [];
+      if (!draft.ears) return [failure(c, 'Whether the ears are built into the face or separate is not stated: call set_ears.')];
+      const wrong = earsWrong(draft, draft.ears);
+      return wrong ? [failure(c, `${wrong[0].toUpperCase()}${wrong.slice(1)}.`)] : [];
+    }
     const f = draft.figure;
     const outcome = draft.noFigure ? 'none' : !f ? null : { measure: 'aligned', count: 'counted' }[figureUse(f)] ?? null;
     if (outcome && c.figure.includes(outcome)) return [];
@@ -510,7 +675,8 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     }
     const run = lint ?? (async f => (await import('./proposal.js')).lintProposal(f, lintOptions ?? {}));
     const { problems } = await run(set);
-    return [...out, ...linted.flatMap(c => problems.filter(p => c.lint.includes(p.rule)).map(p => ({
+    const fails = (c, p) => c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error');
+    return [...out, ...linted.flatMap(c => problems.filter(p => fails(c, p)).map(p => ({
       check: c.id, says: c.says, rule: p.rule, severity: p.severity, line: p.line ?? null, message: p.message, hint: p.hint ?? null,
     })))];
   }

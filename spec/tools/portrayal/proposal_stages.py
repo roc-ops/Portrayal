@@ -37,7 +37,7 @@ GUIDE = REPO / "docs" / "modelling-a-device.md"
 PARTS = ("title", "produces", "output", "instructions", "tools", "checks", "review")
 
 
-KINDS = ("lint", "facts", "device", "figure")
+KINDS = ("lint", "facts", "device", "figure", "ears")
 
 
 def _stage(raw, guide, defined):
@@ -71,6 +71,8 @@ def _stage(raw, guide, defined):
         kinds = [k for k in KINDS if c.get(k)]
         if not (c.get("id") and c.get("says") and len(kinds) == 1 and isinstance(c[kinds[0]], list)):
             raise ValueError(f"build stage {sid}: a check needs id, says and one of {', '.join(KINDS)}, got {c.get('id')!r}")
+        if "severity" in c and not (kinds == ["lint"] and c["severity"] == "error"):
+            raise ValueError(f"build stage {sid}: check {c['id']}: `severity: error` goes on a lint check, and is the only severity")
     shows = raw["review"].get("shows") if isinstance(raw["review"], dict) else None
     if not shows or any(not (s.get("id") and s.get("says")) for s in shows):
         raise ValueError(f"build stage {sid}: review needs `shows`, each with id and says")
