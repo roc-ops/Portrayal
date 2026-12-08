@@ -57,7 +57,7 @@ def test_the_silkscreen_and_components_stages_are_the_guides_sections_and_each_o
         "set_legend", "add_legend_row", "set_mark", "move_legends", "remove_legends",
         "underlay_measure", "underlay_status"]
     assert [t["name"] for t in parts["tools"]] == [
-        "check_parts", "add_candidate", "set_group", "place_component", "fill_cutouts", "move_components",
+        "check_parts", "build_component", "set_group", "place_component", "fill_cutouts", "move_components",
         "remove_components", "underlay_measure", "underlay_status"]
     assert silk["output"] == ["views.front.silkscreen"]
     assert parts["output"] == ["groups", "views.front.components"]
@@ -954,58 +954,8 @@ def test_parts_come_from_the_library_through_the_parts_check_and_are_centred_in_
     assert list(dev).index("groups") < list(dev).index("views")
 
 
-def on_candidate(rule, severity, message, path="example/osfp-xd/v1/contract.yaml"):
-    return {**problem(rule, severity, message), "box": "component", "path": path}
-
-
-@needs_node
-def test_a_shared_candidate_is_placed_with_its_contract_and_skin_and_the_person_is_to_be_told_it_may_be_redrawn(parts_answer):
-    contract, skin = (CANDIDATE_AT / "contract.yaml").read_text(), (CANDIDATE_AT / "skins" / "default.svg").read_text()
-    told = ("A shared candidate is a part the library does not hold yet, built here for this device and marked for a "
-            "maintainer. It may be redrawn after the proposal is submitted, when the shared part is written and swapped in.")
-    checked, placed, unbuilt, stranger, built, files, passed, review, replayed = parts_run([
-        call("check_parts", list=PARTS_LIST), call("place_component", id="p3", ref=CANDIDATE, x=74.5, y=12.2),
-        {"do": "submit"}, call("add_candidate", ref="example/osfp@1", contract=contract, skin=skin),
-        call("add_candidate", ref=CANDIDATE, contract=contract, skin=skin), {"do": "files"},
-        {"do": "submit"}, {"do": "review"}, {"do": "replay"}], parts_answer, lint=[CLEAN, CLEAN])
-    assert checked["result"]["say"] == told + " Tell the person this once."
-    assert placed["result"]["component"] == {"ref": CANDIDATE, "id": "p3", "at": [74.5, 12.2]}
-    assert [(f["check"], f["message"]) for f in unbuilt["failures"]] == [
-        ("components-parts-checked", "p3 places the shared candidate example/osfp-xd@1, which has no contract and skin "
-                                     "yet: hand them in with add_candidate.")]
-    assert stranger == {"ok": False, "refused":
-                        "add_candidate: example/osfp@1 is not a shared candidate of the parts check. "
-                        "Its shared candidates are: example/osfp-xd@1."}
-    assert built["result"] == {"ref": CANDIDATE, "for": "osfp-xd", "marks": ["shared candidate", "new standard needed"],
-                               "files": ["example/osfp-xd/v1/contract.yaml", "example/osfp-xd/v1/skins/default.svg"],
-                               "say": told + " Tell the person this once."}
-    # the candidate travels with the proposal, as a vendor component: a contract box and a skin box
-    assert [(f["box"], f["path"]) for f in files] == [
-        ("device", "example/sw-48/device.yaml"), ("component", "example/osfp-xd/v1/contract.yaml"),
-        ("skin", "example/osfp-xd/v1/skins/default.svg")]
-    assert files[1]["text"] == contract and files[2]["text"] == skin
-    assert passed["passed"] is True
-    # the review says it too, for the person: the page and the skill tell them once
-    assert review["notices"] == [{"id": "shared-candidate", "says": told}]
-    assert review["candidates"] == [{"ref": CANDIDATE, "for": "osfp-xd", "newStandard": True,
-                                     "marks": ["shared candidate", "new standard needed"], "built": True}]
-    # the record holds the parts answer the host gave, so it replays with no host and no library
-    assert replayed["files"] == files and replayed["stage"]["id"] == "components" and replayed["stage"]["state"] == "review"
-
-
-@needs_node
-def test_an_opening_backed_by_no_standard_is_allowed_on_a_part_marked_new_standard_needed_and_on_no_other(parts_answer):
-    contract, skin = (CANDIDATE_AT / "contract.yaml").read_text(), (CANDIDATE_AT / "skins" / "default.svg").read_text()
-    l26 = "1 of 1 element(s) declaring class: cutout (opening) are backed by nothing"
-    marked, other = parts_run([
-        call("check_parts", list=PARTS_LIST), call("place_component", id="p3", ref=CANDIDATE, x=74.5, y=12.2),
-        call("add_candidate", ref=CANDIDATE, contract=contract, skin=skin), {"do": "submit"},
-        {"do": "verdict", "notes": "look again"}, {"do": "submit"}], parts_answer,
-        lint=[[on_candidate("L26", "warning", l26)],
-              [on_candidate("L26", "warning", l26), on_candidate("L26", "warning", l26, "example/psu-9/v1/contract.yaml")]])[3::2]
-    # lint reads files and cannot see the mark; the stage's check can, and excuses that part alone
-    assert marked["passed"] is True and marked["failures"] == []
-    assert [(f["check"], f["rule"], f["severity"]) for f in other["failures"]] == [("components-backed", "L26", "warning")]
+# A part the library lacks, a shared candidate among them, is built in a side
+# run: spec/tests/test_proposal_side_run.py (#1997).
 
 
 @needs_node

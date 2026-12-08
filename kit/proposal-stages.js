@@ -159,6 +159,7 @@
 // a changed output of an approved one.
 import { asFolder, besidePage, once, readJson } from './proposal-load.js';
 import { createUnderlay } from './proposal-underlay.js';
+import { newPart, partFiles, partPaths, partSize, partTools } from './proposal-part.js';
 
 const NAME = /^[a-z0-9][a-z0-9.-]*$/;
 
@@ -455,27 +456,17 @@ const TOOLS = {
       const answer = await ask('parts', { list: a.list });
       if (!answer || answer.format !== 2 || !Array.isArray(answer.lines)) return refuse('the parts check did not give a parts answer of format 2');
       draft.parts = copy(answer);
-      // a candidate whose line is gone from the list does not come with the proposal any more
-      const still = new Set(candidatesOf(draft).map(c => c.ref));
-      for (const ref of Object.keys(draft.candidates)) if (!still.has(ref)) delete draft.candidates[ref];
+      // a part whose line is gone from the list does not come with the proposal any more
+      const still = new Set(lackingOf(draft).map(c => c.ref));
+      for (const ref of Object.keys(draft.runs)) if (!still.has(ref)) delete draft.runs[ref];
       const say = candidatesOf(draft).length ? { say: `${CANDIDATE_SAYS} Tell the person this once.` } : {};
       return { ...copy(answer), ...say };
     },
   },
-  add_candidate: {
-    writes: true,
-    run(draft, a) {
-      const c = candidatesOf(draft).find(x => x.ref === a.ref);
-      if (!c) {
-        const are = candidatesOf(draft).map(x => x.ref).join(', ');
-        return refuse(`${a.ref} is not a shared candidate of the parts check. ${draft.parts
-          ? `Its shared candidates are: ${are || 'none'}` : 'Run check_parts first'}`);
-      }
-      draft.candidates[a.ref] = { contract: a.contract, skin: a.skin };
-      return { ref: c.ref, for: c.for, marks: copy(c.marks), files: candidateFiles(a.ref, draft.candidates[a.ref]).map(f => f.path),
-        say: `${CANDIDATE_SAYS} Tell the person this once.` };
-    },
-  },
+  // the two tools that open and leave a side run change which stage is open, so
+  // the build runs them itself (`control` in make)
+  build_component: { control: true },
+  drop_component: { control: true },
   set_group: {
     writes: true,
     run(draft, a) {
@@ -493,7 +484,8 @@ const TOOLS = {
       const wrong = notPlaceable(draft, a) ?? (a.for === undefined ? null : badOwner(a.for));
       if (wrong) return refuse(wrong);
       if ((a.x === undefined) !== (a.y === undefined)) return refuse('give both `x` and `y`, or neither to centre the part in its opening');
-      const known = ask.can('component') ? await ask('component', { ref: a.ref }) : null;
+      // a part built here is sized by its own body; a library part by the host
+      const known = builtSize(draft, a.ref) ?? (ask.can('component') ? await ask('component', { ref: a.ref }) : null);
       let at;
       if (a.x !== undefined) at = [mm(a.x), mm(a.y)];
       else {
@@ -514,7 +506,7 @@ const TOOLS = {
       const lost = noCutout(draft, a.ids);
       const wrong = lost ?? notPlaceable(draft, a);
       if (wrong) return refuse(wrong);
-      const known = await ask('component', { ref: a.ref });
+      const known = builtSize(draft, a.ref) ?? await ask('component', { ref: a.ref });
       if (!known?.size) return refuse(`the size of ${a.ref} is not known here, so it cannot be centred. Place each one with place_component and its \`x\` and \`y\``);
       const parts = a.ids.map((id, i) => placementOf({ ...a, id }, centred(draft.cutouts.find(c => c.id === id), known, a.rotate),
         a.group ? (a.first ?? 1) + i : undefined));
@@ -657,13 +649,18 @@ function partBox(draft, parts) {
   return boxes.length ? { box: around(boxes) } : {};
 }
 
-// A candidate's two files, where they would sit in the library.
-function candidateFiles(ref, boxes) {
-  const [, ns, name, major] = /^([^/]+)\/([^@]+)@(\d+)$/.exec(ref);
-  const folder = `${ns}/${name}/v${major}`;
-  return [{ box: 'component', path: `${folder}/contract.yaml`, text: boxes.contract },
-    { box: 'skin', path: `${folder}/skins/default.svg`, text: boxes.skin }];
+// THE PARTS THE LIBRARY LACKS (#1997): the lines the parts check answered as a
+// new vendor component or as a shared candidate. Each is built in a side run.
+function lackingOf(draft) {
+  const seen = new Set();
+  return (draft.parts?.lines ?? []).filter(l => l.ref && (l.group === 'new-vendor-component' || l.group === 'shared-candidate')
+    && !seen.has(l.ref) && seen.add(l.ref)).map(l => ({ ref: l.ref, group: l.group,
+    for: l.group === 'shared-candidate' ? draft.parts.sharedCandidates?.find(c => c.ref === l.ref)?.for ?? l.candidateFor ?? null : null,
+    marks: copy(l.marks ?? []) }));
 }
+
+// The size of a part this build has built, as a host answers for a library part.
+const builtSize = (draft, ref) => (draft.runs[ref]?.done ? partSize(draft.runs[ref].part) : null);
 
 // ---- the cutouts ----------------------------------------------------------------
 // An id as the device schema takes one, and a millimetre to three places, so a
@@ -841,13 +838,22 @@ function badArgs(schema, args) {
 const copy = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const KINDS = ['lint', 'facts', 'device', 'figure', 'ears', 'cutouts', 'legends', 'parts'];
+const KINDS = ['lint', 'facts', 'device', 'figure', 'ears', 'cutouts', 'legends', 'parts', 'part'];
+
+Object.assign(TOOLS, partTools({ refuse, copy, mm, SEGMENT, put, noneOf, around, inkBox }));
 
 function checkDefinitions(stages) {
   if (!stages || stages.format !== 1 || !Array.isArray(stages.stages) || !stages.stages.length) {
     throw new TypeError('createStagedBuild: stages must be the build\'s proposal/stages.json (format 1)');
   }
-  for (const s of stages.stages) {
+  const sides = stages['side-runs'] ?? [];
+  for (const r of sides) {
+    if (!r.id || !Array.isArray(r.stages) || !r.stages.length) throw new TypeError(`createStagedBuild: side run ${r.id ?? '?'} has no stages`);
+    if (!TOOLS[r.opens]?.control || !stages.stages.some(s => s.tools.some(t => t.name === r.opens))) {
+      throw new TypeError(`createStagedBuild: side run ${r.id} is opened by ${r.opens}, which no stage of the device offers`);
+    }
+  }
+  for (const s of [...stages.stages, ...sides.flatMap(r => r.stages)]) {
     for (const part of ['id', 'title', 'produces', 'instructions', 'tools', 'checks', 'review']) {
       if (!s[part] || (Array.isArray(s[part]) && !s[part].length)) throw new TypeError(`createStagedBuild: stage ${s.id ?? '?'} has no ${part}`);
     }
@@ -863,29 +869,47 @@ function checkDefinitions(stages) {
 function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   checkDefinitions(stages);
   const defs = stages.stages;
+  const sides = stages['side-runs'] ?? [];
   const limit = stages.attempts ?? 3;
   const lists = name => s => s.tools.some(t => t.name === name);
+  // `runs` is the side runs, by the ref of the part each builds: {part, def,
+  // approved, pinned, attempts, done}. `side` is the ref of the one that is open.
   const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, figure: null, noFigure: null, panel: null, ears: null, kits: [], cutouts: [], noCutouts: null,
-    legends: [], groups: {}, parts: null, candidates: {}, placements: [], sizes: {} };
-  const approved = new Set();
+    legends: [], groups: {}, parts: null, runs: {}, placements: [], sizes: {} };
+  // THE DEVICE'S STAGES AND A SIDE RUN'S ARE ONE KIND OF THING: a list of
+  // stages, which of them are approved, and what each approval pinned. `scope`
+  // is the list the work is in now, the open side run's or the device's.
+  const main = { defs, approved: new Set(), pinned: new Map(), attempts: 0 };
+  const approved = main.approved, pinned = main.pinned;
+  let side = null;
+  const scope = () => (side ? draft.runs[side] : main);
   const actions = [];
   let review = null;     // the open stage review
-  let attempts = 0;      // failed submissions of the open stage since it last opened
-  const pinned = new Map();   // an approved stage's output, as its review showed it
-  let handed = null;     // the files of the last hand edit, until a tool writes the file again
+  let handed = null;     // the files edited by hand: the device, a part's contract or skin
 
-  const open = () => defs.find(s => !approved.has(s.id)) ?? null;
+  const open = () => { const sc = scope(); return sc.defs.find(s => !sc.approved.has(s.id)) ?? null; };
   const named = s => `the ${s.id} stage`;
   const Named = s => `${named(s)[0].toUpperCase()}${named(s).slice(1)}`;
   const path = () => `${draft.device.vendor}/${draft.device.name}/device.yaml`;
+  // an action made while a side run is open says which part it was made on
+  const log = a => { actions.push(side ? { ...a, part: side } : a); return actions.at(-1); };
+  const key = f => `${f.box} ${f.path}`;
+  const handedDevice = () => !!handed?.some(f => f.box === 'device');
+  const toolDevice = () => ({ box: 'device', path: path(), text: deviceYaml(draft.device, draft) });
 
+  // The proposal: the device, and the contract and skin of each part built
+  // here. A file edited by hand stands in place of the one the tools write.
   function files() {
-    if (handed) return copy(handed);
-    if (!draft.panel) return [];
-    return [{ box: 'device', path: path(), text: deviceYaml(draft.device, draft) }, ...ownParts()];
+    const hand = handed ? copy(handed) : [];
+    const base = [...(handedDevice() ? hand.filter(f => f.box === 'device') : draft.panel ? [toolDevice()] : []), ...hand.filter(f => f.box !== 'device')];
+    if (!base.length) return [];
+    const has = new Set(base.map(key));
+    return [...base, ...ownParts().filter(f => !has.has(key(f)))];
   }
-  // the shared candidates that come with the proposal, each a contract and a skin
-  const ownParts = () => Object.keys(draft.candidates).sort().flatMap(ref => candidateFiles(ref, draft.candidates[ref]));
+  // the parts built here that come with the proposal, each a contract and a skin
+  const ownParts = () => Object.keys(draft.runs).sort().flatMap(ref => partFiles(draft.runs[ref].part, { flow, q }));
+  const pathsOf = ref => { const at = partPaths(ref); return [at.contract, at.skin]; };
+  const handedPart = ref => handed?.find(f => f.box !== 'device' && pathsOf(ref).includes(f.path)) ?? null;
   // The files a stage's output is read from: the proposal, or before anything
   // is drawn the device file with only its name in it.
   function stated() {
@@ -909,20 +933,71 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     };
   }
 
-  // The shared candidates of the parts answer, and whether each has its files.
-  const candidates = () => candidatesOf(draft).map(c => ({ ...c, built: !!draft.candidates[c.ref] }));
+  // The shared candidates of the parts answer, and whether each is built.
+  const candidates = () => candidatesOf(draft).map(c => ({ ...c, built: !!draft.runs[c.ref]?.done }));
+
+  // ---- the side runs (#1997) ------------------------------------------------------
+  const hostOf = def => defs.find(s => s.id === def.stage) ?? defs.find(lists(def.opens));
+  const stateIn = (sc, s, now) => (sc.approved.has(s.id) ? 'approved' : s !== now ? 'waiting' : review ? 'review' : 'open');
+  function runs() {
+    return Object.values(draft.runs).map(r => {
+      const now = r.part.ref === side ? open() : null;
+      return { part: r.part.ref, run: r.def.id, group: r.part.group, for: r.part.for, marks: copy(r.part.marks),
+        state: r.done ? 'built' : r.part.ref === side ? 'open' : 'left', files: pathsOf(r.part.ref),
+        stages: r.defs.map(s => ({ id: s.id, title: s.title, state: stateIn(r, s, now) })) };
+    });
+  }
+
+  // The tools that open and leave a side run. They change which stage is
+  // open, which no tool of a stage can, so they are the build's own.
+  const control = {
+    build_component(a) {
+      if (!REF.test(a.ref)) return refuse(`\`ref\` is namespace/name@major, as the parts check writes it, got ${JSON.stringify(a.ref)}`);
+      if (!draft.parts) return refuse('the parts check has not run. Call check_parts with the parts list of this face first');
+      const line = lackingOf(draft).find(l => l.ref === a.ref);
+      if (!line) {
+        return refuse(`the parts check did not answer ${a.ref} as a part the library lacks. The parts it answered so are: ${lackingOf(draft).map(l => l.ref).join(', ') || 'none'}`);
+      }
+      const def = sides.find(r => r.opens === 'build_component');
+      const run = draft.runs[a.ref] ??= { part: newPart({ ...line, profile: draft.device.profile }), def, defs: def.stages, approved: new Set(), pinned: new Map(), attempts: 0, done: false };
+      if (run.done) return refuse(`${a.ref} is built, and its stages are approved. Place it with place_component. Only the person reopens a stage of a part`);
+      Object.assign(run.part, { group: line.group, for: line.for, marks: line.marks });
+      side = a.ref;
+      const candidate = line.group === 'shared-candidate';
+      return { part: a.ref, group: line.group, ...(candidate ? { for: line.for, marks: copy(line.marks) } : {}), run: def.id, stage: open().id, files: pathsOf(a.ref),
+        say: `The side run for ${a.ref} is open, at ${named(open())}. ${Named(hostOf(def))} waits until the part's last stage is approved.${candidate ? ` ${CANDIDATE_SAYS} Tell the person this once.` : ''}` };
+    },
+    drop_component(a) {
+      const ref = side;
+      const def = draft.runs[ref].def;
+      delete draft.runs[ref];
+      if (handed) handed = handed.filter(f => f.box === 'device' || !pathsOf(ref).includes(f.path));
+      if (handed && !handed.length) handed = null;
+      side = null;
+      return { dropped: ref, reason: a.reason, stage: open()?.id ?? null,
+        say: `Nothing of ${ref} stays in the proposal, and ${named(hostOf(def))} is open again. A part placed under that ref has to be removed, or built after all.` };
+    },
+  };
 
   function refusal(name, args) {
     const now = open();
-    const holders = defs.filter(lists(name));
+    const sc = scope();
+    const holders = [...defs, ...sides.flatMap(r => r.stages)].filter(lists(name));
     if (!holders.length) {
       return now
         ? `There is no tool named ${name}. The open stage is ${named(now)}; its tools are: ${now.tools.map(t => t.name).join(', ')}.`
         : `There is no tool named ${name}, and every stage is approved.`;
     }
-    if (!now || !holders.includes(now)) {
-      const later = holders.find(s => !approved.has(s.id));
-      if (!later) return `${name} belongs to ${named(holders.at(-1))}, which is approved and protected, so it cannot be changed.`;
+    const mine = holders.filter(s => sc.defs.includes(s));
+    if (!mine.length) {
+      // a tool of the device while a part is built, or a tool of a side run while none is open
+      if (side) return `${name} belongs to ${named(holders.at(-1))}, which waits while the part ${side} is built. It opens again once the part's stages are approved.`;
+      const def = sides.find(r => r.stages.includes(holders[0]));
+      return `${name} belongs to ${named(holders[0])} of a side run, which builds a part the library lacks. Start one with ${def.opens}, in ${named(hostOf(def))}.`;
+    }
+    if (!now || !mine.includes(now)) {
+      const later = mine.find(s => !sc.approved.has(s.id));
+      if (!later) return `${name} belongs to ${named(mine.at(-1))}, which is approved and protected, so it cannot be changed.`;
       return `${name} belongs to ${named(later)}, which is not open yet. It opens once ${named(now)} is approved.`;
     }
     if (review) return `${Named(now)} is waiting for its stage review. Wait for the verdict before changing it.`;
@@ -935,14 +1010,18 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   // record being replayed: then nobody is asked again.
   async function call(name, args = {}, asked) {
     name = String(name);
-    const action = { stage: open()?.id ?? null, type: 'call', tool: name, args: copy(args) ?? null };
+    const action = { stage: open()?.id ?? null, type: 'call', tool: name, args: copy(args) ?? null, ...(side ? { part: side } : {}) };
     let refused = refusal(name, args);
     // A HAND EDIT IS NEVER DROPPED. A tool that writes the device file writes
     // the whole of it from the tools' own draft, which knows nothing of an
     // edit made in the file. So after one, such a tool is refused, and the
-    // change is made where the edit was: in the file.
-    if (!refused && handed && TOOLS[name].writes) {
+    // change is made where the edit was: in the file. The same holds for a
+    // part's contract and skin, and the tools that write them.
+    if (!refused && handedDevice() && TOOLS[name].writes) {
       refused = `${name}: device.yaml was edited by hand, and this tool would write the whole file again from the tools' own figures and lose that edit. Make this change in the file, and submit the file.`;
+    }
+    if (!refused && TOOLS[name].part && handedPart(side)) {
+      refused = `${name}: ${handedPart(side).path} was edited by hand, and this tool would write the part's files again from the tools' own figures and lose that edit. Make this change in the file, and submit the file.`;
     }
     let result;
     if (!refused) {
@@ -955,7 +1034,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       };
       ask.can = what => !!asked || typeof host[what] === 'function';
       try {
-        result = await tool.run(draft, args, ask);
+        result = tool.control ? await control[name](args) : await tool.run(draft, args, ask, side ? draft.runs[side].part : null);
         if (result?.[REFUSED]) refused = `${name}: ${result[REFUSED]}.`;
       } catch (e) {
         refused = `${name}: ${String(e?.message ?? e).replace(/\.$/, '')}.`;
@@ -986,7 +1065,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     }
     if (c.ears) {
       // a file edited by hand is lint's to read; a device that is not racked has no ears to state
-      if (handed || !draft.panel || draft.panel.chassis.mount !== 'rack') return [];
+      if (handedDevice() || !draft.panel || draft.panel.chassis.mount !== 'rack') return [];
       if (!draft.ears) return [failure(c, 'Whether the ears are built into the face or separate is not stated: call set_ears.')];
       const wrong = earsWrong(draft, draft.ears);
       return wrong ? [failure(c, `${wrong[0].toUpperCase()}${wrong.slice(1)}.`)] : [];
@@ -995,34 +1074,49 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       // A FACE LEFT EMPTY IS NOT A FACE WITH NO OPENING. With nothing built the
       // stage used to pass, and only the review's count showed it. A face that
       // really has none says so, with its reason; a hand-edited file is lint's to read.
-      if (handed || draft.cutouts.length || draft.noCutouts) return [];
+      if (handedDevice() || draft.cutouts.length || draft.noCutouts) return [];
       return [failure(c, 'The front face has no opening yet. Add each one with set_cutout or add_cutout_row, or, for a face with no opening in its metal, say so with no_cutouts and the reason.')];
     }
     if (c.legends) {
       // every legend belongs to an opening of this face, or to the whole unit; a file edited by hand is lint's to read
-      if (handed) return [];
+      if (handedDevice()) return [];
       const there = new Set(['chassis', ...draft.cutouts.map(x => x.id), ...draft.placements.map(x => x.id)]);
       return draft.legends.flatMap(l => owners(l.for).filter(o => !there.has(o)).map(o => failure(c,
         `${l.text !== undefined ? 'Legend' : 'Mark'} ${l.id} is for ${o}, and the front face has no opening of that name. Its openings are: ${draft.cutouts.map(x => x.id).join(', ') || 'none'}.`)));
     }
     if (c.parts) {
-      if (handed) return [];
+      if (handedDevice()) return [];
       const out = [];
       if (draft.placements.length && !draft.parts) out.push(failure(c, 'The parts check has not run: call check_parts with the parts list of this face.'));
       const ok = answered(draft);
-      const built = new Set(Object.keys(draft.candidates));
-      const candidates = new Set(candidatesOf(draft).map(x => x.ref));
-      const vendor = new Set((draft.parts?.lines ?? []).filter(l => l.group === 'new-vendor-component').map(l => l.ref));
+      // a part the library lacks is built in its side run before it is placed
+      const lacking = new Map(lackingOf(draft).map(l => [l.ref, l]));
       const said = new Set();
       for (const x of draft.parts ? draft.placements : []) {
         if (said.has(x.ref)) continue;
+        const run = draft.runs[x.ref];
+        const what = lacking.get(x.ref)?.group === 'shared-candidate' ? 'the shared candidate' : 'the new vendor component';
         if (!ok.has(x.ref)) out.push(failure(c, `${x.id} places ${x.ref}, which the parts check did not answer. Add its line to the parts list and call check_parts again.`));
-        else if (candidates.has(x.ref) && !built.has(x.ref)) out.push(failure(c, `${x.id} places the shared candidate ${x.ref}, which has no contract and skin yet: hand them in with add_candidate.`));
-        else if (vendor.has(x.ref)) out.push(failure(c, `${x.id} places ${x.ref}, a new vendor component. It is built in a side run of its own, which this build does not have yet.`));
+        else if (lacking.has(x.ref) && !run) out.push(failure(c, `${x.id} places ${what} ${x.ref}, which is not built yet: build it in its side run, which build_component starts.`));
+        else if (lacking.has(x.ref) && !run.done) out.push(failure(c, `${x.id} places ${what} ${x.ref}, whose side run is not finished: go back into it with build_component.`));
         else continue;
         said.add(x.ref);
       }
       return out;
+    }
+    if (c.part) {
+      // the part the open side run builds; a file of it edited by hand is lint's to read
+      const part = draft.runs[side]?.part;
+      if (!part) return [];
+      const at = partPaths(part.ref);
+      const hand = p => !!handed?.some(f => f.path === p);
+      if (c.part.includes('stated') && !part.body && !hand(at.contract)) {
+        return [failure(c, `The part ${part.ref} has no body yet: state its class, its size and the source of the size with set_part_body.`)];
+      }
+      if (c.part.includes('drawn') && !part.shapes.length && !part.texts.length && !part.plain && !hand(at.skin)) {
+        return [failure(c, `Nothing is drawn on the face of ${part.ref} yet. Draw it with draw_part_shape and print_part_text, or, for a face that is a plain plate, say so with plain_part_face and the reason.`)];
+      }
+      return [];
     }
     const f = draft.figure;
     const outcome = draft.noFigure ? 'none' : !f ? null : { measure: 'aligned', count: 'counted' }[figureUse(f)] ?? null;
@@ -1040,20 +1134,24 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     return () => (asked ??= run(files()));
   }
 
+  const libraryPath = p => String(p.path ?? '').replace(/^components\//, '');
+
   async function failuresOf(stage, asked = linting()) {
     const out = stage.checks.filter(c => !c.lint).flatMap(held);
     const linted = stage.checks.filter(c => c.lint);
     if (!linted.length) return out;
-    if (!files().length) {
-      return [...out, ...linted.map(c => failure(c,
+    // a stage of a side run reads only the files of the part it builds
+    const own = scope().defs.includes(stage) && side ? new Set(pathsOf(side)) : null;
+    if (own ? !files().some(f => own.has(f.path)) : !files().length) {
+      return own ? out : [...out, ...linted.map(c => failure(c,
         `Nothing has been built in ${named(stage)} yet. Its tools are: ${stage.tools.map(t => t.name).join(', ')}.`))];
     }
     const { problems } = await asked();
     // a finding the check is excused for: one on the files of a part the parts check marked
-    const marked = new Set(candidatesOf(draft).filter(x => x.newStandard && draft.candidates[x.ref])
-      .flatMap(x => candidateFiles(x.ref, draft.candidates[x.ref]).map(f => f.path)));
-    const excused = (c, p) => c.unless === 'new-standard-needed' && marked.has(String(p.path ?? '').replace(/^components\//, ''));
-    const fails = (c, p) => c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error') && !excused(c, p);
+    const marked = new Set(candidatesOf(draft).filter(x => x.newStandard).flatMap(x => pathsOf(x.ref)));
+    const excused = (c, p) => c.unless === 'new-standard-needed' && marked.has(libraryPath(p));
+    const fails = (c, p) => c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error') && !excused(c, p)
+      && (!own || own.has(libraryPath(p)));
     return [...out, ...linted.flatMap(c => problems.filter(p => fails(c, p)).map(p => ({
       check: c.id, says: c.says, rule: p.rule, severity: p.severity, line: p.line ?? null, message: p.message, hint: p.hint ?? null,
     })))];
@@ -1065,26 +1163,29 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   // `later` is what the approved stages after this one answered when their
   // checks were run again on the same files: [{stage, passed, failures}].
   function settle(stage, failures, output, later) {
+    const sc = scope();
     const passed = failures.length === 0;
-    if (!passed) attempts += 1;
-    if (passed || attempts >= limit) {
-      review = { stage: stage.id, passed, failures: copy(failures), shows: copy(stage.review.shows), attempts };
+    if (!passed) sc.attempts += 1;
+    if (passed || sc.attempts >= limit) {
+      review = { stage: stage.id, passed, failures: copy(failures), shows: copy(stage.review.shows), attempts: sc.attempts };
+      // a review of a side run's stage says which part it is of
+      if (side) Object.assign(review, { part: side, run: sc.def.id });
       if (passed && output !== undefined) review.output = copy(output);
       // what the person chooses by approving: told in the review of the stage that names the device
       const notices = stage.tools.some(t => t.name === 'set_device') ? noticesOf(draft) : [];
       if (notices.length) review.notices = notices;
       // the stage that places the parts lists the shared candidates, and says once what one is
-      if (stage.tools.some(t => t.name === 'add_candidate') && candidates().length) {
+      if (stage.tools.some(t => t.name === 'build_component') && candidates().length) {
         review.candidates = candidates();
         review.notices = [...(review.notices ?? []), { id: 'shared-candidate', says: CANDIDATE_SAYS }];
       }
       if (passed && later?.length) review.later = copy(later);
     }
-    actions.push({ stage: stage.id, type: 'submit', passed, failures: copy(failures), review: !!review });
-    if (review?.output !== undefined) actions.at(-1).output = copy(review.output);
-    if (review?.later) actions.at(-1).later = copy(review.later);
+    const action = log({ stage: stage.id, type: 'submit', passed, failures: copy(failures), review: !!review });
+    if (review?.output !== undefined) action.output = copy(review.output);
+    if (review?.later) action.later = copy(review.later);
     const out = { ok: true, passed, failures: copy(failures), review: copy(review) };
-    if (!review) out.attemptsLeft = limit - attempts;
+    if (!review) out.attemptsLeft = limit - sc.attempts;
     return out;
   }
 
@@ -1109,12 +1210,45 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     return null;
   }
 
+  // A file handed in exactly as the tools wrote it is no edit, and the tools
+  // go on writing it. One that differs is kept, and stays the hand's from then
+  // on: the tools' own figures no longer describe it.
   function adopt(set) {
-    const given = set.map(f => ({ box: f.box, path: f.path.replace(/^devices\//, ''), text: f.text }));
-    actions.push({ stage: open().id, type: 'edit', files: copy(given) });
-    // the file exactly as the tools wrote it is no edit, and the tools go on writing it
-    const own = !handed && draft.panel && same(given, files());
-    if (!own) handed = given;
+    const given = set.map(f => ({ box: f.box, path: f.path.replace(/^(devices|components)\//, ''), text: f.text }));
+    log({ stage: open().id, type: 'edit', files: copy(given) });
+    const tools = new Map(ownParts().map(f => [key(f), f.text]));
+    const was = new Set((handed ?? []).map(key));
+    const kept = given.filter(f => was.has(key(f)) || (f.box === 'device'
+      ? !draft.panel || f.text !== toolDevice().text : tools.get(key(f)) !== f.text));
+    handed = kept.length ? kept : null;
+  }
+
+  // THE FILES A STAGE OF A SIDE RUN OWNS, as the proposal holds them now: what
+  // its approval pins. The kit writes these files itself, so it reads them
+  // with no help from the caller.
+  function partOutput(ref, stage, set = files()) {
+    const { folder } = partPaths(ref);
+    return Object.fromEntries(stage.output.map(name => [name, set.find(f => f.path === `${folder}/${name}`)?.text ?? null]));
+  }
+  // An approved stage of a part whose file changed without the stage being
+  // reopened. The stages after the open one in the open run are left out:
+  // they are checked again by the submission itself.
+  function partChanges(set) {
+    const failures = [];
+    for (const r of Object.values(draft.runs)) {
+      const ref = r.part.ref;
+      const now = ref === side ? r.defs.indexOf(open()) : r.defs.length;
+      for (const stage of r.defs.slice(0, now < 0 ? r.defs.length : now).filter(s => r.approved.has(s.id) && r.pinned.has(s.id))) {
+        const was = r.pinned.get(stage.id), is = partOutput(ref, stage, set);
+        for (const name of Object.keys(was)) {
+          if (was[name] !== is[name]) {
+            failures.push({ check: 'approved-output', says: APPROVED_SAYS, stage: stage.id, part: ref, rule: null, severity: 'error', line: null,
+              message: `${Named(stage)} of ${ref} is approved and its ${name} changed. The person reopens ${named(stage)} of the part to change it.`, hint: null });
+          }
+        }
+      }
+    }
+    return failures;
   }
 
   async function submit({ files: set } = {}) {
@@ -1122,17 +1256,21 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     if (refused) return { ok: false, refused };
     if (set !== undefined) adopt(set);
     const now = open();
+    const sc = scope();
     const asked = linting();
     const failures = await failuresOf(now, asked);
     // a stage is not submitted over a changed output of an approved one
     if (outputs && approved.size) failures.push(...(await check()).failures);
-    const output = outputs && !failures.length ? (await outputs(stated()))[now.id] ?? null : undefined;
+    else failures.push(...partChanges(files()));
+    const output = failures.length ? undefined
+      : side ? partOutput(side, now)
+        : outputs ? (await outputs(stated()))[now.id] ?? null : undefined;
     // A STAGE THAT WAS REOPENED HAS APPROVED STAGES AFTER IT. They are kept, and
     // their checks are run again on what this stage now leaves them. The review
     // shows the answers, and an approval sends back only the ones that fail.
     const later = [];
     if (!failures.length) {
-      for (const s of defs.slice(defs.indexOf(now) + 1).filter(x => approved.has(x.id))) {
+      for (const s of sc.defs.slice(sc.defs.indexOf(now) + 1).filter(x => sc.approved.has(x.id))) {
         const found = await failuresOf(s, asked);
         later.push({ stage: s.id, passed: !found.length, failures: found });
       }
@@ -1168,32 +1306,46 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         }
       }
     }
+    // and the files of each part built here, against what its stages' reviews showed
+    failures.push(...partChanges(set ? set.map(f => ({ ...f, path: f.path.replace(/^(devices|components)\//, '') })) : files()));
     return { ok: true, passed: !failures.length, failures, approved: defs.filter(s => approved.has(s.id)).map(s => s.id) };
   }
 
   function verdict({ approved: yes, notes } = {}) {
     if (!review) return { ok: false, refused: 'No stage review is open, so there is nothing to give a verdict on.' };
-    const stage = defs.find(s => s.id === review.stage);
+    const sc = scope();
+    const stage = sc.defs.find(s => s.id === review.stage);
     if (yes === true) {
       if (!review.passed) {
         return { ok: false, refused: `${Named(stage)} cannot be approved while its checks fail. Say what to change instead.` };
       }
-      approved.add(stage.id);
-      if (review.output !== undefined) pinned.set(stage.id, review.output);
+      sc.approved.add(stage.id);
+      if (review.output !== undefined) sc.pinned.set(stage.id, review.output);
       // a later stage whose checks now fail comes back to review; the rest stay approved
       const returned = (review.later ?? []).filter(l => !l.passed).map(l => l.stage);
-      for (const id of returned) { approved.delete(id); pinned.delete(id); }
+      for (const id of returned) { sc.approved.delete(id); sc.pinned.delete(id); }
+      // a stage of a part that was kept is pinned again, to what this approval leaves it
+      if (side) for (const s of sc.defs.filter(x => x !== stage && sc.approved.has(x.id))) sc.pinned.set(s.id, partOutput(side, s));
       review = null;
-      attempts = 0;
-      actions.push({ stage: stage.id, type: 'verdict', approved: true, ...(returned.length ? { returned } : {}) });
-      return { ok: true, approved: true, next: open()?.id ?? null, ...(returned.length ? { returned } : {}) };
+      sc.attempts = 0;
+      const action = log({ stage: stage.id, type: 'verdict', approved: true, ...(returned.length ? { returned } : {}) });
+      // THE LAST STAGE OF A SIDE RUN: the part is built, and the work is back in
+      // the stage that opened the run
+      let built = null;
+      if (side && !open()) {
+        sc.done = true;
+        built = { part: side, run: sc.def.id };
+        action.built = side;
+        side = null;
+      }
+      return { ok: true, approved: true, next: open()?.id ?? null, ...(returned.length ? { returned } : {}), ...(built ? { built } : {}) };
     }
     if (typeof notes !== 'string' || !notes.trim()) {
       return { ok: false, refused: 'A verdict is an approval or notes that say what is wrong.' };
     }
     review = null;
-    attempts = 0;
-    actions.push({ stage: stage.id, type: 'verdict', approved: false, notes });
+    sc.attempts = 0;
+    log({ stage: stage.id, type: 'verdict', approved: false, notes });
     return { ok: true, approved: false, notes, stage: stage.id };
   }
 
@@ -1202,19 +1354,50 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   // output is no longer pinned. A review that was waiting on a later stage is
   // closed, and that stage is submitted again in its turn. The stages after it
   // that were approved stay approved.
-  function reopen(id) {
-    const stage = defs.find(s => s.id === String(id));
+  // A STAGE OF A PART is reopened by its id and the part's ref. That goes back
+  // into the part's side run, so the stage that opens the run has to be the
+  // open one. Reopening a stage of the device while a part is being built
+  // leaves the run as it stands, and build_component goes back into it.
+  function reopen(id, { part } = {}) {
+    const all = [...defs, ...sides.flatMap(r => r.stages)];
+    const stage = all.find(s => s.id === String(id));
     if (!stage) return { ok: false, refused: `There is no stage named ${id}. The stages are: ${defs.map(s => s.id).join(', ')}.` };
-    if (!approved.has(stage.id)) return { ok: false, refused: `${Named(stage)} is not approved, so there is nothing to reopen.` };
     const at = open()?.id ?? null;
     const closed = review?.stage ?? null;
-    approved.delete(stage.id);
-    pinned.delete(stage.id);
+    if (defs.includes(stage)) {
+      if (!approved.has(stage.id)) return { ok: false, refused: `${Named(stage)} is not approved, so there is nothing to reopen.` };
+      const left = side;
+      log({ stage: at, type: 'reopen', reopened: stage.id });
+      approved.delete(stage.id);
+      pinned.delete(stage.id);
+      review = null;
+      main.attempts = 0;
+      side = null;
+      const kept = defs.slice(defs.indexOf(stage) + 1).filter(s => approved.has(s.id)).map(s => s.id);
+      return { ok: true, reopened: stage.id, closed, kept, ...(left ? { left } : {}) };
+    }
+    const having = Object.values(draft.runs).filter(r => r.defs.includes(stage) && r.approved.has(stage.id)).map(r => r.part.ref);
+    const ref = part ?? (having.includes(side) ? side : having.length === 1 ? having[0] : null);
+    const run = ref ? draft.runs[ref] : null;
+    if (!run || !run.approved.has(stage.id)) {
+      return { ok: false, refused: part || !having.length
+        ? `${Named(stage)} of ${part ?? 'a part'} is not approved, so there is nothing to reopen.`
+        : `${Named(stage)} is approved for more than one part. Say which: ${having.join(', ')}.` };
+    }
+    const hostStage = hostOf(run.def);
+    if (side !== ref && (side || defs.find(s => !approved.has(s.id)) !== hostStage)) {
+      return { ok: false, refused: side ? `The part ${side} is being built. Finish or drop it before a stage of ${ref} is reopened.`
+        : `A part is changed while ${named(hostStage)} is open, and it is not. Reopen ${named(hostStage)} first.` };
+    }
+    actions.push({ stage: at, type: 'reopen', reopened: stage.id, part: ref });
+    side = ref;
+    run.approved.delete(stage.id);
+    run.pinned.delete(stage.id);
+    run.done = false;
+    run.attempts = 0;
     review = null;
-    attempts = 0;
-    actions.push({ stage: at, type: 'reopen', reopened: stage.id });
-    const kept = defs.slice(defs.indexOf(stage) + 1).filter(s => approved.has(s.id)).map(s => s.id);
-    return { ok: true, reopened: stage.id, closed, kept };
+    const kept = run.defs.slice(run.defs.indexOf(stage) + 1).filter(s => run.approved.has(s.id)).map(s => s.id);
+    return { ok: true, reopened: stage.id, part: ref, closed, kept };
   }
 
   // WHAT ON THE FACE A PERSON CAN POINT AT (spec #1984, story 33): each
@@ -1238,10 +1421,11 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   const api = {
     pointable,
     stages() {
-      const now = open();
-      return defs.map(s => ({ id: s.id, title: s.title,
-        state: approved.has(s.id) ? 'approved' : s !== now ? 'waiting' : review ? 'review' : 'open' }));
+      const now = defs.find(s => !approved.has(s.id)) ?? null;
+      // the stage that opened a side run waits for it: `paused`
+      return defs.map(s => ({ id: s.id, title: s.title, state: side && s === now ? 'paused' : stateIn(main, s, now) }));
     },
+    runs,
     reopen,
     // What each approved stage's review showed, for a check that has no record
     // (`proposal_stages.py --check`). Plain JSON, with nothing of the machine in it.
@@ -1254,7 +1438,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     },
     stage() {
       const now = open();
-      return now ? { ...copy(now), state: review ? 'review' : 'open', attempts } : null;
+      return now ? { ...copy(now), state: review ? 'review' : 'open', attempts: scope().attempts, ...(side ? { part: side, run: scope().def.id } : {}) } : null;
     },
     tools() {
       const now = open();
@@ -1268,6 +1452,8 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     files,
     sources,
     candidates,
+    // a part being built or built here, as its tools hold it, for a review to list
+    part: ref => copy(draft.runs[ref ?? side]?.part ?? null),
     record: () => ({ format: 2, device: draft.device ? { ...draft.device } : null, actions: copy(actions) }),
   };
   return { api, call, settle, submitRefusal, open, adopt, handRefusal, keep: a => actions.push(copy(a)) };
@@ -1325,7 +1511,7 @@ export async function replayRecord(record, { stages, lint, lintOptions, outputs,
       const r = api.verdict({ approved: a.approved, notes: a.notes });
       if (!r.ok) stop(i, r.refused);
     } else if (a.type === 'reopen') {
-      const r = api.reopen(a.reopened);
+      const r = api.reopen(a.reopened, a.part ? { part: a.part } : undefined);
       if (!r.ok) stop(i, r.refused);
     } else {
       stop(i, `there is no action of type ${JSON.stringify(a.type)}`);
