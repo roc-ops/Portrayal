@@ -19,10 +19,22 @@
 #   tools         the calls an agent may make while the stage is open: `name`,
 #                 `description` and `inputSchema` (JSON Schema), as an agent is
 #                 given them. The kit implements each one by name and refuses
-#                 a definition that names a tool it does not have.
-#   checks        what must pass before the stage review opens. `lint:` lists
-#                 rule codes: a finding of any of them, error or warning, fails
-#                 the check. `says` is the sentence a person reads.
+#                 a definition that names a tool it does not have. A tool is
+#                 defined in one stage. A later stage that also offers it says
+#                 `same: <name>` and never describes it again.
+#   checks        what must pass before the stage review opens, each of one
+#                 kind. `says` is the sentence a person reads.
+#                   lint:    rule codes; a finding of any of them, error or
+#                            warning, fails the check
+#                   facts:   names of facts; each must be stated with its
+#                            document and page, or listed as a gap
+#                   device:  `new` fails a device the library already holds,
+#                            `fixed` fails a modular chassis
+#                   figure:  the outcomes the stage accepts for the face-on
+#                            figure: `aligned` (scaled, proved, face-on by the
+#                            orthographic check, and placed), `counted` (angled,
+#                            so marked for counting only) and `none` (no figure,
+#                            so the face is marked as not checked)
 #   review        `shows:` what the stage review puts in front of the person,
 #                 each an `id` the page draws and the sentence that names it.
 #
@@ -34,6 +46,237 @@ format: 1
 attempts: 3
 
 stages:
+  - id: sources
+    title: The sources and the facts
+    produces: >-
+      The device's name in the library, its manufacturer and model, the facts
+      read from the documents with the document and page of each, the facts
+      that were not found listed as gaps, and the face-on figure aligned to
+      millimetres as the source underlay.
+    output:
+      - name
+      - manufacturer
+      - model
+      - profile
+    instructions:
+      guide: 'Before you draw anything: sort the sources'
+    tools:
+      - name: list_sources
+        description: >-
+          List the documents the person has given: the name of each, whether
+          it is a PDF or an image, and how many pages it has.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          properties: {}
+      - name: read_page
+        description: >-
+          Read the text of one page of a document. Use it to find the
+          dimensions, part numbers, power and airflow, and to find which page
+          holds a figure.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [document, page]
+          properties:
+            document: {type: string, minLength: 1, description: The document's name, as list_sources gives it.}
+            page: {type: integer, minimum: 1, description: 'The page, counted from 1.'}
+      - name: look_at_page
+        description: >-
+          Look at one page of a document, or at a region of it, as an image.
+          The answer says how many figure pixels the image shows and at what
+          reduction, so a point you pick on the image can be turned into
+          figure pixels. Look at a small region to place a point exactly.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [document, page]
+          properties:
+            document: {type: string, minLength: 1, description: The document's name, as list_sources gives it.}
+            page: {type: integer, minimum: 1, description: 'The page, counted from 1.'}
+            box:
+              type: array
+              description: 'The region to look at, [x0, y0, x1, y1] in figure pixels. Left out, the whole page.'
+      - name: set_device
+        description: >-
+          Name the device: who makes it, its model, and the folder it takes in
+          the library. Say whether it is a fixed device or a modular chassis.
+          The answer says when the library already holds it. Call it again to
+          correct it.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [vendor, name, manufacturer, model, form, document, page]
+          properties:
+            vendor: {type: string, minLength: 1, description: 'The vendor folder in the library: lower-case letters, digits and hyphens.'}
+            name: {type: string, minLength: 1, description: 'The device folder: the model in lower-case letters, digits and hyphens.'}
+            manufacturer: {type: string, minLength: 1, description: The manufacturer as the document prints it.}
+            model: {type: string, minLength: 1, description: The model as the document prints it.}
+            profile: {type: string, minLength: 1, description: 'The standards profile. Left out, it is `networking`.'}
+            form:
+              type: string
+              enum: [fixed, modular]
+              description: >-
+                `modular` for a chassis whose ports are on line cards or
+                modules that slide in. Power supply and fan bays alone leave a
+                device `fixed`.
+            document: {type: string, minLength: 1, description: The document the manufacturer and model were read from.}
+            page: {type: integer, minimum: 1, description: The page they are on.}
+            where: {type: string, minLength: 1, description: 'The table, row or figure on that page.'}
+      - name: set_fact
+        description: >-
+          State one fact read from a document, with the document and the page
+          it is on. Never state a figure you did not read: list it with
+          set_gap. Call it again for the same fact to correct it.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [fact, value, document, page]
+          properties:
+            fact:
+              type: string
+              enum: [part-numbers, width, height, depth, rack-units, weight, power, airflow]
+              description: Which fact this is.
+            value: {type: string, minLength: 1, description: 'The fact as the document states it, with its unit.'}
+            document: {type: string, minLength: 1, description: The document it was read from.}
+            page: {type: integer, minimum: 1, description: The page it is on.}
+            where: {type: string, minLength: 1, description: 'The table, row or figure on that page.'}
+      - name: set_gap
+        description: >-
+          List a fact no document states. A gap is shown to the person and is
+          never filled with a guess.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [fact, note]
+          properties:
+            fact:
+              type: string
+              enum: [part-numbers, width, height, depth, rack-units, weight, power, airflow]
+              description: Which fact was not found.
+            note: {type: string, minLength: 1, description: 'Where you looked, and why it is not there.'}
+      - name: choose_figure
+        description: >-
+          Choose the figure that shows the front face, on one page of a
+          document. It becomes the source underlay, and the underlay tools
+          work on it from then on. Say `angled` for a figure or photograph
+          seen from an angle: it is then used to count and order ports only.
+          Choosing again starts the underlay again.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [document, page, view]
+          properties:
+            document: {type: string, minLength: 1, description: The document the figure is in.}
+            page: {type: integer, minimum: 1, description: The page it is on.}
+            figure: {type: string, minLength: 1, description: 'The figure number or caption, where the page has several.'}
+            view:
+              type: string
+              enum: [face-on, angled]
+              description: Whether the face is drawn straight on or seen from an angle.
+      - name: no_figure
+        description: >-
+          Say that no document holds a figure of the front face. The work goes
+          on, and the face is marked as not checked against a drawing.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason: {type: string, minLength: 1, description: What you looked through and found no figure in.}
+      - name: underlay_set_scale
+        description: >-
+          Fit the figure's scale on features of known size and prove it on one
+          more known size that the fit did not use. Points are in figure
+          pixels, x right and y down from the figure's top-left corner.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [fit, proof]
+          properties:
+            fit: {type: array, description: 'The fitted features, each {a: {x, y}, b: {x, y}, mm}: two points and the known size between them.'}
+            proof: {type: object, description: 'One more feature, {a, b, mm}, with other end points than every fitted one.'}
+      - name: underlay_measure
+        description: >-
+          Measure between two points of the figure, in millimetres. Positions
+          and sizes come from this answer and never from an estimate off the
+          picture.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [a, b]
+          properties:
+            a: {type: object, description: 'A point {x, y} in figure pixels.'}
+            b: {type: object, description: 'A point {x, y} in figure pixels.'}
+      - name: underlay_orthographic
+        description: >-
+          Check that the figure shows the face straight on. Give the outline
+          of the panel as you see it in the figure and the face's stated
+          width and height. A figure whose two axes disagree is marked for
+          counting only.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [box, width, height]
+          properties:
+            box: {type: array, description: 'The panel outline in the figure, [x0, y0, x1, y1] in figure pixels.'}
+            width: {type: number, exclusiveMinimum: 0, description: The face's stated width in mm.}
+            height: {type: number, exclusiveMinimum: 0, description: The face's stated height in mm.}
+      - name: underlay_set_origin
+        description: >-
+          Say which point of the figure is the face's top-left corner. The
+          model is drawn from that corner.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [x, y]
+          properties:
+            x: {type: number, description: Figure pixels from the left.}
+            y: {type: number, description: Figure pixels from the top.}
+      - name: underlay_shift
+        description: Move the figure under the model by millimetres, right and down.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          properties:
+            dx: {type: number, description: Millimetres to the right. A negative number moves it left.}
+            dy: {type: number, description: Millimetres down. A negative number moves it up.}
+      - name: underlay_rescale
+        description: >-
+          Draw the figure larger or smaller by a factor. The proof is run
+          again and its answer comes back.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [factor]
+          properties:
+            factor: {type: number, exclusiveMinimum: 0, description: '1.02 draws the figure 2% larger.'}
+            about: {type: object, description: 'The model point {x, y} in mm that stays still. Left out, the face corner.'}
+      - name: underlay_status
+        description: >-
+          How far the figure can be trusted: its scale, its proof, the
+          orthographic verdict, whether it may be measured and where it lies.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          properties: {}
+    checks:
+      - id: facts-stated
+        says: Each fact is stated with its document and page, or is listed as a gap.
+        facts: [part-numbers, width, height, depth, rack-units, power, airflow]
+      - id: new-fixed-device
+        says: The device is named, the library does not hold it already, and it is not a modular chassis.
+        device: [new, fixed]
+      - id: figure-settled
+        says: The face-on figure is aligned to millimetres, or marked for counting only, or there is none.
+        figure: [aligned, counted, none]
+    review:
+      shows:
+        - id: facts-table
+          says: The device and each fact with its document and page, and the gaps.
+        - id: figure-alignment
+          says: The figure chosen for the front face, with its scale in millimetres and what it may be used for.
+
   - id: panel
     title: The panel
     produces: >-
@@ -91,6 +334,8 @@ stages:
                 Where the figures come from: the document, the page and the
                 row or figure, and the ear extent you subtracted if the source
                 gave the rack face.
+      - same: underlay_measure
+      - same: underlay_status
     checks:
       - id: panel-lint
         says: The file parses, fits the schema, is not drawn with its ears on, and says how it mounts.

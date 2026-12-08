@@ -10,8 +10,10 @@
 // JSON file, replayed on every call.
 //
 //   node spec/tools/stage.mjs definition
-//   node spec/tools/stage.mjs start   --record r.json --vendor acme --name sw-48 --manufacturer Acme --model SW-48
+//   node spec/tools/stage.mjs start   --record r.json
 //   node spec/tools/stage.mjs status  --record r.json
+//   node spec/tools/stage.mjs call    --record r.json set_device '{"vendor": "acme", "name": "sw-48", "manufacturer": "Acme", "model": "SW-48", "form": "fixed", "document": "sw-48.pdf", "page": 1}'
+//   node spec/tools/stage.mjs call    --record r.json --figure page-2.png choose_figure '{"document": "sw-48.pdf", "page": 2, "view": "face-on"}'
 //   node spec/tools/stage.mjs call    --record r.json set_panel '{"width": 440, "height": 43.6, "depth": 300, "ru": 1, "source": "..."}'
 //   node spec/tools/stage.mjs submit  --record r.json
 //   node spec/tools/stage.mjs verdict --record r.json approve
@@ -19,8 +21,7 @@
 //   node spec/tools/stage.mjs files   --record r.json [--out library]
 //   node spec/tools/stage.mjs submit  --record r.json --from library
 //   node spec/tools/stage.mjs check   --record r.json --from library
-//   node spec/tools/stage.mjs underlay --state u.json --figure page.png setScale '{"fit": [...], "proof": {...}}'
-//   node spec/tools/stage.mjs review  --record r.json --out review.html [--underlay u.json]
+//   node spec/tools/stage.mjs review  --record r.json --out review.html
 //
 // Every answer is one JSON document on stdout. `status` is the open stage with
 // its instructions, tools, checks and review. `files --out` writes the proposal
@@ -41,19 +42,23 @@
 // in the kit puts the library's own drawing of the proposal over the source
 // underlay.
 //
-// THE SOURCE UNDERLAY is the kit's (`createUnderlay`), kept in a JSON file.
-// `underlay --state <file> --figure <png or jpeg>` starts one on a rendered
-// page or an image; `underlay --state <file> <call> '<json>'` runs one of its
-// calls (setScale, measure, orthographic, setOrigin, shift, rescale, status),
-// and with no call it answers `status`. The figure goes UNDER the model only
-// once its scale is proved and it may be measured; otherwise the page shows it
-// beside the model and says the model is not checked against a drawing.
+// WHAT THE CHECKOUT ANSWERS A TOOL. The staged build asks its host what it
+// cannot know itself. Here: whether the library holds a device already (a
+// device.yaml under library/devices), and the size of the figure in pixels,
+// read from the PNG or JPEG named with `--figure` on the `choose_figure` call.
+// The documents themselves are not held here: the skill reads them with its
+// own tools, and the reading tools of the sources stage say so.
+//
+// THE SOURCE UNDERLAY is part of the build: `choose_figure` starts it and the
+// `underlay_*` tools of the sources stage scale, prove, check and place it, so
+// every step is in the action record. The figure goes UNDER the model only
+// once it may be measured; otherwise the page shows it beside the model and
+// says the face is not checked against a drawing.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStagedBuild, replayRecord } from '../../kit/proposal-stages.js';
-import { CALLS, callUnderlay, createUnderlay } from '../../kit/proposal-underlay.js';
 import { reviewContent } from '../../kit/proposal-review.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -93,7 +98,7 @@ export function checkoutRender() {
     JSON.stringify(files));
 }
 
-// ---- the source underlay, kept in a file ----------------------------------------
+// ---- what the checkout answers a tool -------------------------------------------
 // The width and height of a PNG or a JPEG, from its header.
 function pixelSize(path) {
   const b = readFileSync(path);
@@ -112,19 +117,16 @@ function pixelSize(path) {
   throw new Error(`${path} is not a PNG or a JPEG; render the page to one first (pdftoppm -r 600 -png)`);
 }
 
-function underlayCommand(o) {
-  if (!o.state) throw new Error('give --state <file>, the file this underlay is kept in');
-  let kept;
-  if (existsSync(o.state)) kept = JSON.parse(readFileSync(o.state, 'utf8'));
-  else {
-    if (!o.figure) throw new Error(`${o.state} holds no underlay yet; give --figure <png or jpeg> to start one`);
-    kept = { figure: resolve(o.figure), underlay: pixelSize(o.figure) };
-  }
-  const u = createUnderlay(kept.underlay);
-  const [name = 'status', args = '{}'] = o._;
-  const out = callUnderlay(u, name, JSON.parse(args));
-  writeFileSync(o.state, `${JSON.stringify({ figure: kept.figure, underlay: u.state() }, null, 1)}\n`);
-  return out;
+/** `host` for createStagedBuild: what this checkout answers the tools.
+ *  `figure` is the path of the rendered page or image the next
+ *  `choose_figure` is about. */
+export function checkoutHost({ figure } = {}) {
+  const host = {
+    known: async ({ vendor, name }) => (existsSync(join(ROOT, 'library', 'devices', vendor, name, 'device.yaml'))
+      ? { ref: `${vendor}/${name}` } : null),
+  };
+  if (figure) host.figure = async () => ({ ...pixelSize(figure), dpi: null, file: resolve(figure) });
+  return host;
 }
 
 // ---- the local review page ------------------------------------------------------
@@ -134,17 +136,23 @@ const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
  *  `stage` the open stage, `device` the record's. One file that loads nothing
  *  but the figure, and sends nothing. */
 export function reviewPage(content, { stage, device }) {
+  const table = rows => `<table>${rows.map(r => `<tr>${r.map((c, i) => (i ? `<td>${esc(c ?? '')}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table>`;
   const shows = content.shows.map(s => {
-    let body = '<p class="note">This page does not draw this yet.</p>';
+    const parts = [];
+    if (s.undrawn) parts.push('<p class="note">This page does not draw this yet.</p>');
+    for (const stop of s.stops ?? []) parts.push(`<p class="failed">${esc(stop)}</p>`);
+    if (s.note) parts.push(`<p class="note">${esc(s.note)}</p>`);
     if (s.picture) {
-      body = `${s.note ? `<p class="note">${esc(s.note)}</p>` : ''}
-<div class="picture">${s.picture}</div>
-${s.figure === 'under' ? '<p class="fade"><label>Figure only <input type="range" min="0" max="100" value="60" data-fade> model only</label> <button type="button" data-flip>Flip</button></p>' : ''}
-${s.beside ? `<p>The figure, beside the model:</p><img class="beside" alt="the source figure" src="${esc(s.beside.href)}">` : ''}`;
-    } else if (s.figures) {
-      body = `<table>${s.figures.map(f => `<tr><th>${esc(f.name)}</th><td>${esc(f.value)}</td></tr>`).join('')}</table>`;
+      parts.push(`<div class="picture">${s.picture}</div>`);
+      if (s.figure === 'under' && s.picture.includes('class="stage-model"')) {
+        parts.push('<p class="fade"><label>Figure only <input type="range" min="0" max="100" value="60" data-fade> model only</label> <button type="button" data-flip>Flip</button></p>');
+      }
     }
-    return `<section data-shows="${esc(s.id)}"><h2>${esc(s.says)}</h2>\n${body}</section>`;
+    if (s.beside?.href) parts.push(`<p>The figure, beside the model:</p><img class="beside" alt="the source figure" src="${esc(s.beside.href)}">`);
+    if (s.facts) parts.push(table(s.facts.map(f => [f.name, f.value, f.source])));
+    if (s.gaps?.length) parts.push(`<h3>Not found in the documents</h3>${table(s.gaps.map(g => [g.name, g.note]))}`);
+    if (s.figures?.length) parts.push(table(s.figures.map(f => [f.name, f.value])));
+    return `<section data-shows="${esc(s.id)}"><h2>${esc(s.says)}</h2>\n${parts.join('\n')}</section>`;
   }).join('\n');
   const checks = content.passed
     ? '<p class="passed">The checks of this stage passed.</p>'
@@ -169,6 +177,8 @@ h1 { font-size: 1.4rem; margin: 0 0 4px; } h2 { font-size: 1rem; margin: 28px 0 
 .source-underlay line { stroke: var(--grid); stroke-width: 0.08; opacity: 0.45; } .source-underlay line.major { stroke-width: 0.16; opacity: 0.8; }
 .source-underlay text { font: 2.4px sans-serif; fill: var(--grid); }
 .stage-model { opacity: 0.6; }
+.face-outline { fill: none; stroke: #c2410c; stroke-width: 0.3; }
+h3 { font-size: 0.95rem; margin: 16px 0 6px; }
 img.beside { max-width: 100%; border: 1px solid var(--line); }
 table { border-collapse: collapse; } th, td { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-weight: 600; white-space: nowrap; }
@@ -177,7 +187,7 @@ th { font-weight: 600; white-space: nowrap; }
 <body>
 <main>
 <h1>Stage review: ${esc(stage.title)}</h1>
-<p class="device">${esc(device.manufacturer)} ${esc(device.model)} (${esc(device.vendor)}/${esc(device.name)})</p>
+<p class="device">${device ? `${esc(device.manufacturer)} ${esc(device.model)} (${esc(device.vendor)}/${esc(device.name)})` : 'The device is not named yet.'}</p>
 ${checks}
 ${shows}
 <h2>Your answer</h2>
@@ -206,28 +216,30 @@ function options(argv) {
   return o;
 }
 
-const VERBS = ['definition', 'start', 'status', 'call', 'submit', 'verdict', 'files', 'check', 'underlay', 'review'];
+const VERBS = ['definition', 'start', 'status', 'call', 'submit', 'verdict', 'files', 'check', 'review'];
 
 async function main(argv) {
   const [verb, ...rest] = argv;
   const o = options(rest);
   if (!VERBS.includes(verb)) throw new Error(`no command ${JSON.stringify(verb)}: ${VERBS.join(', ')}`);
-  if (verb === 'underlay') return underlayCommand(o);
   const stages = checkoutStages();
   if (verb === 'definition') return stages;
   if (!o.record) throw new Error('give --record <file>, the action record this build is kept in');
   const lint = checkoutLint();
   const outputs = checkoutOutputs();
+  const host = checkoutHost({ figure: o.figure });
   let build;
   if (verb === 'start') {
     if (existsSync(o.record)) throw new Error(`${o.record} already holds a build; start a new one in another file`);
-    build = createStagedBuild({ stages, lint, outputs, device: { vendor: o.vendor, name: o.name, manufacturer: o.manufacturer, model: o.model, profile: o.profile } });
+    build = createStagedBuild({ stages, lint, outputs, host });
   } else {
-    build = await replayRecord(JSON.parse(readFileSync(o.record, 'utf8')), { stages, lint, outputs });
+    build = await replayRecord(JSON.parse(readFileSync(o.record, 'utf8')), { stages, lint, outputs, host });
   }
   // the device as it stands under `--from`, as a file set
   const handed = () => {
-    const { vendor, name } = build.record().device;
+    const named = build.record().device;
+    if (!named) throw new Error('the device is not named yet, so there is no file to read: call set_device first');
+    const { vendor, name } = named;
     const path = `${vendor}/${name}/device.yaml`;
     const at = join(o.from, 'devices', path);
     if (!existsSync(at)) throw new Error(`there is no device.yaml at ${at}; \`files --out\` writes it there`);
@@ -251,12 +263,9 @@ async function main(argv) {
       const review = build.review();
       if (!review) throw new Error('no stage review is open; `submit` opens one when the stage\'s checks pass');
       if (!o.out) throw new Error('give --out <file>, the page to write');
-      let underlay = null;
-      if (o.underlay) {
-        const kept = JSON.parse(readFileSync(o.underlay, 'utf8'));
-        underlay = { href: pathToFileURL(kept.figure).href, status: createUnderlay(kept.underlay).status() };
-      }
-      const content = await reviewContent({ review, files: build.files(), render: checkoutRender(), underlay });
+      const sources = build.sources();
+      const href = sources.figure?.file ? pathToFileURL(sources.figure.file).href : null;
+      const content = await reviewContent({ review, files: build.files(), render: checkoutRender(), sources, href });
       mkdirSync(dirname(resolve(o.out)), { recursive: true });
       writeFileSync(o.out, reviewPage(content, { stage: build.stage(), device: build.record().device }));
       return {

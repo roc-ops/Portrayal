@@ -95,3 +95,92 @@ test('a review whose checks failed lists the failures, and a thing no one draws 
   assert.deepEqual(got, {stage: 'panel', passed: false, failures, attempts: 3,
     shows: [{id: 'cutouts-count', says: 'Every cutout, counted.', undrawn: true}]});
 });
+
+// ---- the sources and facts stage (#1992) -----------------------------------------
+const SOURCES_SHOWS = [
+  {id: 'facts-table', says: 'The device and each fact with its document and page, and the gaps.'},
+  {id: 'figure-alignment', says: 'The figure chosen for the front face, with its scale in millimetres and what it may be used for.'},
+];
+const SOURCES_REVIEW = {stage: 'sources', passed: true, failures: [], shows: SOURCES_SHOWS, attempts: 0};
+// what build.sources() holds, as the staged build gives it
+const held = (more = {}) => ({
+  device: {vendor: 'example', name: 'sw-48', manufacturer: 'Example', model: 'SW-48', profile: 'networking', form: 'fixed',
+    source: {document: 'sw-48.pdf', page: 1}},
+  inLibrary: null,
+  facts: [{fact: 'width', value: '440 mm', document: 'sw-48.pdf', page: 3, where: 'Table 2'},
+    {fact: 'part-numbers', value: 'SW-48-AC', document: 'sw-48.pdf', page: 5}],
+  gaps: [{fact: 'airflow', note: 'no document states a direction'}],
+  figure: null, noFigure: null, unchecked: null, stops: [],
+  ...more,
+});
+const never = async () => { throw new Error('a sources review draws no model'); };
+
+test('a sources review shows each fact with its document and page, and the gaps apart from them', async () => {
+  const got = await reviewContent({review: SOURCES_REVIEW, files: [], render: never, sources: held()});
+  assert.deepEqual(got.shows[0], {id: 'facts-table', says: SOURCES_SHOWS[0].says,
+    facts: [
+      {name: 'Manufacturer', value: 'Example', source: 'sw-48.pdf, page 1'},
+      {name: 'Model', value: 'SW-48', source: 'sw-48.pdf, page 1'},
+      {name: 'In the library as', value: 'example/sw-48', source: null},
+      {name: 'Width', value: '440 mm', source: 'sw-48.pdf, page 3, Table 2'},
+      {name: 'Part numbers', value: 'SW-48-AC', source: 'sw-48.pdf, page 5'},
+    ],
+    gaps: [{name: 'Airflow', note: 'no document states a direction'}],
+    stops: []});
+});
+
+test('a sources review says first what stops the work', async () => {
+  const stops = [{id: 'modular', says: 'Example SW-48 is a modular chassis. Add a device builds fixed devices only for now.'}];
+  const got = await reviewContent({review: SOURCES_REVIEW, files: [], render: never, sources: held({stops})});
+  assert.deepEqual(got.shows[0].stops, [stops[0].says]);
+});
+
+test('an aligned figure is shown in millimetres with the face outlined on it, and how it was proved', async () => {
+  const u = figure();
+  u.orthographic({box: [100, 50, 4500, 486], width: 440, height: 43.6});
+  const fig = {document: 'sw-48.pdf', page: 2, figure: 'Figure 1', view: 'face-on', width: 4700, height: 700, dpi: 600,
+    use: 'measure', status: u.status(), state: u.state()};
+  const got = await reviewContent({review: SOURCES_REVIEW, files: [], render: never, sources: held({figure: fig}), href: 'fig.png'});
+  const shown = got.shows[1];
+  assert.equal(shown.figure, 'under');
+  assert.equal(shown.note, null);
+  assert.ok(shown.picture.startsWith('<svg xmlns="http://www.w3.org/2000/svg" class="stage-picture" data-frame="mm" viewBox="-10 -5 470 70">'), shown.picture.slice(0, 160));
+  assert.ok(shown.picture.includes('<image href="fig.png" x="-10" y="-5" width="470" height="70"'));
+  // the face the figure was checked against, where the model will be drawn
+  assert.ok(shown.picture.includes('<rect class="face-outline" x="0" y="0" width="440" height="43.6"/>'), shown.picture.slice(-300));
+  assert.deepEqual(shown.figures, [
+    {name: 'Figure', value: 'sw-48.pdf, page 2, Figure 1'},
+    {name: 'Scale', value: '10 pixels to the millimetre'},
+    {name: 'Proved on', value: 'a known 43.6 mm, which measures 43.6 mm'},
+    {name: 'Used for', value: 'measuring'},
+  ]);
+});
+
+test('an angled figure is shown beside the work and marked for counting only', async () => {
+  const u = createUnderlay({width: 4700, height: 700});
+  const unchecked = 'Not checked against a drawing: the figure is angled, and it is seen from an angle, so it is used to count and order ports only and is never measured.';
+  const fig = {document: 'sw-48.pdf', page: 2, view: 'angled', width: 4700, height: 700, dpi: 600, use: 'count', status: u.status(), state: u.state()};
+  const got = await reviewContent({review: SOURCES_REVIEW, files: [], render: never, sources: held({figure: fig, unchecked}), href: 'fig.png'});
+  const shown = got.shows[1];
+  assert.deepEqual({figure: shown.figure, beside: shown.beside, note: shown.note, picture: shown.picture},
+    {figure: 'beside', beside: {href: 'fig.png'}, note: unchecked, picture: undefined});
+  assert.deepEqual(shown.figures, [{name: 'Figure', value: 'sw-48.pdf, page 2'}, {name: 'Used for', value: 'counting and ordering ports only'}]);
+});
+
+test('with no face-on figure the review says the face is not checked against a drawing', async () => {
+  const unchecked = 'Not checked against a drawing: there is no face-on figure (only a three-quarter photograph).';
+  const got = await reviewContent({review: SOURCES_REVIEW, files: [], render: never, sources: held({noFigure: 'only a three-quarter photograph', unchecked})});
+  assert.deepEqual(got.shows[1], {id: 'figure-alignment', says: SOURCES_SHOWS[1].says, figure: 'none', note: unchecked, figures: []});
+});
+
+test('a panel review takes the figure and its mark from the sources stage', async () => {
+  const unchecked = 'Not checked against a drawing: there is no face-on figure (none).';
+  const none = await reviewContent({review: REVIEW, files: FILES, render: renderer().render, sources: held({noFigure: 'none', unchecked})});
+  assert.deepEqual({figure: none.shows[0].figure, note: none.shows[0].note}, {figure: 'none', note: unchecked});
+  const u = figure();
+  u.orthographic({box: [100, 50, 4500, 486], width: 440, height: 43.6});
+  const fig = {document: 'sw-48.pdf', page: 2, view: 'face-on', width: 4700, height: 700, use: 'measure', status: u.status(), state: u.state()};
+  const under = await reviewContent({review: REVIEW, files: FILES, render: renderer().render, sources: held({figure: fig}), href: 'fig.png'});
+  assert.equal(under.shows[0].figure, 'under');
+  assert.ok(under.shows[0].picture.includes('<image href="fig.png" x="-10" y="-5"'));
+});

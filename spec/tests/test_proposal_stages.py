@@ -34,19 +34,47 @@ def definitions():
 
 def test_every_stage_is_defined_with_what_it_produces_its_instructions_tools_checks_and_review():
     doc = definitions()
-    assert [s["id"] for s in doc["stages"]] == ["panel"]
+    assert [s["id"] for s in doc["stages"]] == ["sources", "panel"]
     for s in doc["stages"]:
         assert s["title"] and s["produces"] and s["instructions"].strip(), s["id"]
         assert s["tools"] and s["checks"] and s["review"]["shows"], s["id"]
         for t in s["tools"]:
             assert t["name"] and t["description"] and t["inputSchema"]["type"] == "object", t
         for c in s["checks"]:
-            assert c["id"] and c["says"] and c["lint"], c
+            kinds = [k for k in ("lint", "facts", "device", "figure") if c.get(k)]
+            assert c["id"] and c["says"] and len(kinds) == 1, c
     assert doc["attempts"] == 3
 
 
+def test_the_sources_stage_is_the_guides_section_on_sources_and_owns_the_facts_and_the_underlay():
+    sources = definitions()["stages"][0]
+    assert sources["instructions"] == proposal_prompts.section(
+        GUIDE.read_text(), "Before you draw anything: sort the sources").strip()
+    names = [t["name"] for t in sources["tools"]]
+    assert names == ["list_sources", "read_page", "look_at_page", "set_device", "set_fact", "set_gap",
+                     "choose_figure", "no_figure", "underlay_set_scale", "underlay_measure",
+                     "underlay_orthographic", "underlay_set_origin", "underlay_shift", "underlay_rescale",
+                     "underlay_status"]
+    tools = {t["name"]: t["inputSchema"] for t in sources["tools"]}
+    # a fact is never stated without the document and the page it was read on
+    for name in ("set_device", "set_fact", "choose_figure"):
+        assert {"document", "page"} <= set(tools[name]["required"]), name
+    assert [c["id"] for c in sources["checks"]] == ["facts-stated", "new-fixed-device", "figure-settled"]
+    assert [s["id"] for s in sources["review"]["shows"]] == ["facts-table", "figure-alignment"]
+
+
+def test_measuring_is_a_tool_of_every_stage_that_draws_and_is_defined_once():
+    sources, panel = definitions()["stages"]
+    by_name = {t["name"]: t for t in sources["tools"]}
+    assert [t["name"] for t in panel["tools"]] == ["set_panel", "underlay_measure", "underlay_status"]
+    assert panel["tools"][1:] == [by_name["underlay_measure"], by_name["underlay_status"]]
+    # the definition names the tool again, it does not describe it again
+    assert SOURCE.read_text().count("name: underlay_measure") == 1
+    assert "- same: underlay_measure" in SOURCE.read_text()
+
+
 def test_the_panel_instructions_are_the_guides_panel_section_and_not_a_second_copy():
-    panel = definitions()["stages"][0]
+    panel = definitions()["stages"][1]
     assert panel["instructions"] == proposal_prompts.section(GUIDE.read_text(), "Stage 1: the panel").strip()
     # the section is really there, so this is not two empty strings agreeing
     assert "The rack face is not the chassis" in panel["instructions"]
@@ -57,32 +85,49 @@ def test_the_panel_instructions_are_the_guides_panel_section_and_not_a_second_co
 
 def test_a_guide_that_loses_the_section_stops_the_build():
     with pytest.raises(ValueError, match="Stage 1: the panel"):
-        proposal_stages.stages(SOURCE.read_text(), "# Modelling a device\n\n## Stage 2: the cutouts\n")
+        proposal_stages.stages(SOURCE.read_text(), "# Modelling a device\n\n"
+                               "## Before you draw anything: sort the sources\n\n## Stage 2: the cutouts\n")
 
 
 @pytest.mark.parametrize("drop", ["produces", "output", "instructions", "tools", "checks", "review"])
 def test_a_stage_missing_a_part_of_its_definition_is_refused(drop):
     import yaml
     doc = yaml.safe_load(SOURCE.read_text())
-    del doc["stages"][0][drop]
+    del doc["stages"][1][drop]
     with pytest.raises(ValueError, match=f"panel.*{drop}"):
+        proposal_stages.stages(yaml.safe_dump(doc), GUIDE.read_text())
+
+
+def test_a_tool_is_defined_in_one_stage_and_a_check_is_of_one_kind():
+    import yaml
+    doc = yaml.safe_load(SOURCE.read_text())
+    doc["stages"][1]["tools"].append({"same": "set_bezel"})
+    with pytest.raises(ValueError, match="`same: set_bezel` names no tool an earlier stage defines"):
+        proposal_stages.stages(yaml.safe_dump(doc), GUIDE.read_text())
+    doc["stages"][1]["tools"][-1] = dict(doc["stages"][0]["tools"][0])
+    with pytest.raises(ValueError, match="list_sources is defined twice"):
+        proposal_stages.stages(yaml.safe_dump(doc), GUIDE.read_text())
+    doc["stages"][1]["tools"].pop()
+    doc["stages"][1]["checks"][0]["facts"] = ["width"]
+    with pytest.raises(ValueError, match="a check needs id, says and one of lint, facts, device, figure"):
         proposal_stages.stages(yaml.safe_dump(doc), GUIDE.read_text())
 
 
 def test_a_stage_says_which_keys_of_the_device_are_its_output_and_they_are_read_from_a_file():
     doc = definitions()
-    assert doc["stages"][0]["output"] == [
+    assert doc["stages"][1]["output"] == [
         "chassis.width", "chassis.height", "chassis.depth", "chassis.ru", "chassis.mount", "views.front.size"]
     text = ("name: sw-48\nchassis:\n  width: 440\n  height: 43.6\n  depth: 300\n  ru: 1\n"
             "views:\n  front:\n    size: {w: 440, h: 43.6}\n    silkscreen: []\n")
     files = [{"box": "device", "path": "example/sw-48/device.yaml", "text": text}]
-    assert proposal_stages.outputs(files, doc) == {"panel": {
-        "chassis.width": 440, "chassis.height": 43.6, "chassis.depth": 300, "chassis.ru": 1,
-        "chassis.mount": None, "views.front.size": {"w": 440, "h": 43.6}}}
+    assert proposal_stages.outputs(files, doc) == {
+        "sources": {"name": "sw-48", "manufacturer": None, "model": None, "profile": None},
+        "panel": {"chassis.width": 440, "chassis.height": 43.6, "chassis.depth": 300, "chassis.ru": 1,
+                  "chassis.mount": None, "views.front.size": {"w": 440, "h": 43.6}}}
     # a file that does not parse has no output to protect or compare; lint's L0 says why
     files[0]["text"] = "chassis: [unclosed\n"
-    assert proposal_stages.outputs(files, doc) == {"panel": None}
-    assert proposal_stages.outputs([], doc) == {"panel": None}
+    assert proposal_stages.outputs(files, doc) == {"sources": None, "panel": None}
+    assert proposal_stages.outputs([], doc) == {"sources": None, "panel": None}
 
 
 # ---- the staged build, driven with scripted calls ------------------------------
@@ -90,6 +135,10 @@ def test_a_stage_says_which_keys_of_the_device_are_its_output_and_they_are_read_
 SCRIPT = ROOT / "spec" / "tests" / "js" / "proposal-stages.mjs"
 COMMAND = ROOT / "spec" / "tools" / "stage.mjs"
 DEVICE = {"vendor": "example", "name": "sw-48", "manufacturer": "Example", "model": "SW-48"}
+SHEET = "sw-48-datasheet.pdf"
+SET_DEVICE = {**DEVICE, "form": "fixed", "document": SHEET, "page": 1}
+FACTS = {"part-numbers": "SW-48-AC, SW-48-DC", "width": "440 mm", "height": "43.6 mm", "depth": "300 mm",
+         "rack-units": "1", "power": "150 W maximum", "airflow": "front to back"}
 PANEL = {"width": 440, "height": 43.6, "depth": 300, "ru": 1,
          "source": "datasheet page 3, the dimensions row: 440 x 43.6 x 300 mm"}
 NO_RU = {k: v for k, v in PANEL.items() if k != "ru"}
@@ -98,8 +147,17 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 
 
 def call(tool="set_panel", **args):
-    return {"do": "call", "tool": tool, "args": args or PANEL}
+    return {"do": "call", "tool": tool, "args": args or (PANEL if tool == "set_panel" else {})}
 
+
+def fact(name, value=None, page=3, **more):
+    return call("set_fact", fact=name, value=value or FACTS[name], document=SHEET, page=page, **more)
+
+
+STATED = [call("set_device", **SET_DEVICE), *(fact(name) for name in FACTS)]
+# the sources stage, from its first call to its approval, with no figure to align
+SOURCES = [*STATED, call("no_figure", reason="the datasheet has only a three-quarter photograph"),
+           {"do": "submit"}, {"do": "verdict", "approved": True}]
 
 CLEAN = []
 L125 = [{"box": "device", "path": "example/sw-48/device.yaml", "line": None, "severity": "warning", "rule": "L125",
@@ -110,15 +168,18 @@ L125 = [{"box": "device", "path": "example/sw-48/device.yaml", "line": None, "se
          "meaning": "a face draws something", "hint": "draw it", "message": "front: the face declares a size and nothing else"}]
 
 
-def run(steps, device=DEVICE, doc=None, lint=None, outputs=False):
+def run(steps, doc=None, lint=None, outputs=False, host=None):
     """One scripted session in Node. Returns what each step returned, in order.
     `lint` scripts what each successive check is told (a list of problem lists);
-    left out, the checks run the library's lint on this checkout."""
-    case = {"device": device, "steps": steps}
+    left out, the checks run the library's lint on this checkout. `host` scripts
+    what the page or the checkout answers the tools that ask it."""
+    case = {"steps": steps}
     if lint is not None:
         case["lint"] = lint
     if outputs:
         case["outputs"] = True
+    if host is not None:
+        case["host"] = host
     payload = {"stages": doc or definitions(), "cases": {"case": case}}
     p = subprocess.run(["node", str(SCRIPT)], input=json.dumps(payload),
                        capture_output=True, text=True, cwd=ROOT, timeout=300)
@@ -133,11 +194,238 @@ def run(steps, device=DEVICE, doc=None, lint=None, outputs=False):
     return r["steps"]
 
 
+def panel_run(steps, **more):
+    """The same, in the panel stage: the sources stage is run to its approval
+    first, and what its steps returned is left out."""
+    more.setdefault("host", {"known": None})
+    return run(SOURCES + steps, **more)[len(SOURCES):]
+
+
+# ---- the sources and facts stage (#1992) ---------------------------------------
+
+@needs_node
+def test_the_first_stage_is_the_sources_and_the_device_is_named_by_a_tool_not_given_at_the_start():
+    stage, early, before, named, after, files = run([
+        {"do": "stage"}, call(), {"do": "sources"}, call("set_device", **SET_DEVICE), {"do": "sources"}, {"do": "files"}],
+        host={"known": None})
+    assert stage["id"] == "sources" and stage["state"] == "open"
+    assert early == {"ok": False, "refused":
+                     "set_panel belongs to the panel stage, which is not open yet. "
+                     "It opens once the sources stage is approved."}
+    assert before["device"] is None
+    assert named == {"ok": True, "result": {
+        "device": {**DEVICE, "profile": "networking"}, "form": "fixed", "inLibrary": None}}
+    assert after["device"] == {**DEVICE, "profile": "networking", "form": "fixed",
+                               "source": {"document": SHEET, "page": 1}}
+    assert files == []            # nothing is drawn in this stage
+
+
+@needs_node
+def test_a_fact_carries_its_document_and_page_and_what_was_not_found_is_a_gap_never_a_guess():
+    unsourced, stated, gap, held, short, found, full = run([
+        call("set_fact", fact="power", value="150 W"),
+        fact("power", where="Table 2, the Power row"),
+        call("set_gap", fact="airflow", note="the datasheet and the install guide state no direction"),
+        {"do": "sources"},
+        {"do": "submit"},
+        fact("airflow"),
+        {"do": "sources"}])
+    assert unsourced == {"ok": False, "refused":
+                         "set_fact: `document` is required: The document it was read from."}
+    assert stated == {"ok": True, "result": {"fact": {
+        "fact": "power", "value": "150 W maximum", "document": SHEET, "page": 3, "where": "Table 2, the Power row"}}}
+    assert gap["result"] == {"gap": {"fact": "airflow", "note": "the datasheet and the install guide state no direction"}}
+    assert held["facts"] == [stated["result"]["fact"]]
+    assert held["gaps"] == [gap["result"]["gap"]]
+    # the stage does not go to review while a fact is neither stated nor a gap
+    assert short["passed"] is False and short["review"] is None
+    missing = [f["message"] for f in short["failures"] if f["check"] == "facts-stated"]
+    assert missing[0] == ("`part-numbers` is neither stated nor listed as a gap. State it with set_fact and its "
+                          "document and page, or list it with set_gap.")
+    assert len(missing) == 5 and not any("power" in m or "airflow" in m for m in missing)
+    # a fact found later takes the gap away
+    assert found["ok"] is True
+    assert full["gaps"] == [] and [f["fact"] for f in full["facts"]] == ["power", "airflow"]
+
+
+@needs_node
+def test_a_device_the_library_already_holds_stops_the_work_before_anything_is_drawn():
+    named, asked, held, *_, submitted = run([
+        call("set_device", **SET_DEVICE), {"do": "asked"}, {"do": "sources"},
+        *(fact(name) for name in FACTS), call("no_figure", reason="none"), {"do": "submit"}],
+        host={"known": {"ref": "example/sw-48"}})
+    assert asked == [["known", DEVICE]]
+    assert named["result"]["inLibrary"] == {"ref": "example/sw-48"}
+    told = "Example SW-48 is already in the library, as example/sw-48. Add a device builds a device the library does not hold."
+    assert named["result"]["say"] == told + " Tell the person now, before anything is drawn, and do not go on."
+    # the page reads the same sentence, to tell the person itself
+    assert held["stops"] == [{"id": "in-library", "says": told}]
+    assert submitted["passed"] is False and submitted["review"] is None
+    assert [(f["check"], f["message"]) for f in submitted["failures"]] == [
+        ("new-fixed-device", told + " Tell the person, and do not go on.")]
+
+
+@needs_node
+def test_a_modular_chassis_stops_the_work_and_a_fixed_device_does_not():
+    modular, held, *_, stopped, fixed, clear, passed = run([
+        call("set_device", **{**SET_DEVICE, "form": "modular"}), {"do": "sources"},
+        *(fact(name) for name in FACTS), call("no_figure", reason="none"), {"do": "submit"},
+        call("set_device", **SET_DEVICE), {"do": "sources"}, {"do": "submit"}],
+        host={"known": None})
+    told = "Example SW-48 is a modular chassis. Add a device builds fixed devices only for now."
+    assert held["stops"] == [{"id": "modular", "says": told}]
+    assert modular["result"]["say"].startswith(told)
+    assert [f["check"] for f in stopped["failures"]] == ["new-fixed-device"]
+    assert "say" not in fixed["result"] and clear["stops"] == []
+    assert passed["passed"] is True and passed["review"]["stage"] == "sources"
+
+
+@needs_node
+def test_a_stage_is_not_submitted_before_the_device_is_named():
+    (failed,) = run([{"do": "submit"}])
+    by_check = {f["check"]: f["message"] for f in failed["failures"]}
+    assert by_check["new-fixed-device"] == "The device is not named yet: call set_device."
+    assert by_check["figure-settled"] == ("No figure is chosen for the front face. Choose one with choose_figure, "
+                                          "or say there is none with no_figure.")
+
+
+# A figure 5000 x 1000 px at 10 px to the millimetre: the 440 x 43.6 mm face
+# is the box from (300, 200) to (4700, 636).
+FIGURE = {"width": 5000, "height": 1000, "dpi": 600}
+CHOOSE = {"document": SHEET, "page": 2, "figure": "Figure 1, front view", "view": "face-on"}
+SCALE = {"fit": [{"a": {"x": 300, "y": 200}, "b": {"x": 4700, "y": 200}, "mm": 440}],
+         "proof": {"a": {"x": 300, "y": 200}, "b": {"x": 300, "y": 636}, "mm": 43.6}}
+FACE_ON = {"box": [300, 200, 4700, 636], "width": 440, "height": 43.6}
+ALIGN = [call("choose_figure", **CHOOSE), call("underlay_set_scale", **SCALE),
+         call("underlay_orthographic", **FACE_ON), call("underlay_set_origin", x=300, y=200)]
+
+
+@needs_node
+def test_the_agent_chooses_the_figure_and_aligns_it_with_tools_the_stage_owns_and_records():
+    early, chosen, asked, unscaled, scaled, short, face_on, placed, measured, held, passed, record = run([
+        call("underlay_measure", a={"x": 0, "y": 0}, b={"x": 10, "y": 0}),
+        ALIGN[0], {"do": "asked"},
+        call("underlay_measure", a={"x": 0, "y": 0}, b={"x": 10, "y": 0}),
+        ALIGN[1], {"do": "submit"}, ALIGN[2], ALIGN[3],
+        call("underlay_measure", a={"x": 300, "y": 200}, b={"x": 1300, "y": 200}),
+        {"do": "sources"}, {"do": "submit"}, {"do": "record"}],
+        host={"figure": FIGURE})
+    assert early == {"ok": False, "refused":
+                     "underlay_measure: no figure is chosen for the front face. Choose one with choose_figure first."}
+    assert asked == [["figure", {"document": SHEET, "page": 2}]]
+    assert chosen == {"ok": True, "result": {"figure": {**CHOOSE, **FIGURE}, "use": "unsettled"}}
+    assert unscaled["ok"] is False and "no scale is set" in unscaled["refused"]
+    assert scaled["result"]["ok"] is True and scaled["result"]["pxPerMm"] == 10
+    # scaled and proved is not yet aligned: the face-on check and the corner are still owed
+    lacks = [f["message"] for f in short["failures"] if f["check"] == "figure-settled"]
+    assert lacks == ["The figure has not been checked to be face-on: call underlay_orthographic with the panel's "
+                     "outline in the figure and the face's stated width and height."]
+    assert face_on["result"]["verdict"] == "measure"
+    assert placed["result"]["placement"] == {"x": -30, "y": -20, "width": 500, "height": 100, "mmPerPx": 0.1}
+    assert measured == {"ok": True, "result": {"ok": True, "mm": 100, "dx": 100, "dy": 0}}
+    assert held["figure"]["use"] == "measure" and held["unchecked"] is None
+    assert held["figure"]["status"]["placement"] == placed["result"]["placement"]
+    assert not [f for f in passed["failures"] if f["check"] == "figure-settled"]
+    # every underlay call is in the action record, with what the page answered about the figure
+    calls = [(a["tool"], a["ok"]) for a in record["actions"] if a["type"] == "call"]
+    assert calls == [("underlay_measure", False), ("choose_figure", True), ("underlay_measure", False),
+                     ("underlay_set_scale", True), ("underlay_orthographic", True), ("underlay_set_origin", True),
+                     ("underlay_measure", True)]
+    assert record["actions"][1]["host"] == {"figure": FIGURE}
+    assert all(a["stage"] == "sources" for a in record["actions"])
+
+
+@needs_node
+def test_an_angled_figure_is_marked_for_counting_only_and_is_never_measured():
+    angled, scale, status, held, *_, passed = run([
+        call("choose_figure", **{**CHOOSE, "view": "angled"}), call("underlay_set_scale", **SCALE),
+        call("underlay_status"), {"do": "sources"}, *STATED, {"do": "submit"}],
+        host={"figure": FIGURE, "known": None})
+    mark = ("Not checked against a drawing: the figure is angled, and it is seen from an angle, so it is used to "
+            "count and order ports only and is never measured.")
+    assert angled["result"]["use"] == "count" and angled["result"]["say"] == mark
+    assert scale["ok"] is False and scale["refused"].startswith("underlay_set_scale: this figure cannot be scaled or measured")
+    assert status["result"]["use"] == "count" and status["result"]["measurable"] is False
+    assert held["unchecked"] == mark
+    assert passed["passed"] is True          # the work goes on, with the face marked
+
+
+@needs_node
+def test_a_figure_the_face_on_check_fails_is_marked_for_counting_only():
+    # the outline is 10% too tall for a 440 x 43.6 mm face, so the two axes disagree
+    *_, verdict, measure, held = run([
+        ALIGN[0], ALIGN[1], call("underlay_orthographic", **{**FACE_ON, "box": [300, 200, 4700, 680]}),
+        call("underlay_measure", a={"x": 300, "y": 200}, b={"x": 1300, "y": 200}), {"do": "sources"}],
+        host={"figure": FIGURE})
+    assert verdict["result"]["verdict"] == "count"
+    assert measure["ok"] is False and "can only be counted on" in measure["refused"]
+    assert held["figure"]["use"] == "count"
+    assert held["unchecked"].startswith("Not checked against a drawing: the figure failed the face-on check (not orthographic")
+
+
+@needs_node
+def test_with_no_face_on_figure_the_work_goes_on_and_the_face_is_marked_not_checked_against_a_drawing():
+    *_, none, held, submitted = run([
+        *STATED, call("no_figure", reason="the datasheet has only a three-quarter photograph"),
+        {"do": "sources"}, {"do": "submit"}], host={"known": None})
+    mark = "Not checked against a drawing: there is no face-on figure (the datasheet has only a three-quarter photograph)."
+    assert none["result"] == {"figure": None, "unchecked": mark}
+    assert held["figure"] is None and held["unchecked"] == mark
+    assert submitted["passed"] is True and submitted["review"]["stage"] == "sources"
+
+
+@needs_node
+def test_the_agent_reads_a_page_through_the_host_and_the_record_keeps_no_page_text_or_picture():
+    page = {"document": SHEET, "page": 3, "text": "Dimensions (W x H x D): 440 x 43.6 x 300 mm"}
+    look = {"document": SHEET, "page": 2, "width": 5000, "height": 1000, "reduction": 4,
+            "image": {"mediaType": "image/png", "data": "iVBORw0KGgo="}}
+    listed, read, seen, asked, record = run([
+        call("list_sources"), call("read_page", document=SHEET, page=3),
+        call("look_at_page", document=SHEET, page=2, box=[0, 0, 5000, 1000]), {"do": "asked"}, {"do": "record"}],
+        host={"list": [{"document": SHEET, "kind": "pdf", "pages": 4}], "text": page, "look": look})
+    assert listed == {"ok": True, "result": [{"document": SHEET, "kind": "pdf", "pages": 4}]}
+    assert read == {"ok": True, "result": page}
+    assert seen == {"ok": True, "result": look}
+    assert asked[1:] == [["text", {"document": SHEET, "page": 3}],
+                         ["look", {"document": SHEET, "page": 2, "box": [0, 0, 5000, 1000]}]]
+    kept = [a["result"] for a in record["actions"]]
+    assert kept == [{"kept": False},
+                    {"document": SHEET, "page": 3, "characters": 43, "kept": False},
+                    {"document": SHEET, "page": 2, "width": 5000, "height": 1000, "reduction": 4, "kept": False}]
+    assert "440 x 43.6" not in json.dumps(record) and "iVBOR" not in json.dumps(record)
+
+
+@needs_node
+def test_where_the_documents_are_not_held_the_reading_tools_say_so_and_the_stage_still_runs():
+    # a checkout: the skill reads the documents itself, and names the library's answer by its own means
+    read, device, *_, passed = run([
+        call("read_page", document=SHEET, page=3), *STATED, call("no_figure", reason="none"), {"do": "submit"}],
+        host={"known": None})
+    assert read == {"ok": False, "refused":
+                    "read_page: the documents are not held here. Read the page with your own tools."}
+    assert device["ok"] is True and passed["passed"] is True
+
+
+@needs_node
+def test_once_the_sources_are_approved_the_alignment_is_protected_and_measuring_is_still_a_tool():
+    *_, tools, measured, status, moved, renamed = run([
+        *STATED, *ALIGN, {"do": "submit"}, {"do": "verdict", "approved": True},
+        {"do": "tools"}, call("underlay_measure", a={"x": 300, "y": 200}, b={"x": 300, "y": 636}),
+        call("underlay_status"), call("underlay_shift", dx=2), call("set_device", **SET_DEVICE)],
+        host={"known": None, "figure": FIGURE})
+    assert [t["name"] for t in tools] == ["set_panel", "underlay_measure", "underlay_status"]
+    assert measured["result"]["mm"] == 43.6
+    assert status["result"]["use"] == "measure"
+    assert moved == {"ok": False, "refused":
+                     "underlay_shift belongs to the sources stage, which is approved and protected, so it cannot be changed."}
+    assert renamed["ok"] is False and "approved and protected" in renamed["refused"]
+
+
 @needs_node
 def test_the_open_stage_gives_its_tools_and_a_call_writes_the_panel_into_the_proposal():
-    stage, tools, before, made, files = run([
+    stage, tools, before, made, files = panel_run([
         {"do": "stage"}, {"do": "tools"}, {"do": "files"}, call(), {"do": "files"}])
-    panel = definitions()["stages"][0]
+    panel = definitions()["stages"][1]
     assert stage["id"] == "panel" and stage["state"] == "open"
     assert stage["instructions"] == panel["instructions"]
     assert tools == panel["tools"]
@@ -156,13 +444,13 @@ def test_the_open_stage_gives_its_tools_and_a_call_writes_the_panel_into_the_pro
 
 @needs_node
 def test_a_tool_is_refused_with_a_sentence_when_it_is_unknown_or_its_arguments_are_wrong():
-    unknown, negative, missing, extra, inherited, files = run([
+    unknown, negative, missing, extra, inherited, files = panel_run([
         call("add_cutout", x=1), call(**{**PANEL, "width": -5}),
         call(width=440, height=43.6, depth=300), call(**{**PANEL, "colour": "red"}),
         call("constructor", x=1), {"do": "files"}])
     assert inherited["ok"] is False and inherited["refused"].startswith("There is no tool named constructor")
     assert unknown == {"ok": False, "refused":
-                       "There is no tool named add_cutout. The open stage is the panel stage; its tools are: set_panel."}
+                       "There is no tool named add_cutout. The open stage is the panel stage; its tools are: set_panel, underlay_measure, underlay_status."}
     assert negative == {"ok": False, "refused": "set_panel: `width` must be more than 0, got -5."}
     assert missing["ok"] is False and missing["refused"].startswith("set_panel: `source` is required")
     assert extra["ok"] is False and "there is no `colour`" in extra["refused"]
@@ -171,11 +459,11 @@ def test_a_tool_is_refused_with_a_sentence_when_it_is_unknown_or_its_arguments_a
 
 @needs_node
 def test_a_review_opens_when_the_checks_pass_and_an_approval_closes_and_protects_the_stage():
-    _, submitted, review, tools, waiting, approved, stage, late, files = run([
+    _, submitted, review, tools, waiting, approved, stage, late, files = panel_run([
         call(), {"do": "submit"}, {"do": "review"}, {"do": "tools"}, call(**{**PANEL, "width": 441}),
         {"do": "verdict", "approved": True}, {"do": "stage"}, call(**{**PANEL, "width": 442}), {"do": "files"}],
         lint=[CLEAN])
-    shows = definitions()["stages"][0]["review"]["shows"]
+    shows = definitions()["stages"][1]["review"]["shows"]
     assert submitted == {"ok": True, "passed": True, "failures": [],
                          "review": {"stage": "panel", "passed": True, "failures": [], "shows": shows, "attempts": 0}}
     assert review == submitted["review"]
@@ -192,7 +480,7 @@ def test_a_review_opens_when_the_checks_pass_and_an_approval_closes_and_protects
 @needs_node
 def test_a_review_does_not_open_while_a_check_fails_and_the_failures_say_which_rule():
     # the library's own lint, on this checkout: a rack device with no `ru` is L125
-    _, failed, review, verdict, stage, _, passed = run([
+    _, failed, review, verdict, stage, _, passed = panel_run([
         call(**NO_RU), {"do": "submit"}, {"do": "review"}, {"do": "verdict", "approved": True}, {"do": "stage"},
         call(), {"do": "submit"}])
     assert failed["ok"] is True and failed["passed"] is False
@@ -207,14 +495,15 @@ def test_a_review_does_not_open_while_a_check_fails_and_the_failures_say_which_r
 
 @needs_node
 def test_submitting_before_anything_is_built_fails_and_names_the_tools():
-    (failed,) = run([{"do": "submit"}])
+    (failed,) = panel_run([{"do": "submit"}])
     assert failed["passed"] is False and failed["review"] is None
-    assert failed["failures"][0]["message"] == "Nothing has been built in the panel stage yet. Its tools are: set_panel."
+    assert failed["failures"][0]["message"] == (
+        "Nothing has been built in the panel stage yet. Its tools are: set_panel, underlay_measure, underlay_status.")
 
 
 @needs_node
 def test_after_the_attempt_limit_the_review_opens_with_the_failures_listed_and_cannot_be_approved():
-    _, one, two, three, review, approve, notes, stage = run([
+    _, one, two, three, review, approve, notes, stage = panel_run([
         call(**NO_RU), {"do": "submit"}, {"do": "submit"}, {"do": "submit"}, {"do": "review"},
         {"do": "verdict", "approved": True}, {"do": "verdict", "notes": "it is a 1U switch"}, {"do": "stage"}],
         lint=[L125, L125, L125])
@@ -232,12 +521,12 @@ def test_after_the_attempt_limit_the_review_opens_with_the_failures_listed_and_c
 
 @needs_node
 def test_a_verdict_with_notes_keeps_the_stage_open_for_another_call():
-    _, _, noted, tools, moved, again, approved = run([
+    _, _, noted, tools, moved, again, approved = panel_run([
         call(), {"do": "submit"}, {"do": "verdict", "notes": "about 2 mm too wide"}, {"do": "tools"},
         call(**{**PANEL, "width": 438}), {"do": "submit"}, {"do": "verdict", "approved": True}],
         lint=[CLEAN, CLEAN])
     assert noted["ok"] is True and noted["approved"] is False
-    assert [t["name"] for t in tools] == ["set_panel"]
+    assert [t["name"] for t in tools] == ["set_panel", "underlay_measure", "underlay_status"]
     assert moved["result"]["front"] == {"w": 438, "h": 43.6}
     assert again["passed"] is True and approved["approved"] is True
 
@@ -248,18 +537,21 @@ def test_the_action_record_lists_calls_and_verdicts_and_replaying_it_gives_the_s
              {"do": "verdict", "notes": "about 2 mm too wide"}, call(**{**PANEL, "width": 438}),
              {"do": "submit"}, {"do": "verdict", "approved": True}]
     # three checks are scripted, so the replay is shown to ask lint nothing
-    *_, files, record, replayed = run(steps + [{"do": "files"}, {"do": "record"}, {"do": "replay"}],
+    *_, files, record, replayed = panel_run(steps + [{"do": "files"}, {"do": "record"}, {"do": "replay"}],
                                       lint=[L125, CLEAN, CLEAN])
-    assert record["format"] == 1
+    assert record["format"] == 2
     assert record["device"] == {**DEVICE, "profile": "networking"}
-    assert [(a["stage"], a["type"]) for a in record["actions"]] == [
+    before = record["actions"][:len(SOURCES)]
+    assert {a["stage"] for a in before} == {"sources"} and before[-1]["type"] == "verdict"
+    actions = record["actions"][len(SOURCES):]
+    assert [(a["stage"], a["type"]) for a in actions] == [
         ("panel", "call"), ("panel", "call"), ("panel", "submit"), ("panel", "call"), ("panel", "submit"),
         ("panel", "verdict"), ("panel", "call"), ("panel", "submit"), ("panel", "verdict")]
-    first, refused, failed = record["actions"][:3]
+    first, refused, failed = actions[:3]
     assert (first["tool"], first["args"], first["ok"]) == ("set_panel", NO_RU, True)
     assert refused["ok"] is False and refused["refused"].startswith("There is no tool named add_cutout")
     assert failed["passed"] is False and failed["review"] is False and failed["failures"][0]["rule"] == "L125"
-    assert record["actions"][5] == {"stage": "panel", "type": "verdict", "approved": False, "notes": "about 2 mm too wide"}
+    assert actions[5] == {"stage": "panel", "type": "verdict", "approved": False, "notes": "about 2 mm too wide"}
     assert record["actions"][-1] == {"stage": "panel", "type": "verdict", "approved": True}
     # the proposal the replay builds is the one the session built, and it is a real one
     assert "width: 438\n" in files[0]["text"]
@@ -268,26 +560,48 @@ def test_the_action_record_lists_calls_and_verdicts_and_replaying_it_gives_the_s
 
 @needs_node
 def test_a_record_whose_call_no_longer_answers_as_recorded_does_not_replay():
-    _, record = run([call(), {"do": "record"}], lint=[])
-    record["actions"][0]["result"]["front"]["w"] = 999
+    _, record = panel_run([call(), {"do": "record"}], lint=[])
+    assert record["actions"][-1]["tool"] == "set_panel"
+    record["actions"][-1]["result"]["front"]["w"] = 999
     p = subprocess.run(["node", str(SCRIPT)], capture_output=True, text=True, cwd=ROOT, timeout=300,
                        input=json.dumps({"stages": definitions(), "cases": {"case": {
-                           "device": DEVICE, "steps": [{"do": "replay", "record": record}]}}}))
+                           "steps": [{"do": "replay", "record": record}]}}}))
     out = json.loads(p.stdout.strip().splitlines()[-1])
     assert out["ran"] is True
     (step,) = out["results"]["case"]["steps"]
-    assert "action 1 of 1 does not replay: set_panel now answers" in step["threw"]
+    assert "action 12 of 12 does not replay: set_panel now answers" in step["threw"]
 
 
 @needs_node
 def test_a_definition_that_names_a_tool_the_kit_does_not_have_is_refused():
     doc = definitions()
-    doc["stages"][0]["tools"][0]["name"] = "set_bezel"
+    doc["stages"][1]["tools"][0]["name"] = "set_bezel"
     p = subprocess.run(["node", str(SCRIPT)], capture_output=True, text=True, cwd=ROOT, timeout=300,
-                       input=json.dumps({"stages": doc, "cases": {"case": {"device": DEVICE, "steps": []}}}))
+                       input=json.dumps({"stages": doc, "cases": {"case": {"steps": []}}}))
     out = json.loads(p.stdout.strip().splitlines()[-1])
     assert out["ran"] is True
     assert "stage panel names the tool set_bezel, which this kit does not have" in out["results"]["case"]["error"]
+
+
+@needs_node
+def test_a_record_replays_the_device_the_facts_and_the_alignment_and_asks_the_host_nothing():
+    steps = [call("read_page", document=SHEET, page=3), *STATED, *ALIGN, {"do": "submit"},
+             {"do": "verdict", "approved": True}, call(), {"do": "sources"}, {"do": "files"}, {"do": "record"}]
+    *_, held, files, record = run(steps, lint=[], host={
+        "known": None, "figure": FIGURE, "text": {"document": SHEET, "page": 3, "text": "440 mm"}})
+    # the driver replays with no host at all, so what the page once answered comes from the record
+    (replayed,) = run([{"do": "replay", "record": record}])
+    assert replayed["record"] == record and replayed["files"] == files
+    assert replayed["stage"]["id"] == "panel"
+    assert held["figure"]["use"] == "measure" and held["figure"]["status"]["pxPerMm"] == 10
+    assert 'manufacturer: "Example"' in files[0]["text"] and "name: sw-48\n" in files[0]["text"]
+    # a record from before the device was named by a tool says so
+    old = {"format": 1, "device": DEVICE, "actions": []}
+    p = subprocess.run(["node", str(SCRIPT)], capture_output=True, text=True, cwd=ROOT, timeout=300,
+                       input=json.dumps({"stages": definitions(), "cases": {"case": {
+                           "steps": [{"do": "replay", "record": old}]}}}))
+    (step,) = json.loads(p.stdout.strip().splitlines()[-1])["results"]["case"]["steps"]
+    assert "not an action record of format 2 (it is format 1" in step["threw"]
 
 
 # ---- a file edited by hand (#1993) ---------------------------------------------
@@ -301,14 +615,14 @@ def edited(text_from, old="width: 440\n", new="width: 438\n"):
 
 @needs_node
 def test_a_file_edited_by_hand_is_submitted_in_place_of_what_the_tools_wrote_and_replays():
-    _, (written,) = run([call(), {"do": "files"}], lint=[])
+    _, (written,) = panel_run([call(), {"do": "files"}], lint=[])
     mine = edited(written["text"])
-    _, submitted, files, record, replayed = run([
+    _, submitted, files, record, replayed = panel_run([
         call(), {"do": "submit", "files": mine}, {"do": "files"}, {"do": "record"}, {"do": "replay"}], lint=[CLEAN])
     assert submitted["passed"] is True and submitted["review"]["stage"] == "panel"
     assert files == mine
-    assert [a["type"] for a in record["actions"]] == ["call", "edit", "submit"]
-    assert record["actions"][1] == {"stage": "panel", "type": "edit", "files": mine}
+    assert [a["type"] for a in record["actions"][len(SOURCES):]] == ["call", "edit", "submit"]
+    assert record["actions"][len(SOURCES) + 1] == {"stage": "panel", "type": "edit", "files": mine}
     assert replayed == {"files": mine, "record": record, "stage": replayed["stage"]}
     assert replayed["stage"]["state"] == "review"
 
@@ -316,14 +630,14 @@ def test_a_file_edited_by_hand_is_submitted_in_place_of_what_the_tools_wrote_and
 @needs_node
 def test_a_hand_edit_that_is_not_this_builds_device_is_refused_and_changes_nothing():
     other = [{"box": "device", "path": "example/other/device.yaml", "text": "name: other\n"}]
-    _, wrong, shape, files, record = run([
+    _, wrong, shape, files, record = panel_run([
         call(), {"do": "submit", "files": other}, {"do": "submit", "files": [{"path": "x"}]},
         {"do": "files"}, {"do": "record"}], lint=[])
     assert wrong == {"ok": False, "refused":
                      "A hand edit hands in this build's one device, a device box at example/sw-48/device.yaml."}
     assert shape == {"ok": False, "refused": "The files of a hand edit are a list of {box, path, text}."}
     assert "width: 440\n" in files[0]["text"]
-    assert [a["type"] for a in record["actions"]] == ["call"]
+    assert [a["type"] for a in record["actions"][len(SOURCES):]] == ["call"]
 
 
 # ---- an approved stage is protected from a hand edit (#1993) --------------------
@@ -333,22 +647,50 @@ APPROVED = [call(), {"do": "submit"}, {"do": "verdict", "approved": True}]
 
 @needs_node
 def test_a_check_fails_when_an_approved_stages_output_changed_and_says_what_moved():
-    *_, files = run(APPROVED + [{"do": "files"}], lint=[CLEAN], outputs=True)
+    *_, files = panel_run(APPROVED + [{"do": "files"}], lint=[CLEAN], outputs=True)
     text = files[0]["text"]
     note = edited(text, "confidence: datasheet", "confidence: drawing")      # not the panel's output
-    *_, same, moved, elsewhere, record = run(APPROVED + [
+    *_, same, moved, elsewhere, record = panel_run(APPROVED + [
         {"do": "check"}, {"do": "check", "files": edited(text)}, {"do": "check", "files": note}, {"do": "record"}],
         lint=[CLEAN], outputs=True)
-    assert same == {"ok": True, "passed": True, "failures": [], "approved": ["panel"]}
-    assert moved["ok"] is True and moved["passed"] is False and moved["approved"] == ["panel"]
+    assert same == {"ok": True, "passed": True, "failures": [], "approved": ["sources", "panel"]}
+    assert moved["ok"] is True and moved["passed"] is False and moved["approved"] == ["sources", "panel"]
     assert [f["message"] for f in moved["failures"]] == [
         "The panel stage is approved and its chassis.width changed from 440 to 438. "
         "Reopen the panel stage to change it."]
     assert moved["failures"][0]["check"] == "approved-output" and moved["failures"][0]["stage"] == "panel"
     assert elsewhere["passed"] is True
     # a check is a question; it is not part of how the proposal was built
-    assert [a["type"] for a in record["actions"]] == ["call", "submit", "verdict"]
-    assert record["actions"][1]["output"]["chassis.width"] == 440
+    assert [a["type"] for a in record["actions"][len(SOURCES):]] == ["call", "submit", "verdict"]
+    assert record["actions"][len(SOURCES) + 1]["output"]["chassis.width"] == 440
+    # the sources stage pinned the device's name before a file was drawn
+    assert record["actions"][len(SOURCES) - 2]["output"] == {
+        "name": "sw-48", "manufacturer": "Example", "model": "SW-48", "profile": "networking"}
+
+
+@needs_node
+def test_a_stage_is_not_submitted_over_a_changed_output_of_an_approved_stage():
+    _, (written,) = panel_run([call(), {"do": "files"}], lint=[])
+    renamed = edited(written["text"], 'model: "SW-48"', 'model: "SW-48X"')
+    _, failed, review = panel_run([call(), {"do": "submit", "files": renamed}, {"do": "review"}],
+                                  lint=[CLEAN], outputs=True)
+    assert failed["passed"] is False and review is None
+    assert [(f["check"], f["stage"], f["message"]) for f in failed["failures"]] == [
+        ("approved-output", "sources",
+         'The sources stage is approved and its model changed from "SW-48" to "SW-48X". '
+         "Reopen the sources stage to change it.")]
+
+
+@needs_node
+def test_a_tool_that_writes_no_file_leaves_a_hand_edit_in_place():
+    _, (written,) = panel_run([call(), {"do": "files"}], lint=[])
+    mine = edited(written["text"])
+    *_, status, files = run([
+        *STATED, *ALIGN, {"do": "submit"}, {"do": "verdict", "approved": True}, call(),
+        {"do": "submit", "files": mine}, {"do": "verdict", "notes": "check the depth"},
+        call("underlay_status"), {"do": "files"}], lint=[CLEAN], host={"known": None, "figure": FIGURE})
+    assert status["ok"] is True
+    assert files == mine
 
 
 # ---- the checkout command ------------------------------------------------------
@@ -362,7 +704,14 @@ def command(*args, ok=True, status=0):
     return json.loads(p.stdout)
 
 
-START = ("--vendor", "example", "--name", "sw-48", "--manufacturer", "Example", "--model", "SW-48")
+def started(rec):
+    """A build begun by the command and taken through the sources stage to its approval."""
+    stage = command("start", *rec)["stage"]
+    for step in STATED + [SOURCES[len(STATED)]]:
+        assert command("call", *rec, step["tool"], json.dumps(step["args"]))["ok"] is True, step
+    assert command("submit", *rec)["passed"] is True
+    assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": "panel"}
+    return stage
 
 
 @needs_node
@@ -374,20 +723,18 @@ def test_the_checkout_command_and_the_module_read_the_same_definition(tmp_path):
     assert in_module["instructions"] == shipped["stages"][0]["instructions"]
     # what the command reads in a checkout, and what it tells the skill
     assert command("definition") == shipped
-    record = tmp_path / "record.json"
-    started = command("start", "--record", record, "--vendor", "example", "--name", "sw-48",
-                      "--manufacturer", "Example", "--model", "SW-48")
-    assert started["stage"] == in_module
-    assert started["stage"]["instructions"] == shipped["stages"][0]["instructions"] != ""
+    first = started(("--record", tmp_path / "record.json"))
+    assert first == in_module
+    assert first["instructions"] == shipped["stages"][0]["instructions"] != ""
 
 
 @needs_node
-def test_the_checkout_command_runs_the_panel_stage_to_an_approval_and_writes_the_proposal(tmp_path):
+def test_the_checkout_command_runs_both_stages_to_an_approval_and_writes_the_proposal(tmp_path):
     record = tmp_path / "record.json"
     rec = ("--record", record)
-    command("start", *rec, "--vendor", "example", "--name", "sw-48", "--manufacturer", "Example", "--model", "SW-48")
-    assert "already holds a build" in command("start", *rec, "--vendor", "example", "--name", "sw-48",
-                                              "--manufacturer", "Example", "--model", "SW-48", ok=False)
+    started(rec)
+    assert "already holds a build" in command("start", *rec, ok=False)
+    assert command("files", *rec)["files"] == []          # the sources stage draws nothing
     made = command("call", *rec, "set_panel", json.dumps(PANEL))
     assert made["result"]["front"] == {"w": 440, "h": 43.6}
     submitted = command("submit", *rec)           # the library's own lint, on this checkout
@@ -405,7 +752,7 @@ def test_the_checkout_command_runs_the_panel_stage_to_an_approval_and_writes_the
     written = out / "devices" / "example" / "sw-48" / "device.yaml"
     assert written.read_text() == files[0]["text"]
     assert "width: 438\n" in written.read_text()
-    kinds = [a["type"] for a in json.loads(record.read_text())["actions"]]
+    kinds = [a["type"] for a in json.loads(record.read_text())["actions"][len(SOURCES):]]
     assert kinds == ["call", "submit", "verdict", "call", "submit", "verdict", "call"]
 
 
@@ -420,7 +767,10 @@ def test_the_skill_edits_the_file_submits_it_waits_for_the_verdict_and_an_approv
     rec = ("--record", tmp_path / "record.json")
     lib = tmp_path / "library"
     device = lib / "devices" / "example" / "sw-48" / "device.yaml"
-    command("start", *rec, *START)
+    command("start", *rec)
+    assert "the device is not named yet" in command("submit", *rec, "--from", lib, ok=False)
+    (tmp_path / "record.json").unlink()
+    started(rec)
     command("call", *rec, "set_panel", json.dumps(PANEL))
     command("files", *rec, "--out", lib)
     # the skill edits the file it was given, and hands the folder back
@@ -438,12 +788,16 @@ def test_the_skill_edits_the_file_submits_it_waits_for_the_verdict_and_an_approv
     assert command("verdict", *rec, "approve")["approved"] is True
     assert command("files", *rec)["files"][0]["text"] == device.read_text()
     # approved: the file as it stands passes, and a change to the panel fails the check
-    assert command("check", *rec, "--from", lib) == {"ok": True, "passed": True, "failures": [], "approved": ["panel"]}
+    assert command("check", *rec, "--from", lib) == {
+        "ok": True, "passed": True, "failures": [], "approved": ["sources", "panel"]}
     device.write_text(device.read_text().replace("depth: 310\n", "depth: 320\n"))
     failed = command("check", *rec, "--from", lib, status=1)
     assert failed["passed"] is False
     assert [f["message"] for f in failed["failures"]] == [
         "The panel stage is approved and its chassis.depth changed from 310 to 320. Reopen the panel stage to change it."]
+    # and so does a change to what the sources stage named, which is approved too
+    device.write_text(device.read_text().replace("depth: 320\n", "depth: 310\n").replace('model: "SW-48"', 'model: "SW-48X"'))
+    assert [f["stage"] for f in command("check", *rec, "--from", lib, status=1)["failures"]] == ["sources"]
     assert "give --from" in command("check", *rec, ok=False)
     assert "no device.yaml" in command("check", *rec, "--from", tmp_path / "nowhere", ok=False)
 
@@ -456,8 +810,11 @@ SKILL = ROOT / ".claude" / "skills" / "portrayal-model-device" / "SKILL.md"
 def test_the_skill_runs_the_stage_command_stops_at_a_review_and_holds_no_stage_instructions_of_its_own():
     skill = SKILL.read_text()
     flat = " ".join(skill.split())
-    for verb in ("status", "submit", "review", "verdict", "check"):
+    for verb in ("start", "status", "call", "submit", "review", "verdict", "check"):
         assert f"stage.mjs {verb}" in skill, verb
+    # the device is named by the first stage's tool, never on the command line
+    assert "--vendor" not in skill and "--underlay" not in skill and "stage.mjs underlay" not in skill
+    assert "--figure <page.png> choose_figure" in skill
     # the skill stops at a stage review and waits for the verdict in the chat
     assert "stop and wait for the answer in the chat" in flat.lower()
     assert "notes send you back into the same stage" in flat.lower()
@@ -472,7 +829,7 @@ def test_the_skill_runs_the_stage_command_stops_at_a_review_and_holds_no_stage_i
         (row,) = [line for line in skill.splitlines()
                   if line.startswith("|") and line.split("|")[2].strip() == stage["title"].lower()]
         assert "stage.mjs status" in row, row
-        assert [rule for c in stage["checks"] for rule in c["lint"] if re.search(rf"\b{rule}\b", row)] == [], row
+        assert [rule for c in stage["checks"] for rule in c.get("lint", []) if re.search(rf"\b{rule}\b", row)] == [], row
 
 
 def test_the_submit_steps_stay_in_the_skill_after_the_staged_procedure():

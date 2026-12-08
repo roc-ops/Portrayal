@@ -37,7 +37,12 @@ GUIDE = REPO / "docs" / "modelling-a-device.md"
 PARTS = ("title", "produces", "output", "instructions", "tools", "checks", "review")
 
 
-def _stage(raw, guide):
+KINDS = ("lint", "facts", "device", "figure")
+
+
+def _stage(raw, guide, defined):
+    """One stage of the document. `defined` is every tool an earlier stage
+    defined, by name: `same: <name>` offers one of them again."""
     sid = raw.get("id")
     if not sid:
         raise ValueError("a build stage has no id")
@@ -49,12 +54,23 @@ def _stage(raw, guide):
         raise ValueError(f"build stage {sid}: instructions names no `guide:` heading")
     if not isinstance(raw["output"], list) or any(not isinstance(p, str) or not p for p in raw["output"]):
         raise ValueError(f"build stage {sid}: output is a list of dotted paths into device.yaml")
+    tools = []
     for t in raw["tools"]:
+        if set(t) == {"same"}:
+            if t["same"] not in defined:
+                raise ValueError(f"build stage {sid}: `same: {t['same']}` names no tool an earlier stage defines")
+            tools.append(defined[t["same"]])
+            continue
         if not (t.get("name") and t.get("description") and isinstance(t.get("inputSchema"), dict)):
             raise ValueError(f"build stage {sid}: a tool needs name, description and inputSchema, got {t.get('name')!r}")
+        if t["name"] in defined:
+            raise ValueError(f"build stage {sid}: the tool {t['name']} is defined twice; a later stage says `same: {t['name']}`")
+        defined[t["name"]] = t
+        tools.append(t)
     for c in raw["checks"]:
-        if not (c.get("id") and c.get("says") and c.get("lint")):
-            raise ValueError(f"build stage {sid}: a check needs id, says and lint, got {c.get('id')!r}")
+        kinds = [k for k in KINDS if c.get(k)]
+        if not (c.get("id") and c.get("says") and len(kinds) == 1 and isinstance(c[kinds[0]], list)):
+            raise ValueError(f"build stage {sid}: a check needs id, says and one of {', '.join(KINDS)}, got {c.get('id')!r}")
     shows = raw["review"].get("shows") if isinstance(raw["review"], dict) else None
     if not shows or any(not (s.get("id") and s.get("says")) for s in shows):
         raise ValueError(f"build stage {sid}: review needs `shows`, each with id and says")
@@ -65,7 +81,7 @@ def _stage(raw, guide):
         "output": raw["output"],
         "guide": heading,
         "instructions": section(guide, heading).strip(),
-        "tools": raw["tools"],
+        "tools": tools,
         "checks": raw["checks"],
         "review": {"shows": shows},
     }
@@ -79,15 +95,13 @@ def stages(source, guide):
     attempts = doc.get("attempts")
     if not isinstance(attempts, int) or attempts < 1:
         raise ValueError("build-stages.yaml: attempts must be a whole number, 1 or more")
-    out = [_stage(s, guide) for s in doc.get("stages") or []]
+    defined = {}
+    out = [_stage(s, guide, defined) for s in doc.get("stages") or []]
     if not out:
         raise ValueError("build-stages.yaml defines no stage")
     ids = [s["id"] for s in out]
     if len(set(ids)) != len(ids):
         raise ValueError(f"build-stages.yaml: a stage id is used twice: {ids}")
-    tools = [t["name"] for s in out for t in s["tools"]]
-    if len(set(tools)) != len(tools):
-        raise ValueError(f"build-stages.yaml: a tool belongs to one stage only: {tools}")
     return {"format": 1, "attempts": attempts, "stages": out}
 
 

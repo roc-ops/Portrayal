@@ -74,14 +74,79 @@ async function over(face, ctx, options) {
   const r = await ctx.drawn(options);
   const u = ctx.underlay;
   if (!r.faces?.[face]) return { undrawn: true };
-  if (!u) return { picture: stagePicture({ face: r.faces[face] }), figure: 'none', note: `${UNCHECKED}: no source underlay was given.` };
-  if (!u.status.measurable) {
-    return { picture: stagePicture({ face: r.faces[face] }), figure: 'beside', beside: { href: u.href }, note: `${UNCHECKED}: ${u.status.why}` };
+  if (!u) return { picture: stagePicture({ face: r.faces[face] }), figure: 'none', note: ctx.unchecked ?? `${UNCHECKED}: no source underlay was given.` };
+  // a figure the sources stage has not settled for measuring is never under the model
+  if (!u.status.measurable || (ctx.sources && ctx.sources.figure.use !== 'measure')) {
+    return { picture: stagePicture({ face: r.faces[face] }), figure: 'beside', beside: { href: u.href },
+      note: ctx.unchecked ?? `${UNCHECKED}: ${u.status.why ?? 'the figure is not aligned'}` };
   }
   return { picture: stagePicture({ face: r.faces[face], underlay: { href: u.href, placement: u.status.placement } }), figure: 'under', note: null };
 }
 
+// ---- the sources and facts stage -------------------------------------------------
+const FACT_NAMES = { 'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth',
+  'rack-units': 'Rack units', weight: 'Weight', power: 'Power', airflow: 'Airflow' };
+const factName = id => FACT_NAMES[id] ?? id;
+const cited = s => (s?.document ? `${s.document}, page ${s.page}${s.where ? `, ${s.where}` : ''}` : null);
+
+function factsTable({ sources }) {
+  if (!sources) return { undrawn: true };
+  const d = sources.device;
+  return {
+    facts: [
+      ...(d ? [
+        { name: 'Manufacturer', value: d.manufacturer, source: cited(d.source) },
+        { name: 'Model', value: d.model, source: cited(d.source) },
+        { name: 'In the library as', value: `${d.vendor}/${d.name}`, source: null },
+      ] : []),
+      ...sources.facts.map(f => ({ name: factName(f.fact), value: f.value, source: cited(f) })),
+    ],
+    gaps: sources.gaps.map(g => ({ name: factName(g.fact), note: g.note })),
+    stops: sources.stops.map(s => s.says),
+  };
+}
+
+// The figure alone, in the model's millimetres, with the face it was checked
+// against outlined where the model will be drawn.
+function alignedPicture(href, status) {
+  const at = status.placement;
+  const o = status.orthographic;
+  return markup({
+    tag: 'svg',
+    attrs: { xmlns: SVG_NS, class: 'stage-picture', 'data-frame': 'mm', viewBox: `${at.x} ${at.y} ${at.width} ${at.height}` },
+    kids: [
+      underlayTree({ href, placement: at }),
+      ...(o ? [{ tag: 'rect', attrs: { class: 'face-outline', x: 0, y: 0, width: o.width, height: o.height }, kids: [] }] : []),
+    ],
+  });
+}
+
+function figureAlignment({ sources, href }) {
+  if (!sources) return { undrawn: true };
+  const f = sources.figure;
+  if (!f) return { figure: 'none', note: sources.unchecked ?? `${UNCHECKED}: no figure is chosen.`, figures: [] };
+  const where = { name: 'Figure', value: `${f.document}, page ${f.page}${f.figure ? `, ${f.figure}` : ''}` };
+  if (f.use !== 'measure') {
+    return {
+      figure: 'beside', beside: { href }, note: sources.unchecked ?? `${UNCHECKED}: ${f.status.why ?? 'the figure is not aligned yet'}`,
+      figures: [where, { name: 'Used for', value: f.use === 'count' ? 'counting and ordering ports only' : 'nothing yet' }],
+    };
+  }
+  const p = f.status.proof;
+  return {
+    figure: 'under', picture: alignedPicture(href, f.status), note: null,
+    figures: [
+      where,
+      { name: 'Scale', value: `${f.status.pxPerMm} pixels to the millimetre` },
+      { name: 'Proved on', value: `a known ${p.mm} mm, which measures ${p.measured} mm` },
+      { name: 'Used for', value: 'measuring' },
+    ],
+  };
+}
+
 const SHOWS = {
+  'facts-table': factsTable,
+  'figure-alignment': figureAlignment,
   'panel-over-underlay': ctx => over('front', ctx, { without: ['silkscreen'] }),
   async 'panel-figures'(ctx) {
     const r = await ctx.drawn({ without: ['silkscreen'] });
@@ -101,10 +166,12 @@ const SHOWS = {
 /**
  * What an open stage review shows. `review` is `build.review()`, `files` is
  * `build.files()`, `render` is `renderProposal` (or a checkout's own:
- * `(files, options) => Promise<result>`), `underlay` is `{href, status}` or
- * nothing.
+ * `(files, options) => Promise<result>`). `sources` is `build.sources()`: the
+ * device, the facts and the figure the sources stage holds. `href` is that
+ * figure as the page or the command can show it, a URL of the rendered page.
+ * With no `sources`, `underlay` gives a figure directly, as `{href, status}`.
  */
-export async function reviewContent({ review, files, render, underlay = null } = {}) {
+export async function reviewContent({ review, files, render, sources = null, href = null, underlay = null } = {}) {
   if (!review || !Array.isArray(review.shows)) throw new TypeError('reviewContent: give the open stage review, build.review()');
   const made = new Map();
   const drawn = options => {
@@ -112,10 +179,12 @@ export async function reviewContent({ review, files, render, underlay = null } =
     if (!made.has(key)) made.set(key, render(files, options));
     return made.get(key);
   };
+  if (!underlay && sources?.figure) underlay = { href, status: sources.figure.status };
+  const ctx = { drawn, underlay, sources, href, unchecked: sources?.unchecked ?? null };
   const shows = [];
   for (const s of review.shows) {
     const draw = Object.hasOwn(SHOWS, s.id) ? SHOWS[s.id] : null;
-    shows.push({ id: s.id, says: s.says, ...(draw ? await draw({ drawn, underlay }) : { undrawn: true }) });
+    shows.push({ id: s.id, says: s.says, ...(draw ? await draw(ctx) : { undrawn: true }) });
   }
   return { stage: review.stage, passed: review.passed, failures: review.failures, attempts: review.attempts, shows };
 }

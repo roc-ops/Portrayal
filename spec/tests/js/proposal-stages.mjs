@@ -3,11 +3,12 @@
 // what each step returned as one line of JSON for
 // spec/tests/test_proposal_stages.py to read. No model is involved.
 //
-// stdin: { stages, cases: { <name>: { device, steps: [step, ...] } } }
+// stdin: { stages, cases: { <name>: { steps: [step, ...], host?, lint?, outputs? } } }
 // `stages` is the stages document, or {bundleUrl} to read it as a page does,
 // with `loadStages`.
 // A step is one of:
 //   {do: 'stage'} {do: 'tools'} {do: 'review'} {do: 'files'} {do: 'record'}
+//   {do: 'sources'}            the device, the facts, the gaps and the figure
 //   {do: 'call', tool, args}   {do: 'submit'}   {do: 'verdict', approved, notes}
 //   {do: 'submit', files}      the stage submitted with files edited by hand
 //   {do: 'check', files}       whether an approved stage's output changed, in
@@ -19,6 +20,10 @@
 // checkout command's adapter, unless the case scripts lint's answers:
 // `lint: [[problem, ...], ...]` is what each successive check is told, and one
 // check more than the script holds throws.
+// `host` on a case scripts what the page or the checkout would answer:
+// {known: <the library's entry or null>, figure: {width, height, dpi},
+//  list: [...], text: {...}, look: {...}}. A part left out is a host that
+// cannot do it. Every question asked is kept, and {do: 'asked'} returns them.
 // `outputs: true` on a case gives the build the checkout's reader of a stage's
 // output (Python, `proposal_stages.py --outputs`), which is what an approval
 // pins; without it a build pins nothing, as on a page that only calls tools.
@@ -39,11 +44,13 @@ async function step(build, s) {
     case 'review': return build.review();
     case 'files': return build.files();
     case 'record': return build.record();
+    case 'sources': return build.sources();
     case 'call': return build.call(s.tool, s.args);
     case 'submit': return build.submit(s.files ? { files: s.files } : undefined);
     case 'verdict': return build.verdict({ approved: s.approved, notes: s.notes });
     case 'check': return build.check(s.files ? { files: s.files } : undefined);
     case 'replay': {
+      // no host and no lint: a replay asks nobody anything
       const again = await kit.replayRecord(s.record ?? build.record(), { stages: input.stages });
       return { files: again.files(), record: again.record(), stage: again.stage() };
     }
@@ -60,11 +67,13 @@ for (const [name, c] of Object.entries(input.cases)) {
       return { problems: said.shift() };
     }
     : real;
+  const asked = [];
+  const host = Object.fromEntries(Object.entries(c.host ?? {}).map(([k, v]) => [k, async args => { asked.push([k, args]); return v; }]));
   try {
-    const build = kit.createStagedBuild({ stages: input.stages, device: c.device, lint, outputs: c.outputs ? checkoutOutputs() : undefined });
+    const build = kit.createStagedBuild({ stages: input.stages, lint, host, outputs: c.outputs ? checkoutOutputs() : undefined });
     for (const s of c.steps) {
       try {
-        out.push(await step(build, s) ?? null);
+        out.push(s.do === 'asked' ? asked : await step(build, s) ?? null);
       } catch (e) {
         out.push({ threw: describeError(e) });
       }
