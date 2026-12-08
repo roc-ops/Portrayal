@@ -237,3 +237,11 @@ test('a cutouts review shows every opening over the underlay, counted and named 
   const none = await reviewContent({review: {...REVIEW, stage: 'cutouts', shows}, files: FILES, render: drawn(SOURCE)});
   assert.deepEqual(none.shows[1].figures, [{name: 'Openings', value: 'none: the face has no opening in it'}]);
 });
+
+test('the review of a reopened stage carries what the stages after it answered', async () => {
+  const later = [{stage: 'ears', passed: true, failures: []},
+    {stage: 'cutouts', passed: false, failures: [{check: 'cutouts-on-face', rule: 'L150', message: 'front: cutout p3 lies outside the face'}]}];
+  const got = await reviewContent({review: {...REVIEW, later}, files: FILES, render: renderer().render});
+  assert.deepEqual(got.later, later);
+  assert.equal((await reviewContent({review: REVIEW, files: FILES, render: renderer().render})).later, undefined);
+});

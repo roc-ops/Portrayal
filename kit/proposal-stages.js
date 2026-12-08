@@ -32,8 +32,11 @@
 //                     the same, for a proposal edited by hand (#1993): `files`
 //                     is the file set, with this build's device box in it, and
 //                     it is the proposal from then on. The record gains
-//                     {stage, type: 'edit', files} before the submission. A
-//                     later tool call writes the whole file again.
+//                     {stage, type: 'edit', files} before the submission. From
+//                     then on a tool that writes the device file is refused,
+//                     so the edit is never lost: the next change is made in
+//                     the file too. A file handed in exactly as the tools
+//                     wrote it is no edit.
 //   await build.check({files})
 //                     whether an approved stage's output changed, in `files`
 //                     or, left out, in the build's own:
@@ -141,7 +144,8 @@ export function loadStages({ bundleUrl } = {}) {
 // draft and its arguments, already checked against the tool's inputSchema,
 // changes the draft and returns the result the agent reads, or `refuse(why)`.
 // Positions and sizes an agent uses later come from these results.
-//   writes     the tool writes the device file, so a hand edit is replaced
+//   writes     the tool writes the device file, so it is refused once the
+//              file was edited by hand
 //   transient  the tool only reads a document for the agent. What it returns
 //              (a page's text, an image) is not kept in the action record, and
 //              a replay does not run it.
@@ -609,6 +613,13 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     name = String(name);
     const action = { stage: open()?.id ?? null, type: 'call', tool: name, args: copy(args) ?? null };
     let refused = refusal(name, args);
+    // A HAND EDIT IS NEVER DROPPED. A tool that writes the device file writes
+    // the whole of it from the tools' own draft, which knows nothing of an
+    // edit made in the file. So after one, such a tool is refused, and the
+    // change is made where the edit was: in the file.
+    if (!refused && handed && TOOLS[name].writes) {
+      refused = `${name}: device.yaml was edited by hand, and this tool would write the whole file again from the tools' own figures and lose that edit. Make this change in the file, and submit the file.`;
+    }
     let result;
     if (!refused) {
       const tool = TOOLS[name];
@@ -625,7 +636,6 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         refused = `${name}: ${String(e?.message ?? e).replace(/\.$/, '')}.`;
       }
       if (!refused) {
-        if (tool.writes) handed = null;      // the tool writes the whole file again, from the draft
         if (!tool.transient && Object.keys(asked ?? answers).length) action.host = copy(asked ?? answers);
       }
     }
@@ -733,8 +743,11 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   }
 
   function adopt(set) {
-    handed = set.map(f => ({ box: f.box, path: f.path.replace(/^devices\//, ''), text: f.text }));
-    actions.push({ stage: open().id, type: 'edit', files: copy(handed) });
+    const given = set.map(f => ({ box: f.box, path: f.path.replace(/^devices\//, ''), text: f.text }));
+    actions.push({ stage: open().id, type: 'edit', files: copy(given) });
+    // the file exactly as the tools wrote it is no edit, and the tools go on writing it
+    const own = !handed && given.length === 1 && draft.panel && given[0].text === deviceYaml(draft.device, draft);
+    if (!own) handed = given;
   }
 
   async function submit({ files: set } = {}) {
@@ -844,6 +857,15 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         state: approved.has(s.id) ? 'approved' : s !== now ? 'waiting' : review ? 'review' : 'open' }));
     },
     reopen,
+    // What each approved stage's review showed, for a check that has no record
+    // (`proposal_stages.py --check`). Plain JSON, with nothing of the machine in it.
+    pins() {
+      return {
+        format: 1,
+        device: draft.device ? `${draft.device.vendor}/${draft.device.name}` : null,
+        approved: Object.fromEntries(defs.filter(s => approved.has(s.id) && pinned.has(s.id)).map(s => [s.id, copy(pinned.get(s.id))])),
+      };
+    },
     stage() {
       const now = open();
       return now ? { ...copy(now), state: review ? 'review' : 'open', attempts } : null;

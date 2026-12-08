@@ -160,10 +160,39 @@ holds a face-on figure, say so with the stage's tool for that and carry on.
 
 **An approved stage is protected.** Its tools are refused. A hand edit cannot
 be refused, so check it: run
-`stage.mjs check --record <record.json> --from library` before you submit a
-later stage and before the Submit steps. It exits 1 and names what moved when
-an approved stage's output changed. Put the value back; if it has to change,
-say so to the person, because only they reopen a stage.
+`stage.mjs check --record <record.json> --from library` before the Submit
+steps. `submit` runs the same check, so a later stage is not submitted over a
+changed output of an approved one. It exits 1 and names what moved. Put the
+value back; if it has to change, say so to the person, because only the person
+reopens a stage.
+
+**Reopening.** When the person says an approved stage is wrong, run
+`stage.mjs reopen --record <record.json> <stage>`. Never run it on your own
+judgement. The stage opens again and the stages after it stay approved. Make
+the change, submit and write the review page as before. The page lists how the
+stages after it answered when their checks were run again. When the person
+approves, only the ones that fail come back, in order: `verdict` names them as
+`returned`, and `status` shows each stage's state. The figure's alignment is
+corrected this way after the first stage is approved: reopen that stage and
+use its `underlay_` tools.
+
+**Once you edit the file, keep editing the file.** After a hand edit is
+submitted, a tool that writes `device.yaml` is refused, because it would write
+the whole file from the tools' own figures and lose the edit. The tools that
+measure still work.
+
+**The check with no record.** The record stays in the scratch directory and is
+not committed. To run the check somewhere the record is not, write the pins
+and give them to the Python check:
+
+```sh
+node spec/tools/stage.mjs pins --record <record.json> --out <pins.json>
+python3 -m portrayal.proposal_stages --check <pins.json> --library library
+```
+
+The pins hold what each approved stage's review showed and no path of your
+machine. The check needs no Node and exits 1 when an approved output changed.
+Nothing commits the pins, so CI does not run it.
 
 A stage that `status` does not open yet has no definition: for it, follow the
 guide and the gates above as before.
