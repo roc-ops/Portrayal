@@ -117,7 +117,8 @@ def test_gate_4b_sits_between_gate_4_and_gate_5_and_the_skill_has_its_row():
         assert word in gate, f"Gate 4b does not mention {word}"
     skill = (ROOT / ".claude/skills/portrayal-model-device/SKILL.md").read_text()
     rows = [r.split("|")[1].strip() for r in skill.splitlines() if r.startswith("| ")]
-    assert rows.index("4") + 1 == rows.index("4b") == rows.index("5") - 1
+    # after gate 4 and the staged rows that follow it (the whole file, the rear, the other faces), and straight before gate 5
+    assert rows.index("4") < rows.index("4b") == rows.index("5") - 1
 
 
 def test_the_pull_request_template_asks_what_mates_each_connector():
