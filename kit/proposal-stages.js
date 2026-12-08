@@ -65,7 +65,13 @@
 //                     what each approved stage's review showed, for a check
 //                     that has no record
 //   build.files()     the proposal so far, a file set for lintProposal and
-//                     renderProposal: [{box, path, text}]
+//                     renderProposal: [{box, path, text}]. The device, and
+//                     the contract and skin of each shared candidate handed in.
+//   build.candidates()
+//                     the shared candidates of the parts answer (ADR 0003):
+//                     [{ref, for, newStandard, marks, built}]
+//   build.pointable() what on the face a person can point at: each opening,
+//                     legend and part, [{kind, id, face, box, says}]
 //   build.sources()   what the sources stage holds (#1992):
 //                     {device, inLibrary, facts, gaps, figure, noFigure,
 //                     unchecked, stops, notices}. `device` is null until set_device
@@ -113,6 +119,9 @@
 //   text({document, page})     {document, page, text}
 //   look({document, page, box})   {image: {mediaType, data}, ...}: the page or
 //                     a region of it, for the agent to see
+//   parts({list})     the parts answer for a parts list (partsCheck)
+//   component({ref})  a library part's {size: {w, h}, opening?}, or null. The
+//                     opening is {at, size} for a part that composes one
 // A tool whose host function is missing is refused with a sentence. A function
 // that throws refuses the call with its message. What `list`, `text` and
 // `look` return goes to the agent and is not kept in the record.
@@ -126,12 +135,17 @@
 // A CHECK IS OF ONE KIND. `facts`, `device` and `figure` ask what the sources
 // stage holds: each named fact stated or a gap, a device that is named and
 // fixed, a figure that is aligned, marked for counting, or absent.
+// `ears`, `cutouts`, `legends` and `parts` ask what the tools built: ears that
+// are stated, a face that has its openings or says it has none, legends that
+// belong to an opening, parts the parts check answered.
 // THE REST ARE THE LIBRARY'S OWN LINT (ADR 0001). A `lint` check lists rule
 // codes; a finding of one of them, error or warning, fails it (only an error,
 // for a check that says `severity: error`). `lint` is
 // `files => Promise<{problems}>`: lintProposal by default (give its options as
 // `lintOptions`), or the caller's own, which is how a checkout runs the Python
-// directly.
+// directly. A lint check with `unless: new-standard-needed` is not failed by
+// a finding on the files of a part the parts check marked so: lint reads files
+// and cannot see the mark, the stage can.
 //
 // A STAGE'S OUTPUT (#1993) is the keys of device.yaml its definition lists as
 // `output`. `outputs` is `files => Promise<{<stage id>: {<key>: value} | null}>`,
@@ -1203,7 +1217,26 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     return { ok: true, reopened: stage.id, closed, kept };
   }
 
+  // WHAT ON THE FACE A PERSON CAN POINT AT (spec #1984, story 33): each
+  // opening, legend and part the tools made, with its box in the face's
+  // millimetres for a page to lay a hit area over, and `says`, the name and
+  // figures the agent already knows it by. In drawing order: a part lies over
+  // its opening, so it comes after it. A mark that is a path has no box here.
+  function pointable() {
+    const at = x => `at ${x.at[0]}, ${x.at[1]}`;
+    const marked = new Set(candidatesOf(draft).map(c => c.ref));
+    return [
+      ...draft.cutouts.map(c => ({ kind: 'cutout', id: c.id, face: 'front', box: boxOf([c]),
+        says: `the opening ${c.id}, ${c.size[0]} x ${c.size[1]} mm ${at(c)}` })),
+      ...draft.legends.filter(l => l.text !== undefined).map(l => ({ kind: 'legend', id: l.id, face: 'front', box: inkBox(l),
+        says: `the legend ${l.id}, ${JSON.stringify(l.text)}, ${at(l)}` })),
+      ...draft.placements.map(x => ({ kind: 'component', id: x.id, face: 'front', box: boxOfPart(draft, x),
+        says: `the part ${x.id}, ${x.ref}${marked.has(x.ref) ? ', a shared candidate' : ''}, ${at(x)}` })).filter(x => x.box),
+    ];
+  }
+
   const api = {
+    pointable,
     stages() {
       const now = open();
       return defs.map(s => ({ id: s.id, title: s.title,

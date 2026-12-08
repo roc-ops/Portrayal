@@ -963,11 +963,11 @@ def test_a_shared_candidate_is_placed_with_its_contract_and_skin_and_the_person_
     contract, skin = (CANDIDATE_AT / "contract.yaml").read_text(), (CANDIDATE_AT / "skins" / "default.svg").read_text()
     told = ("A shared candidate is a part the library does not hold yet, built here for this device and marked for a "
             "maintainer. It may be redrawn after the proposal is submitted, when the shared part is written and swapped in.")
-    checked, placed, unbuilt, stranger, built, files, passed, review = parts_run([
+    checked, placed, unbuilt, stranger, built, files, passed, review, replayed = parts_run([
         call("check_parts", list=PARTS_LIST), call("place_component", id="p3", ref=CANDIDATE, x=74.5, y=12.2),
         {"do": "submit"}, call("add_candidate", ref="example/osfp@1", contract=contract, skin=skin),
         call("add_candidate", ref=CANDIDATE, contract=contract, skin=skin), {"do": "files"},
-        {"do": "submit"}, {"do": "review"}], parts_answer, lint=[CLEAN, CLEAN])
+        {"do": "submit"}, {"do": "review"}, {"do": "replay"}], parts_answer, lint=[CLEAN, CLEAN])
     assert checked["result"]["say"] == told + " Tell the person this once."
     assert placed["result"]["component"] == {"ref": CANDIDATE, "id": "p3", "at": [74.5, 12.2]}
     assert [(f["check"], f["message"]) for f in unbuilt["failures"]] == [
@@ -989,6 +989,8 @@ def test_a_shared_candidate_is_placed_with_its_contract_and_skin_and_the_person_
     assert review["notices"] == [{"id": "shared-candidate", "says": told}]
     assert review["candidates"] == [{"ref": CANDIDATE, "for": "osfp-xd", "newStandard": True,
                                      "marks": ["shared candidate", "new standard needed"], "built": True}]
+    # the record holds the parts answer the host gave, so it replays with no host and no library
+    assert replayed["files"] == files and replayed["stage"]["id"] == "components" and replayed["stage"]["state"] == "review"
 
 
 @needs_node
@@ -1023,6 +1025,37 @@ def test_the_components_go_to_review_only_when_every_part_has_an_opening_and_no_
     assert [(f["check"], f["rule"]) for f in legend["failures"]] == [("components-by-their-legends", "L14")]
     assert clean["passed"] is True and [s["id"] for s in clean["review"]["shows"]] == [
         "components-over-underlay", "components-list"]
+
+
+@needs_node
+def test_everything_on_the_face_can_be_pointed_at_by_its_name_and_its_box(parts_answer):
+    # the person clicks a part to say "this one" (spec story 33): the page needs each thing's box, and the
+    # agent needs its name and the tool-made figures it already knows it by
+    steps = [{"do": "pointable"}, call("check_parts", list=PARTS_LIST),
+             call("fill_cutouts", ids=["p1", "p2"], ref="std/sfp@1"),
+             call("place_component", id="p3", ref=CANDIDATE, x=74.5, y=12.2), {"do": "pointable"}]
+    before, _, _, _, after = parts_run(steps, parts_answer, lint=[])
+    assert before == [
+        {"kind": "cutout", "id": "p1", "face": "front", "box": {"x": 46, "y": 12, "w": 14.25, "h": 10.4},
+         "says": "the opening p1, 14.25 x 10.4 mm at 46, 12"},
+        {"kind": "cutout", "id": "p2", "face": "front", "box": {"x": 60.25, "y": 12, "w": 14.25, "h": 10.4},
+         "says": "the opening p2, 14.25 x 10.4 mm at 60.25, 12"},
+        {"kind": "cutout", "id": "p3", "face": "front", "box": {"x": 74.5, "y": 12, "w": 14.25, "h": 10.4},
+         "says": "the opening p3, 14.25 x 10.4 mm at 74.5, 12"},
+        {"kind": "cutout", "id": "sys", "face": "front", "box": {"x": 9.5, "y": 31.5, "w": 3, "h": 3},
+         "says": "the opening sys, 3 x 3 mm at 9.5, 31.5"},
+        {"kind": "legend", "id": "sys-label", "face": "front", "box": {"x": 9.2, "y": 28.06, "w": 3.6, "h": 1.64},
+         "says": 'the legend sys-label, "SYS", at 11, 29.5'}]
+    # a part is over its opening, so a click lands on the part: it comes last, and is drawn on top
+    assert [(x["kind"], x["id"]) for x in after] == [
+        ("cutout", "p1"), ("cutout", "p2"), ("cutout", "p3"), ("cutout", "sys"), ("legend", "sys-label"),
+        ("component", "p1"), ("component", "p2"), ("component", "p3")]
+    assert after[5] == {"kind": "component", "id": "p1", "face": "front", "box": {"x": 46.25, "y": 12.5, "w": 13.75, "h": 9.4},
+                        "says": "the part p1, std/sfp@1, at 46.25, 12.5"}
+    assert after[7]["says"] == "the part p3, example/osfp-xd@1, a shared candidate, at 74.5, 12.2"
+    # where nobody can say a part's size, it is pointed at by the opening it is in
+    unsized = parts_run([steps[1], steps[3], steps[4]], parts_answer, lint=[], host={"known": None, "parts": parts_answer})[-1]
+    assert unsized[-1]["id"] == "p3" and unsized[-1]["box"] == {"x": 74.5, "y": 12, "w": 14.25, "h": 10.4}
 
 
 # ---- reopening an approved stage (#1994) ----------------------------------------
@@ -1402,6 +1435,79 @@ def test_the_command_reopens_a_stage_and_the_approved_outputs_are_checked_with_n
     assert command("check", *rec, "--from", lib)["passed"] is True
     assert command("reopen", *rec, "bezel")["refused"].startswith("There is no stage named bezel.")
     assert "give the stage to reopen" in command("reopen", *rec, ok=False)
+
+
+DIST = ROOT / "library" / "dist"
+needs_build = pytest.mark.skipif(not (DIST / "components.json").is_file(), reason="library/dist not built")
+
+
+@needs_node
+@needs_build
+def test_the_command_runs_the_silkscreen_and_the_components_with_the_librarys_parts_check_and_lint(tmp_path):
+    # nothing is scripted: the parts check reads this checkout's published index, the sizes come from the
+    # contracts, and every check is the library's lint
+    rec = ("--record", tmp_path / "record.json")
+    started(rec)
+
+    def call(tool, **args):
+        return command("call", *rec, tool, json.dumps(args))
+
+    def approve():
+        assert command("submit", *rec)["passed"] is True
+        return command("verdict", *rec, "approve")
+    for tool, args in [("set_panel", PANEL), ("set_ears", EARS)]:
+        assert call(tool, **args)["ok"] is True
+        approve()
+    assert call("add_cutout_row", prefix="p", count=3, x=46, y=12, w=14.5, h=10, pitch=16)["ok"] is True
+    assert approve()["next"] == "silkscreen"
+    assert call("add_legend_row", prefix="n", owner="p", count=3, x=53.25, y=26, pitch=16, size=2)["ok"] is True
+    assert approve()["next"] == "components"
+
+    parts = call("check_parts", list="vendor: Example\nmodel: SW-48\n- port: sfp | count: 2 | form: single | face: front\n"
+                                     "- port: osfp-xd | count: 1 | form: single | face: front\n")["result"]
+    assert [(l["group"], l["ref"]) for l in parts["lines"]] == [("in-library", "std/sfp@1"), ("shared-candidate", CANDIDATE)]
+    assert parts["say"].endswith("Tell the person this once.")
+    # a library part is centred in its opening from the size its contract states
+    assert call("fill_cutouts", ids=["p1", "p2"], ref="std/sfp@1")["result"]["box"] == {"x": 46, "y": 12, "w": 30.5, "h": 10}
+    empty = command("submit", *rec)
+    found = sorted({(f["check"], f["rule"]) for f in empty["failures"]})
+    # the third opening is empty, its legend names a part that is not there, and the cages state no media
+    assert found == [("components-by-their-legends", "L14"), ("components-grouped", "L18"),
+                     ("components-in-cutouts", "L39")], empty["failures"]
+    assert "cutout p3 has nothing in it" in " ".join(f["message"] for f in empty["failures"])
+
+    assert call("set_group", id="sfp-plus", term="Port", role="traffic", attrs={"media": "sfp-plus", "speed": "10g"})["ok"] is True
+    assert call("fill_cutouts", ids=["p1", "p2"], ref="std/sfp@1", group="sfp-plus")["ok"] is True
+    assert call("place_component", id="p3", ref=CANDIDATE, x=78, y=12)["ok"] is True
+    unbuilt = command("submit", *rec)
+    assert ("components-parts-checked", None) in {(f["check"], f["rule"]) for f in unbuilt["failures"]}
+    built = call("add_candidate", ref=CANDIDATE, contract=(CANDIDATE_AT / "contract.yaml").read_text(),
+                 skin=(CANDIDATE_AT / "skins" / "default.svg").read_text())
+    assert built["result"]["marks"] == ["shared candidate", "new standard needed"]
+
+    # the candidate's opening is backed by no standard, and lint says so (L26); the stage excuses the marked part
+    files = command("files", *rec, "--out", tmp_path / "library")["files"]
+    assert (tmp_path / "library" / "components" / "example" / "osfp-xd" / "v1" / "contract.yaml").is_file()
+    lint = subprocess.run([__import__("sys").executable, "-m", "portrayal.proposal", "--library", "library", "--schemas", "spec/schemas"],
+                          input=json.dumps(files), capture_output=True, text=True, cwd=ROOT,
+                          env={**__import__("os").environ, "PYTHONPATH": str(ROOT / "spec" / "tools")})
+    assert ("L26", "example/osfp-xd/v1/contract.yaml") in {(x["rule"], x["path"]) for x in json.loads(lint.stdout)["problems"]}
+    passed = command("submit", *rec)
+    assert passed["passed"] is True and passed["failures"] == []
+    assert [n["id"] for n in passed["review"]["notices"]] == ["shared-candidate"]
+
+    # the review page is the page's review: the parts in a table, the candidate with its marks, and what the person is told
+    page = tmp_path / "review.html"
+    shown = command("review", *rec, "--out", page)
+    assert [s["id"] for s in shown["shows"]] == ["components-over-underlay", "components-list"]
+    html = page.read_text()
+    assert "<th>p1</th><td>std/sfp@1, Port 1 of sfp-plus, at 46, 12 mm</td>" in html
+    assert "<th>Shared candidate</th><td>example/osfp-xd@1, in place of osfp-xd: shared candidate, new standard needed</td>" in html
+    assert 'data-notice="shared-candidate">A shared candidate is a part the library does not hold yet' in html
+    assert 'data-class="silkscreen"' in html            # the printing is drawn in this review
+    assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": None}
+    # and the record replays: the next call starts from it
+    assert command("status", *rec)["stage"] is None
 
 
 # ---- the modelling skill follows the same procedure (#1993, ADR 0004) -----------

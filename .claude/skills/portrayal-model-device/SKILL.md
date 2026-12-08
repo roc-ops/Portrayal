@@ -159,6 +159,12 @@ From then on the stage's `underlay_` tools work on that figure, and every call
 is in the record. `status` lists them with their arguments. When no document
 holds a face-on figure, say so with the stage's tool for that and carry on.
 
+**The components stage reads the build.** Its parts check runs over the index
+in `library/dist`, so run `./build.sh` once before that stage. When a tool's
+answer carries a `say` about a shared candidate, tell the person once, in the
+chat, that a shared candidate may be redrawn after the proposal is submitted.
+The review page of that stage says it too.
+
 **An approved stage is protected.** Its tools are refused. A hand edit cannot
 be refused, so check it: run
 `stage.mjs check --record <record.json> --from library` before the Submit
