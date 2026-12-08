@@ -11,7 +11,12 @@ one copy of the method. A guide that loses a section stops the build here.
 It writes, next to the rest of the proposal bundle:
 
   proposal/stages.json   {format: 1, attempts, stages: [{id, face, title, produces,
-                          output, instructions, tools, checks, review}]}
+                          output, instructions, tools, checks, review}],
+                          side-runs: [{id, title, opens, stage, stages}]}
+
+A side run (#1997) is a short run of stages inside a stage of the device: a
+part the library lacks is built in one. `opens` is the tool that starts it and
+`stage` the stage of the device that offers that tool.
 
 The kit's staged build (`createStagedBuild` in `@portrayal/kit/proposal`) reads
 that file on a page. The checkout command (`spec/tools/stage.mjs`) asks this
@@ -45,7 +50,7 @@ GUIDE = REPO / "docs" / "modelling-a-device.md"
 PARTS = ("title", "produces", "output", "instructions", "tools", "checks", "review")
 
 
-KINDS = ("lint", "facts", "device", "figure", "ears", "cutouts", "legends", "parts", "faces", "ports", "proposal")
+KINDS = ("lint", "facts", "device", "figure", "ears", "cutouts", "legends", "parts", "part", "faces", "ports", "proposal")
 # the face a stage builds: the rear's stages are the front's again, and `all` is a
 # stage about the whole device (the other four faces, the audit)
 FACES = ("front", "rear", "all")
@@ -123,7 +128,37 @@ def stages(source, guide):
     ids = [s["id"] for s in out]
     if len(set(ids)) != len(ids):
         raise ValueError(f"build-stages.yaml: a stage id is used twice: {ids}")
-    return {"format": 1, "attempts": attempts, "stages": out}
+    sides = [_side_run(r, guide, defined, out) for r in doc.get("side-runs") or []]
+    ids += [s["id"] for r in sides for s in r["stages"]]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"build-stages.yaml: a stage of a side run takes an id that is used already: {ids}")
+    return {"format": 1, "attempts": attempts, "stages": out, "side-runs": sides}
+
+
+def _side_run(raw, guide, defined, stages):
+    """One side run (#1997): a short run of stages inside a stage of the
+    device. Its stages are read as the device's are. `opens` is the tool that
+    starts it, which a stage of the device offers and no stage of a run. The
+    front's components stage defines it and the rear's offers it again
+    (#1996): a part is built for whichever face is being built. `stage` is the
+    first stage that offers it."""
+    rid = raw.get("id")
+    if not (rid and raw.get("title") and raw.get("opens") and raw.get("stages")):
+        raise ValueError(f"build-stages.yaml: a side run needs id, title, opens and stages, got {rid!r}")
+    holders = [s["id"] for s in stages if any(t["name"] == raw["opens"] for t in s["tools"])]
+    if not holders:
+        raise ValueError(f"side run {rid}: `opens: {raw['opens']}` is the tool of a stage of the device, "
+                         f"and none offers it")
+    # a stage of the run may offer a tool of the run again (`same:`), never a tool of the device
+    own = {}
+    out = []
+    for s in raw["stages"]:
+        clash = [t["name"] for t in s.get("tools") or [] if t.get("name") in defined]
+        if clash:
+            raise ValueError(f"side run {rid}: the tool {clash[0]} is defined by a stage of the device already")
+        out.append(_stage(s, guide, own))
+    defined.update(own)
+    return {"id": rid, "title": raw["title"], "opens": raw["opens"], "stage": holders[0], "stages": out}
 
 
 def _at(doc, path):

@@ -17,6 +17,9 @@
 //   {do: 'candidates'}         the shared candidates of the parts answer
 //   {do: 'ports'}              every port by name, with the source it is cited from
 //   {do: 'finished'}           how the proposal is finished, and whether it is clean
+//   {do: 'shown'}              what the open stage review shows (reviewContent), drawing no device
+//   {do: 'runs'}               the side runs: each part the library lacks, with its stages
+//   {do: 'reopen', stage, part}   the person reopens an approved stage of a built part
 //   {do: 'check', files}       whether an approved stage's output changed, in
 //                              the build's files or in the ones given
 //   {do: 'replay'}             the record so far, replayed with no lint at all:
@@ -55,7 +58,10 @@ async function step(build, s) {
     case 'submit': return build.submit(s.files ? { files: s.files } : undefined);
     case 'verdict': return build.verdict({ approved: s.approved, notes: s.notes });
     case 'check': return build.check(s.files ? { files: s.files } : undefined);
-    case 'reopen': return build.reopen(s.stage);
+    case 'reopen': return build.reopen(s.stage, s.part ? { part: s.part } : undefined);
+    case 'runs': return build.runs();
+    case 'shown': return kit.reviewContent({ review: build.review(), files: build.files(), part: build.part(build.review()?.part),
+      render: async () => { throw new Error('this review draws no device'); } });
     case 'stages': return build.stages();
     case 'pointable': return build.pointable();
     case 'candidates': return build.candidates();
@@ -97,5 +103,5 @@ for (const [name, c] of Object.entries(input.cases)) {
 }
 // `ran` is read first: a script that never got here prints nothing, and a test
 // that only looked for refusals would see none and pass.
-console.log(JSON.stringify({ ran: true, results }));
-process.exit(0);
+// the exit waits for the pipe: a long answer was cut short when it did not
+process.stdout.write(`${JSON.stringify({ ran: true, results })}\n`, () => process.exit(0));

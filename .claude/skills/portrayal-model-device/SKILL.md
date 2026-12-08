@@ -173,6 +173,19 @@ answer carries a `say` about a shared candidate, tell the person once, in the
 chat, that a shared candidate may be redrawn after the proposal is submitted.
 The review page of that stage says it too.
 
+**A part the library lacks is built in a side run.** The parts check answers
+such a part as `new-vendor-component` or `shared-candidate`. Do not write it
+outside the stages. In the components stage, call the tool `status` lists for
+starting a part's run, with the ref the parts check wrote. `status` then shows
+the part's own stage, and steps 1 to 5 above apply to it unchanged: do what the
+stage says, submit, write the review page, stop, give the verdict. To write
+the part's files by hand, put them where `status` lists them under `runs`,
+below `library/components/`, and submit with `--from library`. When the part's
+last stage is approved, `status` shows the components stage again: place the
+part there. A stage of a built part is reopened with
+`stage.mjs reopen --record <record.json> <stage> --part <ref>`, on the
+person's word only.
+
 **An approved stage is protected.** Its tools are refused. A hand edit cannot
 be refused, so check it: run
 `stage.mjs check --record <record.json> --from library` before the Submit
