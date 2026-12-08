@@ -2451,6 +2451,80 @@ ref a device or layout box names that is neither shared nor in
 `library.components` (the parts check's `components` list). Each entry is
 `{ref, from: ['parts' | 'device'], contract: {box, path}, skin: {box, path}}`.
 
+### Building in stages
+
+A device is added one **build stage** at a time, and each stage ends in a
+**stage review** by a person (spec #1984, ADR 0004). `createStagedBuild` holds
+the proposal while it is built. It has no browser, storage or model in it: a
+page or a command gives an agent the open stage's tools and passes each call
+through.
+
+```js
+import { loadStages, createStagedBuild, replayRecord } from '@portrayal/kit/proposal';
+
+const stages = await loadStages({ bundleUrl: '/dist/proposal/' });   // the build's stages.json
+const build = createStagedBuild({
+  stages,
+  device: { vendor: 'acme', name: 'sw-48', manufacturer: 'Acme', model: 'SW-48' },
+  lintOptions: { bundleUrl: '/dist/proposal/' },                     // lintProposal's options
+});
+build.stage();      // {id, title, produces, instructions, tools, checks, review, state, attempts} or null
+build.tools();      // [{name, description, inputSchema}] for the open stage
+await build.call('set_panel', { width: 440, height: 43.6, depth: 300, ru: 1, source: 'datasheet p. 3' });
+                    // {ok: true, result}  or  {ok: false, refused: 'a sentence the agent can read'}
+await build.submit();              // runs the stage's checks: {ok, passed, failures, review, attemptsLeft}
+build.review();                    // the open stage review, or null: {stage, passed, failures, shows, attempts}
+build.verdict({ approved: true }); // or build.verdict({ notes: 'about 2 mm too wide' })
+build.files();                     // the proposal so far: [{box, path, text}], for lintProposal and renderProposal
+build.record();                    // the action record, plain JSON
+const again = await replayRecord(build.record(), { stages });        // the same proposal, no model, no lint
+```
+
+**The stages are not in the kit.** They are defined once, in
+`spec/schemas/build-stages.yaml`: what each stage produces, its instructions,
+its tools, its checks and what its review shows. The instructions are a heading
+of the modelling guide, and the build (`spec/tools/portrayal/proposal_stages.py`)
+writes the section under it into `dist/proposal/stages.json`. The kit
+implements each tool by name and each check, and throws on a definition that
+names a tool it does not have. Only the panel stage is defined so far.
+
+**What is refused.** `call` never throws on what an agent sends. It answers
+`{ok: false, refused}` for a tool no stage has, a tool of a stage that is not
+open yet, a tool of an approved stage, any tool while the stage waits for its
+review, and arguments that do not fit the tool's `inputSchema`. A refused call
+changes nothing and is still written to the action record.
+
+**When a review opens.** `submit` runs the open stage's checks. A check lists
+lint rule codes, and a finding of one of them, error or warning, fails it.
+`lint` is `lintProposal` unless the caller gives its own
+(`createStagedBuild({lint})`, a function from a file set to `{problems}`).
+When the checks pass, the stage review opens. When they fail, `submit` returns
+the failures and `attemptsLeft`. After the number of failed submissions the
+definitions give as `attempts` (3), the review opens anyway with the failures
+listed, so a person is never left watching an agent loop.
+
+**The verdict.** `verdict({notes})` sends the stage back to open, and the
+attempts start again. `verdict({approved: true})` closes the stage and protects
+it: its tools are refused from then on. An approval is refused while the
+review's checks fail.
+
+**The action record** is `{format: 1, device, actions}`. Each action is
+`{stage, type: 'call', tool, args, ok, result | refused}`,
+`{stage, type: 'submit', passed, failures, review}` or
+`{stage, type: 'verdict', approved, notes}`, in the order they happened.
+`replayRecord` makes each call again and takes submissions and verdicts as
+recorded, so it needs no lint. It throws when a call no longer answers as the
+record says.
+
+**In a checkout** the same module runs as `node spec/tools/stage.mjs`
+(`definition`, `start`, `status`, `call`, `submit`, `verdict`, `files`). It
+reads the definitions from the two source files, runs the library's lint as
+Python, and keeps the build as an action record in the file `--record` names.
+
+`createStagedBuild`, `replayRecord` and `loadStages` are part of the contract
+of `@portrayal/kit/proposal`, with the shapes above. `proposal-stages.js`, the
+module behind them, is not exported on its own.
+
 ## three.js
 
 `viewer3d.js` and `share.js` import `three` and `three/addons/` as bare

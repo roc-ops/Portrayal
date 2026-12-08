@@ -89,7 +89,10 @@ def test_what_the_gates_run_is_what_the_compiler_holds():
              # Add a device (#1946): build.sh writes the browser bundle and the
              # prompts, and the presenter's fallback server runs the same
              # proposal code (proposal, _layout, _render, _components)
-             "proposal_bundle", "proposal_prompts", "proposal_server"}
+             "proposal_bundle", "proposal_prompts", "proposal_server",
+             # the build stages (#1986): build.sh writes proposal/stages.json
+             # and spec/tools/stage.mjs asks it for the same document
+             "proposal_stages"}
     seen, stack = set(), list(entry)
     while stack:
         m = stack.pop()

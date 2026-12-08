@@ -1,0 +1,92 @@
+# The build stages of a device, defined once (ADR 0004, spec #1984).
+#
+# The Add a device page and the modelling skill both follow this file, and
+# neither holds stage instructions of its own. `proposal_stages.py` reads it
+# with the modelling guide and writes `dist/proposal/stages.json`, which the
+# kit's staged build (`createStagedBuild` in `@portrayal/kit/proposal`) and the
+# checkout command (`spec/tools/stage.mjs`) both read.
+#
+# A stage states:
+#   id, title     its name in a tool message and on the page
+#   produces      what the proposal holds once the stage is approved
+#   instructions  `guide:` a heading of docs/modelling-a-device.md. The section
+#                 under it is the instructions, so the guide stays the one copy
+#                 of the method. Never write the text here.
+#   tools         the calls an agent may make while the stage is open: `name`,
+#                 `description` and `inputSchema` (JSON Schema), as an agent is
+#                 given them. The kit implements each one by name and refuses
+#                 a definition that names a tool it does not have.
+#   checks        what must pass before the stage review opens. `lint:` lists
+#                 rule codes: a finding of any of them, error or warning, fails
+#                 the check. `says` is the sentence a person reads.
+#   review        `shows:` what the stage review puts in front of the person,
+#                 each an `id` the page draws and the sentence that names it.
+#
+# The stages are listed in the order they open.
+format: 1
+
+# How many failed submissions one stage takes before its review opens anyway,
+# with the failures listed, so a person is never left watching an agent loop.
+attempts: 3
+
+stages:
+  - id: panel
+    title: The panel
+    produces: >-
+      The chassis width, height and depth in millimetres, the rack units, how
+      the device mounts, and the size of the front face.
+    instructions:
+      guide: 'Stage 1: the panel'
+    tools:
+      - name: set_panel
+        description: >-
+          State the chassis: the body between the ear folds, in millimetres,
+          never the 482.6 mm rack face. The front face is drawn at this width
+          and height. Call it again to correct a figure; each call replaces
+          the last.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [width, height, depth, source]
+          properties:
+            width:
+              type: number
+              exclusiveMinimum: 0
+              description: Chassis width in mm, between the ear folds.
+            height:
+              type: number
+              exclusiveMinimum: 0
+              description: Chassis height in mm.
+            depth:
+              type: number
+              exclusiveMinimum: 0
+              description: Chassis depth in mm.
+            ru:
+              type: number
+              exclusiveMinimum: 0
+              description: Rack units, for a device that mounts in a rack.
+            mount:
+              type: string
+              enum: [rack, rack-face, rack-side, din-rail, wall, ceiling, strand, pedestal, desktop]
+              description: How the device is installed. Left out, it is `rack`.
+            confidence:
+              type: string
+              enum: [datasheet, drawing, measured, photo-measured, estimated]
+              description: What kind of source the figures come from. Left out, it is `datasheet`.
+            source:
+              type: string
+              minLength: 1
+              description: >-
+                Where the figures come from: the document, the page and the
+                row or figure, and the ear extent you subtracted if the source
+                gave the rack face.
+    checks:
+      - id: panel-lint
+        says: The file parses, fits the schema, is not drawn with its ears on, and says how it mounts.
+        lint: [L0, L1, L43, L125]
+    review:
+      shows:
+        - id: panel-over-underlay
+          says: The bare panel over the source underlay, with silkscreen left out.
+        - id: panel-figures
+          says: The chassis width, height and depth, the rack units and the source they come from.
