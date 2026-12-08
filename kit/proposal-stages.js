@@ -28,6 +28,17 @@
 //                     {ok: true, passed: false, failures, review}          the attempt limit
 //                     was reached, so the review opens with the failures listed
 //                     {ok: false, refused}                                 nothing to submit
+//   await build.submit({files})
+//                     the same, for a proposal edited by hand (#1993): `files`
+//                     is the file set, with this build's device box in it, and
+//                     it is the proposal from then on. The record gains
+//                     {stage, type: 'edit', files} before the submission. A
+//                     later tool call writes the whole file again.
+//   await build.check({files})
+//                     whether an approved stage's output changed, in `files`
+//                     or, left out, in the build's own:
+//                     {ok: true, passed, failures, approved}. It needs
+//                     `outputs` (below), asks no lint and records nothing.
 //   build.review()    the open stage review, or null:
 //                     {stage, passed, failures, shows, attempts}
 //   build.verdict({approved: true})  or  build.verdict({notes: 'what is wrong'})
@@ -60,6 +71,18 @@
 // `files => Promise<{problems}>`: lintProposal by default (give its options as
 // `lintOptions`), or the caller's own, which is how a checkout runs the Python
 // directly.
+//
+// A STAGE'S OUTPUT (#1993) is the keys of device.yaml its definition lists as
+// `output`. `outputs` is `files => Promise<{<stage id>: {<key>: value} | null}>`,
+// and this module does not read YAML, so the caller supplies it: a checkout
+// gives `proposal_stages.py --outputs`. With it, a submission that passes
+// records the stage's output (`review.output`, and `output` on the record's
+// submit action) and an approval pins it for `check`. Without it nothing is
+// pinned, which is enough where every edit is a tool call, because an approved
+// stage's tool is refused.
+// NOT DONE YET: `submit` of a later stage does not run `check` itself. Only one
+// stage is defined; when a second is, its submission must fail on a changed
+// output of an approved stage.
 import { asFolder, besidePage, once, readJson } from './proposal-load.js';
 
 const NAME = /^[a-z0-9][a-z0-9.-]*$/;

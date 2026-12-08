@@ -12,6 +12,7 @@ the library's own lint from this checkout (`python3 -m portrayal.proposal`),
 so no build is needed. Every Node test asserts the script ran.
 """
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -445,4 +446,44 @@ def test_the_skill_edits_the_file_submits_it_waits_for_the_verdict_and_an_approv
         "The panel stage is approved and its chassis.depth changed from 310 to 320. Reopen the panel stage to change it."]
     assert "give --from" in command("check", *rec, ok=False)
     assert "no device.yaml" in command("check", *rec, "--from", tmp_path / "nowhere", ok=False)
+
+
+# ---- the modelling skill follows the same procedure (#1993, ADR 0004) -----------
+
+SKILL = ROOT / ".claude" / "skills" / "portrayal-model-device" / "SKILL.md"
+
+
+def test_the_skill_runs_the_stage_command_stops_at_a_review_and_holds_no_stage_instructions_of_its_own():
+    skill = SKILL.read_text()
+    flat = " ".join(skill.split())
+    for verb in ("status", "submit", "review", "verdict", "check"):
+        assert f"stage.mjs {verb}" in skill, verb
+    # the skill stops at a stage review and waits for the verdict in the chat
+    assert "stop and wait for the answer in the chat" in flat.lower()
+    assert "notes send you back into the same stage" in flat.lower()
+    # what a stage asks is read from the definitions, never written into the skill
+    for stage in definitions()["stages"]:
+        sentences = [line.strip() for line in stage["instructions"].splitlines() if len(line.strip()) >= 40]
+        assert len(sentences) > 10, stage["id"]          # the section is really there to compare
+        assert [line for line in sentences if line in skill] == [], stage["id"]
+        for told in [stage["produces"], *(c["says"] for c in stage["checks"]), *(t["description"] for t in stage["tools"])]:
+            assert " ".join(told.split()) not in flat, told
+        # nor the stage's own gate: that row of the skill's table sends the reader to the command
+        (row,) = [line for line in skill.splitlines()
+                  if line.startswith("|") and line.split("|")[2].strip() == stage["title"].lower()]
+        assert "stage.mjs status" in row, row
+        assert [rule for c in stage["checks"] for rule in c["lint"] if re.search(rf"\b{rule}\b", row)] == [], row
+
+
+def test_the_submit_steps_stay_in_the_skill_after_the_staged_procedure():
+    skill = SKILL.read_text()
+    assert skill.index("## Build in stages") < skill.index("## Submit: the steps after Gate 5")
+    submit = skill[skill.index("## Submit: the steps after Gate 5"):skill.index("## How the method is written")]
+    steps = [line.split("|")[2].strip() for line in submit.splitlines() if re.match(r"\| \d \|", line)]
+    assert steps == ["Up to date", "The lock", "The exports", "The changelog", "The tests", "Preflight",
+                     "The sign-off", "The description"]
+    # only the human agrees to the Developer Certificate of Origin
+    assert "an assistant asks the contributor to read it and to say they agree" in " ".join(submit.split())
+    # and the submit steps are not a build stage
+    assert "devicelock" not in SOURCE.read_text() and "changelog" not in SOURCE.read_text()
 

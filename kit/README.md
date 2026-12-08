@@ -2545,14 +2545,135 @@ review's checks fail.
 recorded, so it needs no lint. It throws when a call no longer answers as the
 record says.
 
+**A file edited by hand.** The procedure does not fix how an edit is made: a
+page calls tools, a skill may edit `device.yaml`. `submit({files})` takes the
+edited file set, `[{box, path, text}]` with this build's device box in it, and
+it is the proposal from then on. The record gains
+`{stage, type: 'edit', files}` before the submission, so a replay gives the
+same files. A later tool call writes the whole file again from what the tools
+hold, and the hand edit is gone.
+
+**An approved stage is protected from a hand edit too.** A stage's definition
+lists the keys of `device.yaml` it owns as `output:` (the panel:
+`chassis.width`, `chassis.height`, `chassis.depth`, `chassis.ru`,
+`chassis.mount`, `views.front.size`). Give the build `outputs`, a function
+from a file set to `{<stage id>: {<key>: value}}`, and a submission that
+passes records the stage's output (`review.output`, and `output` on the
+record's submit action); the approval pins it.
+`await build.check({files})` then answers
+`{ok: true, passed, failures, approved}`: a failure for every key of an
+approved stage that changed, each with `check: 'approved-output'`, the `stage`
+and a `message` that names the key and both values. With no `files` it
+compares the build's own. A check asks no lint and writes nothing to the
+record. An approved stage whose output was never recorded fails the check
+with that reason. In a checkout, `outputs` is `proposal_stages.py --outputs`;
+a page that only calls tools needs none, because the tool is refused. `check`
+is not yet run inside `submit` for a later stage: only one stage is defined.
+
 **In a checkout** the same module runs as `node spec/tools/stage.mjs`
-(`definition`, `start`, `status`, `call`, `submit`, `verdict`, `files`). It
-reads the definitions from the two source files, runs the library's lint as
-Python, and keeps the build as an action record in the file `--record` names.
+(`definition`, `start`, `status`, `call`, `submit`, `verdict`, `files`,
+`check`, `underlay`, `review`). It reads the definitions from the two source
+files, runs the library's lint as Python, and keeps the build as an action
+record in the file `--record` names. `submit --from <library folder>` submits
+the device as it was edited there, `check --from <library folder>` exits 1
+when an approved stage's output changed, and `review --out <page.html>` writes
+the local page of the open stage review (below).
 
 `createStagedBuild`, `replayRecord` and `loadStages` are part of the contract
 of `@portrayal/kit/proposal`, with the shapes above. `proposal-stages.js`, the
 module behind them, is not exported on its own.
+
+### The source underlay
+
+A **source underlay** is a face-on figure from the sources, scaled to
+millimetres, that a proposal is built over (#1987, spec #1984). The scaling
+code was written in the site and lives here since #1993, so the Add a device
+page and a checkout's local review page use one copy.
+
+```js
+import { createUnderlay, callUnderlay, CALLS, underlayLayer, underlayTree, markup } from '@portrayal/kit/proposal';
+
+const u = createUnderlay({ width: fig.width, height: fig.height });   // the rendered figure, in pixels
+u.setScale({ fit: [{ a, b, mm }], proof: { a, b, mm } });             // points in figure pixels
+u.setOrigin({ x, y });                                                // the pixel at the face's top-left corner
+u.status();     // {width, height, pxPerMm, rescaled, proof, orthographic, measurable, why, placement}
+const g = underlayLayer({ href, placement: u.placement(), grid: 10 }); // <g class="source-underlay">, DOM
+const text = markup(underlayTree({ href, placement: u.placement() })); // the same group as SVG text
+```
+
+Every call takes and returns plain JSON, and one that cannot do what it was
+asked answers `{ok: false, error}`; none throws. `CALLS` maps each name to a
+line saying what it is for, and `callUnderlay(u, name, args)` runs one by name.
+
+| Call | Arguments | Returns |
+|---|---|---|
+| `setScale` | `{fit: [{a, b, mm}, ...], proof: {a, b, mm}}` | `{ok, pxPerMm, residuals, proof: {mm, measured, error, errorPct, allowed, ok}, error?}` |
+| `measure` | `{a, b}` | `{ok: true, mm, dx, dy}` |
+| `orthographic` | `{box: [x0, y0, x1, y1], width, height}` | `{ok, verdict: 'measure' \| 'count', pxPerMm: {x, y}, disagreementPct, message}` |
+| `setOrigin` | `{x, y}` | `{ok, placement}` |
+| `shift` | `{dx, dy}` in mm | `{ok, placement}` |
+| `rescale` | `{factor, about?}` | as `setScale`, plus `placement` |
+| `status` | none | the status above |
+
+- The scale is one px/mm for both axes, least squares through zero over the
+  fitted features. It is proved on a second known size the fit did not use:
+  inside 1% of that size, and never tighter than two pixels.
+- `measure` is refused until a scale is set and its proof passes, and again
+  once `orthographic` has said `count`. The verdict turns at 2%, as Gate 1 of
+  the modelling guide does.
+- `placement()` is `{x, y, width, height, mmPerPx}`: the figure's box in the
+  model frame, which is millimetres from the face's top-left corner. A face is
+  drawn in the same frame, so a model laid over the group lines up.
+  `toMm(pixel)`, `toPx(point)` and `state()` (which `createUnderlay` reopens)
+  are on the object too.
+- The drawing is made once, as a tree of `{tag, attrs, kids}`
+  (`underlayTree`). `underlayLayer` and `underlaySvg` make DOM nodes of it and
+  take `document` as an option; `markup` makes text. The grid is
+  `<g class="underlay-grid">`: a `<line data-mm-x>` or `<line data-mm-y>` every
+  `grid` mm, class `major` on every fifth with its millimetres as text. The
+  page styles the lines.
+
+Opening a PDF or an image and rendering it to pixels is the page's work and
+stays in the site.
+
+### What a stage review shows
+
+`build.review().shows` lists what a stage review puts in front of the person.
+`reviewContent` makes those things, for the page and for a checkout alike:
+
+```js
+import { reviewContent, stagePicture } from '@portrayal/kit/proposal';
+
+const content = await reviewContent({
+  review: build.review(), files: build.files(),
+  render: renderProposal,                              // (files, options) => the renderProposal result
+  underlay: { href, status: u.status() },              // or leave it out
+});
+content;   // {stage, passed, failures, attempts, shows: [{id, says, ...}]}
+```
+
+| `shows` id | What the entry gains |
+|---|---|
+| `panel-over-underlay` | `picture`: one `<svg class="stage-picture">` as text, the front face over the underlay. `figure`: `'under'`, `'beside'` or `'none'`. `beside: {href}` and `note` when the figure is not under the model. |
+| `panel-figures` | `figures`: `[{name, value}]`, the chassis width, height, depth, rack units, mount and source. |
+| any other | `undrawn: true`. Say so on the page; never show an empty box. |
+
+- `reviewContent` asks `render` for the drawing with
+  `{without: ['silkscreen']}`, because the panel is compared bare. In a
+  checkout that is `proposal_render.py --without silkscreen`. **`renderProposal`
+  in the browser does not read `without` yet** and draws the silkscreen; for a
+  proposal in the panel stage there is none to draw.
+- The figure goes under the model only when `status.measurable` is true. A
+  figure with no proved scale, or one that may only be counted on, comes back
+  `'beside'` with the reason in `note`, which starts "Not checked against a
+  drawing". With no underlay at all, `figure` is `'none'` and the note says so.
+- `stagePicture({face, underlay: {href, placement}, grid})` is the picture
+  alone. The face is nested at its own viewBox, the underlay group is drawn
+  before it, and the picture's box holds both. It is text; a page parses it or
+  sets it as markup, and styles `.stage-model` (the fade) and the grid.
+
+The local page a checkout writes (`node spec/tools/stage.mjs review`) wraps
+this content in one HTML file that loads nothing but the figure.
 
 ## three.js
 
