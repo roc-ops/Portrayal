@@ -23,6 +23,7 @@
 //   node spec/tools/stage.mjs check   --record r.json --from library
 //   node spec/tools/stage.mjs review  --record r.json --out review.html
 //   node spec/tools/stage.mjs reopen  --record r.json panel
+//   node spec/tools/stage.mjs reopen  --record r.json part-body --part acme/psu-150w@1
 //   node spec/tools/stage.mjs pins    --record r.json --out pins.json
 //
 // Every answer is one JSON document on stdout. `status` is the open stage with
@@ -42,6 +43,14 @@
 // The stages after it stay approved. When the reopened stage is submitted,
 // their checks run again, the review lists what they said (`review.later`),
 // and an approval sends back only the ones that fail (`returned`).
+//
+// A PART THE LIBRARY LACKS (#1997) is built in a side run: `call build_component`
+// in the components stage opens it, and `status`, `call`, `submit`, `review` and
+// `verdict` then work on the part's own stages until the last one is approved.
+// `status` lists the runs, each with the two files of its part. The skill may
+// write those files by hand under `<folder>/components/` and hand them in with
+// `submit --from <folder>`, as it does the device. `reopen <stage> --part <ref>`
+// opens an approved stage of a built part again, on the person's word only.
 //
 // THE CHECK WITH NO RECORD (#1994). The record is the session's and is not
 // committed, so `check` cannot run where the record is not. `pins --out` writes
@@ -166,7 +175,7 @@ const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 /** The page a stage review is read on: `content` is reviewContent's answer,
  *  `stage` the open stage, `device` the record's. One file that loads nothing
  *  but the figure, and sends nothing. */
-export function reviewPage(content, { stage, device }) {
+export function reviewPage(content, { stage, device, part = null }) {
   const table = rows => `<table>${rows.map(r => `<tr>${r.map((c, i) => (i ? `<td>${esc(c ?? '')}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table>`;
   const shows = content.shows.map(s => {
     const parts = [];
@@ -210,6 +219,7 @@ h1 { font-size: 1.4rem; margin: 0 0 4px; } h2 { font-size: 1rem; margin: 28px 0 
 .device, .answer { color: var(--soft); } .note, .failed { color: var(--warn); }
 .picture { border: 1px solid var(--line); background: #fff; overflow-x: auto; }
 .picture > svg { display: block; width: 100%; min-width: 900px; height: auto; }
+.picture > svg.part-picture { min-width: 0; max-width: 720px; max-height: 70vh; margin: 12px auto; }
 .source-underlay line { stroke: var(--grid); stroke-width: 0.08; opacity: 0.45; } .source-underlay line.major { stroke-width: 0.16; opacity: 0.8; }
 .source-underlay text { font: 2.4px sans-serif; fill: var(--grid); }
 .stage-model { opacity: 0.6; }
@@ -224,6 +234,7 @@ th { font-weight: 600; white-space: nowrap; }
 <main>
 <h1>Stage review: ${esc(stage.title)}</h1>
 <p class="device">${device ? `${esc(device.manufacturer)} ${esc(device.model)} (${esc(device.vendor)}/${esc(device.name)})` : 'The device is not named yet.'}</p>
+${part ? `<p class="device" data-part="${esc(part)}">A part the library lacks, built for this device: ${esc(part)}. It is shown alone here, and over the source figure once it is placed.</p>` : ''}
 ${checks}
 ${again}
 ${(content.notices ?? []).filter(n => n.id === 'shared-candidate').map(n => `<p class="note" data-notice="${esc(n.id)}">${esc(n.says)}</p>`).join('\n')}
@@ -281,17 +292,21 @@ async function main(argv) {
     const path = `${vendor}/${name}/device.yaml`;
     const at = join(o.from, 'devices', path);
     if (!existsSync(at)) throw new Error(`there is no device.yaml at ${at}; \`files --out\` writes it there`);
-    // a shared candidate's contract and skin travel with the device, and may be edited there too
-    const own = build.files().filter(f => f.box !== 'device').map(f => {
-      const there = join(o.from, 'components', f.path);
-      return existsSync(there) ? { ...f, text: readFileSync(there, 'utf8') } : f;
-    });
+    // The contract and skin of a part built in a side run travel with the
+    // device, and may be written or edited there too: each is read where it
+    // is, and one the folder does not hold stays as the tools have it.
+    const had = new Map(build.files().filter(f => f.box !== 'device').map(f => [f.path, f]));
+    const own = build.runs().flatMap(r => r.files).map(p => {
+      const there = join(o.from, 'components', p);
+      const box = p.endsWith('.svg') ? 'skin' : 'component';
+      return existsSync(there) ? { box, path: p, text: readFileSync(there, 'utf8') } : had.get(p) ?? null;
+    }).filter(Boolean);
     return [{ box: 'device', path, text: readFileSync(at, 'utf8') }, ...own];
   };
   const save = () => writeFileSync(o.record, `${JSON.stringify(build.record(), null, 1)}\n`);
   switch (verb) {
     case 'start': save(); return { stage: build.stage() };
-    case 'status': return { stage: build.stage(), review: build.review(), stages: build.stages() };
+    case 'status': return { stage: build.stage(), review: build.review(), stages: build.stages(), runs: build.runs() };
     case 'call': {
       const r = await build.call(o._[0], JSON.parse(o._[1] ?? '{}'));
       save();
@@ -308,11 +323,11 @@ async function main(argv) {
       if (!o.out) throw new Error('give --out <file>, the page to write');
       const sources = build.sources();
       const href = sources.figure?.file ? pathToFileURL(sources.figure.file).href : null;
-      const content = await reviewContent({ review, files: build.files(), render: checkoutRender(), sources, href });
+      const content = await reviewContent({ review, files: build.files(), render: checkoutRender(), sources, href, part: build.part(review.part) });
       mkdirSync(dirname(resolve(o.out)), { recursive: true });
-      writeFileSync(o.out, reviewPage(content, { stage: build.stage(), device: build.record().device }));
+      writeFileSync(o.out, reviewPage(content, { stage: build.stage(), device: build.record().device, part: review.part }));
       return {
-        page: o.out, stage: content.stage, passed: content.passed, failures: content.failures,
+        page: o.out, stage: content.stage, ...(review.part ? { part: review.part } : {}), passed: content.passed, failures: content.failures,
         shows: content.shows.map(({ id, figure, note, undrawn }) => ({ id, figure, note, undrawn })),
         next: 'Show the person this page, then stop and wait for their answer in the chat. Give it with `verdict`: approve, or notes that say what is wrong.',
       };
@@ -328,7 +343,7 @@ async function main(argv) {
     }
     case 'reopen': {
       if (!o._[0]) throw new Error(`give the stage to reopen: ${build.stages().filter(s => s.state === 'approved').map(s => s.id).join(', ') || 'none is approved yet'}`);
-      const r = build.reopen(o._[0]);
+      const r = build.reopen(o._[0], o.part ? { part: o.part } : undefined);
       save();
       return r;
     }

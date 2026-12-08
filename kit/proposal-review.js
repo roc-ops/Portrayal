@@ -30,6 +30,7 @@
 // `renderProposal`. Nothing here draws a device; it places the drawing over the
 // figure.
 import { SVG_NS, markup, underlayTree } from './proposal-underlay.js';
+import { partFigures, partPaths, partShapes } from './proposal-part.js';
 
 const round = v => Math.round((v + Number.EPSILON) * 1000) / 1000 || 0;
 
@@ -227,11 +228,36 @@ async function componentsList(ctx) {
     ...parts.map(p => ({ name: p.id, value: [p.ref, numbered(p), turned(p), p.at ? at(p) : null].filter(Boolean).join(', ') })),
     // a shared candidate is listed with its marks: they are the parts check's, and travel with it
     ...(ctx.review.candidates ?? []).map(c => ({ name: 'Shared candidate',
-      value: `${c.ref}, in place of ${c.for}: ${c.marks.join(', ')}${c.built ? '' : '; its contract and skin are not handed in yet'}` })),
+      value: `${c.ref}, in place of ${c.for}: ${c.marks.join(', ')}${c.built ? '' : '; it is not built yet'}` })),
   ] };
 }
 
+// ---- a part the library lacks, built in a side run (#1997) --------------------------
+// The part is shown alone, in its own millimetres: its skin as the proposal
+// holds it, whether the tools wrote it or a hand did. It is seen over the
+// source underlay once it is placed, at the review of the stage that places it.
+function partPicture(ctx) {
+  const ref = ctx.review.part;
+  const skin = ref && ctx.files.find(f => f.path.replace(/^components\//, '') === partPaths(ref).skin);
+  if (!skin) return { undrawn: true };
+  const model = nested(skin.text);
+  const { x, y, width, height } = model.box;
+  return { figure: 'none', note: null, picture: markup({
+    tag: 'svg',
+    attrs: { xmlns: SVG_NS, class: 'stage-picture part-picture', 'data-frame': 'mm', viewBox: `${round(x)} ${round(y)} ${round(width)} ${round(height)}` },
+    kids: [{ tag: 'g', attrs: { class: 'stage-model' }, kids: [{ raw: model.svg }] }],
+  }) };
+}
+// What the tools hold of the part. A part whose files were written by hand is
+// read in the files themselves: the kit reads no YAML.
+const byHand = ctx => [{ name: 'Part', value: `${ctx.review.part}: its files were written by hand, and are read in the files` }];
+const partListed = list => ctx => ({ figures: ctx.part?.body ? list(ctx.part) : byHand(ctx) });
+
 const SHOWS = {
+  'part-outline': partPicture,
+  'part-figures': partListed(partFigures),
+  'part-drawing': partPicture,
+  'part-shapes': partListed(partShapes),
   'legends-over-underlay': ctx => over('front', ctx, {}),
   'legends-list': legendsList,
   'components-over-underlay': ctx => over('front', ctx, {}),
@@ -264,9 +290,11 @@ const SHOWS = {
  * `(files, options) => Promise<result>`). `sources` is `build.sources()`: the
  * device, the facts and the figure the sources stage holds. `href` is that
  * figure as the page or the command can show it, a URL of the rendered page.
+ * `part` is `build.part(review.part)` for a review of a side run's stage: the
+ * part as its tools hold it.
  * With no `sources`, `underlay` gives a figure directly, as `{href, status}`.
  */
-export async function reviewContent({ review, files, render, sources = null, href = null, underlay = null } = {}) {
+export async function reviewContent({ review, files, render, sources = null, href = null, underlay = null, part = null } = {}) {
   if (!review || !Array.isArray(review.shows)) throw new TypeError('reviewContent: give the open stage review, build.review()');
   const made = new Map();
   const drawn = options => {
@@ -275,13 +303,15 @@ export async function reviewContent({ review, files, render, sources = null, hre
     return made.get(key);
   };
   if (!underlay && sources?.figure) underlay = { href, status: sources.figure.status };
-  const ctx = { drawn, any: () => made.values().next().value ?? null, review, underlay, sources, href, unchecked: sources?.unchecked ?? null };
+  const ctx = { drawn, any: () => made.values().next().value ?? null, review, files, part, underlay, sources, href, unchecked: sources?.unchecked ?? null };
   const shows = [];
   for (const s of review.shows) {
     const draw = Object.hasOwn(SHOWS, s.id) ? SHOWS[s.id] : null;
     shows.push({ id: s.id, says: s.says, ...(draw ? await draw(ctx) : { undrawn: true }) });
   }
   return { stage: review.stage, passed: review.passed, failures: review.failures, attempts: review.attempts, shows,
+    // a review of a side run's stage: the part it is of
+    ...(review.part ? { part: review.part, run: review.run } : {}),
     // a reopened stage: what the approved stages after it answered when checked again
     ...(review.later ? { later: review.later } : {}),
     // what the person is told at this review, and the shared candidates the proposal brings

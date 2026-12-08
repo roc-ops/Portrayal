@@ -1431,9 +1431,18 @@ def test_the_command_runs_the_silkscreen_and_the_components_with_the_librarys_pa
     assert call("place_component", id="p3", ref=CANDIDATE, x=78, y=12)["ok"] is True
     unbuilt = command("submit", *rec)
     assert ("components-parts-checked", None) in {(f["check"], f["rule"]) for f in unbuilt["failures"]}
-    built = call("add_candidate", ref=CANDIDATE, contract=(CANDIDATE_AT / "contract.yaml").read_text(),
-                 skin=(CANDIDATE_AT / "skins" / "default.svg").read_text())
+    # the candidate is built in its side run (#1997), here by hand: the two files are written where the run
+    # lists them, and each of its stages is submitted from the folder and approved
+    built = call("build_component", ref=CANDIDATE)
     assert built["result"]["marks"] == ["shared candidate", "new standard needed"]
+    command("files", *rec, "--out", tmp_path / "library")
+    for path, source in zip(built["result"]["files"], [CANDIDATE_AT / "contract.yaml", CANDIDATE_AT / "skins" / "default.svg"]):
+        (tmp_path / "library" / "components" / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "library" / "components" / path).write_text(source.read_text())
+    for _ in ("part-body", "part-face"):
+        assert command("submit", *rec, "--from", tmp_path / "library")["passed"] is True
+        command("verdict", *rec, "approve")
+    assert command("status", *rec)["stage"]["id"] == "components"
 
     # the candidate's opening is backed by no standard, and lint says so (L26); the stage excuses the marked part
     files = command("files", *rec, "--out", tmp_path / "library")["files"]
