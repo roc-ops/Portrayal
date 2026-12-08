@@ -10,7 +10,7 @@ one copy of the method. A guide that loses a section stops the build here.
 
 It writes, next to the rest of the proposal bundle:
 
-  proposal/stages.json   {format: 1, attempts, stages: [{id, title, produces,
+  proposal/stages.json   {format: 1, attempts, stages: [{id, face, title, produces,
                           output, instructions, tools, checks, review}]}
 
 The kit's staged build (`createStagedBuild` in `@portrayal/kit/proposal`) reads
@@ -45,7 +45,10 @@ GUIDE = REPO / "docs" / "modelling-a-device.md"
 PARTS = ("title", "produces", "output", "instructions", "tools", "checks", "review")
 
 
-KINDS = ("lint", "facts", "device", "figure", "ears", "cutouts", "legends", "parts")
+KINDS = ("lint", "facts", "device", "figure", "ears", "cutouts", "legends", "parts", "faces", "ports", "proposal")
+# the face a stage builds: the rear's stages are the front's again, and `all` is a
+# stage about the whole device (the other four faces, the audit)
+FACES = ("front", "rear", "all")
 # what a lint check may be excused by: a mark the parts check gave the part the finding is on
 UNLESS = ("new-standard-needed",)
 
@@ -88,8 +91,12 @@ def _stage(raw, guide, defined):
     shows = raw["review"].get("shows") if isinstance(raw["review"], dict) else None
     if not shows or any(not (s.get("id") and s.get("says")) for s in shows):
         raise ValueError(f"build stage {sid}: review needs `shows`, each with id and says")
+    face = raw.get("face", "front")
+    if face not in FACES:
+        raise ValueError(f"build stage {sid}: `face` is one of {', '.join(FACES)}, got {face!r}")
     return {
         "id": sid,
+        "face": face,
         "title": raw["title"],
         "produces": raw["produces"],
         "output": raw["output"],

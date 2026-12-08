@@ -15,6 +15,8 @@
 //   {do: 'stages'}             every stage with its state, in order
 //   {do: 'pointable'}          what on the face a person can point at
 //   {do: 'candidates'}         the shared candidates of the parts answer
+//   {do: 'ports'}              every port by name, with the source it is cited from
+//   {do: 'finished'}           how the proposal is finished, and whether it is clean
 //   {do: 'check', files}       whether an approved stage's output changed, in
 //                              the build's files or in the ones given
 //   {do: 'replay'}             the record so far, replayed with no lint at all:
@@ -57,6 +59,8 @@ async function step(build, s) {
     case 'stages': return build.stages();
     case 'pointable': return build.pointable();
     case 'candidates': return build.candidates();
+    case 'ports': return build.ports();
+    case 'finished': return build.finished();
     case 'replay': {
       // no host and no lint: a replay asks nobody anything
       const again = await kit.replayRecord(s.record ?? build.record(), { stages: input.stages });

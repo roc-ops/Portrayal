@@ -72,6 +72,17 @@
 //                     [{ref, for, newStandard, marks, built}]
 //   build.pointable() what on the face a person can point at: each opening,
 //                     legend and part, [{kind, id, face, box, says}]
+//   build.ports()     every port of the built faces by name, for the audit
+//                     (#1996): [{face, id, name, group, ref, source}], `source`
+//                     the {document, page, where} cite_ports named, or null
+//   build.finished()  how the proposal is finished: {maturity, missing,
+//                     unchecked, clean, faces}. `maturity` is null until
+//                     finish_proposal says it. `clean` is true once the audit
+//                     passed at `modelled`: a clean proposal. `missing` is what
+//                     a `draft` says is missing, each face left out first.
+//                     `unchecked` is each built face that was not checked
+//                     against a drawing, {face, says}. `faces` is what became
+//                     of each of the six: built, stated, left-out or waiting.
 //   build.sources()   what the sources stage holds (#1992):
 //                     {device, inLibrary, facts, gaps, figure, noFigure,
 //                     unchecked, stops, notices}. `device` is null until set_device
@@ -212,7 +223,7 @@ function underlayTool(method) {
   return {
     run(draft, a) {
       const f = draft.figure;
-      if (!f) return refuse('no figure is chosen for the front face. Choose one with choose_figure first');
+      if (!f) return refuse(`no figure is chosen for the ${draft.face} face. Choose one with choose_figure first`);
       if (f.view === 'angled' && method !== 'status') return refuse(`this figure cannot be scaled or measured: ${COUNT_ONLY}`);
       const got = f.u[method](a);
       // an answer that is only a refusal reads as every other refusal does
@@ -272,7 +283,8 @@ const TOOLS = {
       }
       draft.figure = { document: a.document, page: a.page, figure: a.figure, view: a.view, size: copy(size), u, placed: false };
       draft.noFigure = null;
-      const out = { figure: figureOf(draft.figure), use: figureUse(draft.figure) };
+      delete draft.leftOut[draft.face];
+      const out = { figure: figureOf(draft.figure), face: draft.face, use: figureUse(draft.figure) };
       if (a.view === 'angled') out.say = `${UNCHECKED}: the figure is angled, and ${COUNT_ONLY}.`;
       return out;
     },
@@ -281,7 +293,8 @@ const TOOLS = {
     run(draft, a) {
       draft.figure = null;
       draft.noFigure = a.reason;
-      return { figure: null, unchecked: `${UNCHECKED}: there is no face-on figure (${a.reason}).` };
+      delete draft.leftOut[draft.face];
+      return { figure: null, face: draft.face, unchecked: `${UNCHECKED}: there is no face-on figure (${a.reason}).` };
     },
   },
   underlay_set_scale: underlayTool('setScale'),
@@ -347,7 +360,7 @@ const TOOLS = {
       const at = draft.cutouts.findIndex(c => c.id === a.id);
       if (at < 0) draft.cutouts.push(cut); else draft.cutouts[at] = cut;
       draft.noCutouts = null;
-      return { cutout: copy(cut), face: 'front', box: boxOf([cut]), count: draft.cutouts.length };
+      return { cutout: copy(cut), face: draft.face, box: boxOf([cut]), count: draft.cutouts.length };
     },
   },
   add_cutout_row: {
@@ -361,7 +374,7 @@ const TOOLS = {
         if (at < 0) draft.cutouts.push(cut); else draft.cutouts[at] = cut;
       }
       draft.noCutouts = null;
-      return { ids: row.map(c => c.id), face: 'front', box: boxOf(row), count: draft.cutouts.length };
+      return { ids: row.map(c => c.id), face: draft.face, box: boxOf(row), count: draft.cutouts.length };
     },
   },
   move_cutouts: {
@@ -371,7 +384,7 @@ const TOOLS = {
       if (lost) return refuse(lost);
       const moved = draft.cutouts.filter(c => a.ids.includes(c.id));
       for (const c of moved) c.at = [mm(c.at[0] + (a.dx ?? 0)), mm(c.at[1] + (a.dy ?? 0))];
-      return { ids: moved.map(c => c.id), face: 'front', box: boxOf(moved), count: draft.cutouts.length };
+      return { ids: moved.map(c => c.id), face: draft.face, box: boxOf(moved), count: draft.cutouts.length };
     },
   },
   remove_cutouts: {
@@ -381,16 +394,16 @@ const TOOLS = {
       if (lost) return refuse(lost);
       const gone = draft.cutouts.filter(c => a.ids.includes(c.id)).map(c => c.id);
       draft.cutouts = draft.cutouts.filter(c => !a.ids.includes(c.id));
-      return { ids: gone, face: 'front', count: draft.cutouts.length };
+      return { ids: gone, face: draft.face, count: draft.cutouts.length };
     },
   },
   no_cutouts: {
     writes: true,
     run(draft, a) {
       const n = draft.cutouts.length;
-      if (n) return refuse(`the front face has ${n} opening${n > 1 ? 's' : ''}: ${draft.cutouts.map(c => c.id).join(', ')}. Remove them with remove_cutouts first, if the face has none`);
+      if (n) return refuse(`the ${draft.face} face has ${n} opening${n > 1 ? 's' : ''}: ${draft.cutouts.map(c => c.id).join(', ')}. Remove them with remove_cutouts first, if the face has none`);
       draft.noCutouts = a.reason;
-      return { cutouts: 'none', face: 'front', reason: a.reason, count: 0 };
+      return { cutouts: 'none', face: draft.face, reason: a.reason, count: 0 };
     },
   },
 
@@ -401,7 +414,7 @@ const TOOLS = {
       if (bad) return refuse(bad);
       const legend = { id: a.id, at: [mm(a.x), mm(a.y)], text: a.text, ...printed(a), for: copy(a.for) };
       put(draft.legends, legend);
-      return { legend: copy(legend), face: 'front', box: inkBox(legend), count: draft.legends.length };
+      return { legend: copy(legend), face: draft.face, box: inkBox(legend), count: draft.legends.length };
     },
   },
   add_legend_row: {
@@ -414,7 +427,7 @@ const TOOLS = {
       const bad = row.map(l => (SEGMENT.test(l.id) ? SEGMENT.test(l.for) ? null : BAD_OWNER(l.for) : BAD_PRINT_ID(l.id))).find(Boolean);
       if (bad) return refuse(bad);
       for (const l of row) put(draft.legends, l);
-      return { ids: row.map(l => l.id), face: 'front', box: around(row.map(inkBox)), count: draft.legends.length };
+      return { ids: row.map(l => l.id), face: draft.face, box: around(row.map(inkBox)), count: draft.legends.length };
     },
   },
   set_mark: {
@@ -425,7 +438,7 @@ const TOOLS = {
       const mark = { id: a.id, at: [mm(a.x), mm(a.y)], path: a.path,
         ...(a.width !== undefined ? { 'stroke-width': a.width } : {}), ...(a.filled ? { filled: true } : {}), for: copy(a.for) };
       put(draft.legends, mark);
-      return { mark: copy(mark), face: 'front', count: draft.legends.length };
+      return { mark: copy(mark), face: draft.face, count: draft.legends.length };
     },
   },
   move_legends: {
@@ -436,7 +449,7 @@ const TOOLS = {
       const moved = draft.legends.filter(l => a.ids.includes(l.id));
       for (const l of moved) l.at = [mm(l.at[0] + (a.dx ?? 0)), mm(l.at[1] + (a.dy ?? 0))];
       const boxes = moved.filter(l => l.text !== undefined).map(inkBox);
-      return { ids: moved.map(l => l.id), face: 'front', ...(boxes.length ? { box: around(boxes) } : {}), count: draft.legends.length };
+      return { ids: moved.map(l => l.id), face: draft.face, ...(boxes.length ? { box: around(boxes) } : {}), count: draft.legends.length };
     },
   },
   remove_legends: {
@@ -446,7 +459,7 @@ const TOOLS = {
       if (lost) return refuse(lost);
       const gone = draft.legends.filter(l => a.ids.includes(l.id)).map(l => l.id);
       draft.legends = draft.legends.filter(l => !a.ids.includes(l.id));
-      return { ids: gone, face: 'front', count: draft.legends.length };
+      return { ids: gone, face: draft.face, count: draft.legends.length };
     },
   },
 
@@ -505,7 +518,7 @@ const TOOLS = {
       const part = placementOf(a, at, a.number);
       put(draft.placements, part);
       if (known?.size) draft.sizes[a.id] = copy(known.size); else delete draft.sizes[a.id];
-      return { component: copy(part), face: 'front', ...partBox(draft, [part]), count: draft.placements.length };
+      return { component: copy(part), face: draft.face, ...partBox(draft, [part]), count: draft.placements.length };
     },
   },
   fill_cutouts: {
@@ -519,28 +532,102 @@ const TOOLS = {
       const parts = a.ids.map((id, i) => placementOf({ ...a, id }, centred(draft.cutouts.find(c => c.id === id), known, a.rotate),
         a.group ? (a.first ?? 1) + i : undefined));
       for (const part of parts) { put(draft.placements, part); draft.sizes[part.id] = copy(known.size); }
-      return { ids: parts.map(x => x.id), ref: a.ref, face: 'front', ...partBox(draft, parts), count: draft.placements.length };
+      return { ids: parts.map(x => x.id), ref: a.ref, face: draft.face, ...partBox(draft, parts), count: draft.placements.length };
+    },
+  },
+  // THE OTHER FOUR FACES (#1996) are stated, not built: each takes its size
+  // from the chassis and the sentence that says where it was looked for.
+  state_face: {
+    writes: true,
+    run(draft, a) {
+      delete draft.leftOut[a.face];
+      draft.sides[a.face] = { empty: a.empty };
+      return { face: a.face, size: sideSize(draft, a.face), empty: a.empty };
+    },
+  },
+  // A FACE NO DOCUMENT SHOWS IS LEFT OUT, never copied or remembered. It is a
+  // gap of the device, and the proposal is then a `draft`.
+  leave_face_out: {
+    writes: true,
+    run(draft, a) {
+      const rear = a.face === 'rear';
+      if (rear && draft.building !== 'rear') return refuse(`this stage states the ${SIDES.slice(0, -1).join(', ')} and ${SIDES.at(-1)} faces. The rear face is left out in the stage that chooses its figure`);
+      if (!rear && draft.building === 'rear') return refuse(`this stage builds the rear face. The ${a.face} face is stated or left out in the stage for the other four faces`);
+      if (rear) {
+        const n = draft.cutouts.length + draft.legends.length + seated(draft).length;
+        if (n) return refuse(`the rear face has ${n} thing${n > 1 ? 's' : ''} built on it. Remove them first, if no document shows the rear`);
+        Object.assign(draft, { figure: null, noFigure: null, noCutouts: null });
+      } else delete draft.sides[a.face];
+      draft.leftOut[a.face] = { what: `${a.face}-face`, scope: [a.face], reason: a.reason, note: a.note, wanted: a.wanted };
+      return { face: a.face, leftOut: copy(draft.leftOut[a.face]),
+        say: `The ${a.face} face is left out, so the proposal can only be finished at maturity \`draft\`.` };
+    },
+  },
+  // THE AUDIT (#1996). Every port is named beside the document and page that
+  // shows it, and the proposal says how it is finished.
+  cite_ports: {
+    run(draft, a) {
+      const ports = portsOf(draft).filter(x => x.face === a.face);
+      if (!a.ids.length || a.ids.some(id => typeof id !== 'string')) return refuse('`ids` is a list of the ids of ports, and it is empty or holds something else');
+      const lost = a.ids.filter(id => !ports.some(x => x.id === id));
+      if (lost.length) return refuse(`${lost.join(', ')} ${lost.length > 1 ? 'are not ports' : 'is not a port'} of the ${a.face} face. Its ports are: ${ports.map(x => x.id).join(', ') || 'none'}`);
+      const source = { document: a.document, page: a.page, ...(a.where ? { where: a.where } : {}) };
+      for (const id of a.ids) draft.cited[`${a.face}/${id}`] = source;
+      return { face: a.face, ids: copy(a.ids), source: { ...source }, left: portsOf(draft).filter(x => !x.source).length };
+    },
+  },
+  finish_proposal: {
+    writes: true,
+    run(draft, a) {
+      const out = ['rear', ...SIDES].filter(f => draft.leftOut[f]);
+      if (a.maturity === 'modelled' && out.length) {
+        return refuse(`the ${out.join(', ')} face${out.length > 1 ? 's are' : ' is'} left out, so the proposal is not \`modelled\`. Finish it as \`draft\``);
+      }
+      if (a.maturity === 'draft' && !out.length && !a.missing) {
+        return refuse('no face is left out, so a `draft` says what is missing: give `missing`. With nothing missing, finish it as `modelled`');
+      }
+      draft.finish = { maturity: a.maturity, ...(a.maturity === 'draft' && a.missing ? { missing: a.missing } : {}) };
+      return finishOf(draft);
+    },
+  },
+  // A BAY IS A SLOT A MODULE SLIDES INTO (#1996): a power supply, a fan tray.
+  // It is written at the slot's measured place and size, with the library
+  // modules it accepts and the one the device ships with, which is drawn in it.
+  set_bay: {
+    writes: true,
+    run(draft, a) {
+      if (!SEGMENT.test(a.id)) return refuse(`a bay's id is lower-case letters, digits and hyphens, got ${JSON.stringify(a.id)}`);
+      if (!a.accepts.length) return refuse('`accepts` lists at least one module the slot takes');
+      const wrong = a.accepts.map(ref => notPlaceable(draft, { ref })).find(Boolean);
+      if (wrong) return refuse(wrong);
+      if (a.default !== undefined && !a.accepts.includes(a.default)) return refuse(`\`default\` is the module the slot ships with, one of \`accepts\`: ${a.accepts.join(', ')}. Got ${JSON.stringify(a.default)}`);
+      const bay = { id: a.id, at: [mm(a.x), mm(a.y)], size: { w: a.w, h: a.h }, accepts: copy(a.accepts),
+        ...(a.group ? { group: a.group } : {}), ...(a.number !== undefined ? { 'rel-pos': a.number } : {}),
+        ...(a.default ? { default: a.default } : {}) };
+      put(draft.bays, bay);
+      return { bay: copy(bay), face: draft.face, box: bayBox(bay), count: draft.bays.length };
     },
   },
   move_components: {
     writes: true,
     run(draft, a) {
-      const lost = noneOf(draft.placements, a.ids, 'part', 'The parts placed are');
+      const lost = noneOf(seated(draft), a.ids, 'part', 'The parts placed are');
       if (lost) return refuse(lost);
-      const moved = draft.placements.filter(x => a.ids.includes(x.id));
+      const moved = seated(draft).filter(x => a.ids.includes(x.id));
       for (const x of moved) x.at = [mm(x.at[0] + (a.dx ?? 0)), mm(x.at[1] + (a.dy ?? 0))];
-      return { ids: moved.map(x => x.id), face: 'front', ...partBox(draft, moved), count: draft.placements.length };
+      return { ids: moved.map(x => x.id), face: draft.face, ...partBox(draft, moved), count: seated(draft).length };
     },
   },
   remove_components: {
     writes: true,
     run(draft, a) {
-      const lost = noneOf(draft.placements, a.ids, 'part', 'The parts placed are');
+      const lost = noneOf(seated(draft), a.ids, 'part', 'The parts placed are');
       if (lost) return refuse(lost);
-      const gone = draft.placements.filter(x => a.ids.includes(x.id)).map(x => x.id);
+      const gone = seated(draft).filter(x => a.ids.includes(x.id)).map(x => x.id);
       draft.placements = draft.placements.filter(x => !a.ids.includes(x.id));
+      draft.bays = draft.bays.filter(x => !a.ids.includes(x.id));
       for (const id of gone) delete draft.sizes[id];
-      return { ids: gone, face: 'front', count: draft.placements.length };
+      return { ids: gone, face: draft.face, count: seated(draft).length };
     },
   },
 };
@@ -601,8 +688,10 @@ const CANDIDATE_SAYS = 'A shared candidate is a part the library does not hold y
 
 // The shared candidates of the parts answer: {ref, for, newStandard, marks}.
 function candidatesOf(draft) {
-  return (draft.parts?.sharedCandidates ?? []).filter(c => c.ref).map(c => ({ ref: c.ref, for: c.for, newStandard: !!c.newStandard,
-    marks: draft.parts.lines.find(l => l.ref === c.ref && l.group === 'shared-candidate')?.marks ?? [] }));
+  const seen = new Set();
+  return FACES.map(f => draft.faces[f].parts).filter(Boolean).flatMap(parts => (parts.sharedCandidates ?? [])
+    .filter(c => c.ref && !seen.has(c.ref) && seen.add(c.ref)).map(c => ({ ref: c.ref, for: c.for, newStandard: !!c.newStandard,
+      marks: parts.lines.find(l => l.ref === c.ref && l.group === 'shared-candidate')?.marks ?? [] })));
 }
 
 // Every ref the parts answer gives: a settled line's own, the form or forms of
@@ -640,9 +729,14 @@ function centred(cut, known, rotate = 0) {
   return [mm(cx - w / 2), mm(cy - h / 2)];
 }
 
+// Everything seated on the face being built: the placed parts, then the bays.
+const seated = draft => [...draft.placements, ...draft.bays];
+const bayBox = bay => ({ x: bay.at[0], y: bay.at[1], w: bay.size.w, h: bay.size.h });
+
 // A placed part's box on the face: its own where its size is known (turned a
 // quarter, its sides swap about its centre), else the opening of the same id.
 function boxOfPart(draft, part) {
+  if (part.accepts) return bayBox(part);
   const size = draft.sizes[part.id];
   if (size) {
     const quarter = Math.abs(Math.trunc(part.rotate ?? 0)) % 180 === 90;
@@ -748,6 +842,58 @@ function uncheckedOf(draft) {
   return null;
 }
 
+// ---- the draft, and its two built faces -------------------------------------------
+// The front and the rear are built by the same tools (#1996): a stage says
+// which face it builds, and a tool writes the face of the stage that is open.
+// So what a tool reads as `draft.cutouts` is the cutouts of `draft.face`, the
+// face being built; `draft.faces.rear.cutouts` names a face outright.
+const FACES = ['front', 'rear'];
+const newFace = () => ({ figure: null, noFigure: null, cutouts: [], noCutouts: null, legends: [], parts: null, placements: [], bays: [], sizes: {} });
+function newDraft() {
+  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, panel: null, ears: null, kits: [],
+    groups: {}, candidates: {}, sides: {}, leftOut: {}, cited: {}, finish: null, face: 'front', building: 'front', faces: Object.fromEntries(FACES.map(f => [f, newFace()])) };
+  for (const key of Object.keys(newFace())) {
+    Object.defineProperty(draft, key, { get() { return this.faces[this.face][key]; }, set(v) { this.faces[this.face][key] = v; } });
+  }
+  return draft;
+}
+// The four faces that are stated and not built, in the order a device writes
+// them, and each one's size from the chassis.
+const SIDES = ['top', 'bottom', 'left', 'right'];
+const sideSize = (draft, side) => {
+  const { width, height, depth } = draft.panel.chassis;
+  return side === 'top' || side === 'bottom' ? { w: width, h: depth } : { w: depth, h: height };
+};
+// EVERY PORT BY NAME: a part placed on a built face, in a group that carries
+// traffic or manages the unit. Its name is the group's word and its number,
+// as the panel prints it; a supply or a fan in a bay is not a port.
+const PORT_ROLES = ['traffic', 'fabric', 'management', 'stack-control'];
+function portsOf(draft) {
+  return FACES.flatMap(face => draft.faces[face].placements
+    .filter(x => PORT_ROLES.includes(draft.groups[x.group]?.role))
+    .map(x => ({ face, id: x.id, name: `${draft.groups[x.group].term}${x['rel-pos'] !== undefined ? ` ${x['rel-pos']}` : ''}`,
+      group: x.group, ref: x.ref, source: copy(draft.cited[`${face}/${x.id}`]) ?? null })));
+}
+
+// Why each built face is not checked against a drawing: [{face, says}].
+function uncheckedFaces(draft) {
+  const was = draft.face;
+  const out = FACES.filter(f => !draft.leftOut[f]).map(face => { draft.face = face; return { face, says: uncheckedOf(draft) }; }).filter(x => x.says);
+  draft.face = was;
+  return out;
+}
+
+// How the proposal is finished, as finish_proposal left it: its maturity, what
+// is missing (each face left out, then what the agent said), and the faces
+// that were not checked against a drawing.
+function finishOf(draft) {
+  const gone = ['rear', ...SIDES].filter(f => draft.leftOut[f]).map(f => `The ${f} face is left out: ${draft.leftOut[f].note} Wanted: ${draft.leftOut[f].wanted}`);
+  return { maturity: draft.finish?.maturity ?? null, missing: [...gone, ...(draft.finish?.missing ? [draft.finish.missing] : [])],
+    unchecked: uncheckedFaces(draft) };
+}
+// The face a stage builds.
+const faceOf = stage => (FACES.includes(stage?.face) ? stage.face : 'front');
+
 // ---- the proposal as files ----------------------------------------------------
 const q = s => JSON.stringify(String(s));   // a JSON string is a YAML double-quoted scalar
 
@@ -761,6 +907,10 @@ function flow(v) {
   return String(v);
 }
 
+// A face other than the front is written once its stages have begun: it has a
+// figure, or the statement that it has none, or something built on it.
+const begun = face => !!(face.figure || face.noFigure || face.cutouts.length || face.noCutouts || face.legends.length || face.placements.length || face.bays.length);
+
 // The device file. Before the panel stage it holds the device's name and
 // nothing to draw; that form is only read for a stage's output, never linted
 // and never handed out by `files()`.
@@ -770,7 +920,7 @@ function deviceYaml(device, draft) {
     'kind: device',
     `name: ${device.name}`,
     'version: 0.1.0',
-    'maturity: draft',
+    `maturity: ${draft.finish?.maturity ?? 'draft'}`,
     `manufacturer: ${q(device.manufacturer)}`,
     `model: ${q(device.model)}`,
     `profile: ${device.profile}`,
@@ -783,7 +933,8 @@ function deviceYaml(device, draft) {
     `    confidence: ${confidence}`,
     `    note: ${q(source)}`,
     ...(draft.ears ? ['  ears:', `    note: ${q(`${EARS_SAID[draft.ears.ears]} ${draft.ears.source}`)}`] : []),
-    ...(draft.noCutouts && !draft.cutouts.length ? ['  cutouts:', `    note: ${q(`No opening in the front face. ${draft.noCutouts}`)}`] : []),
+    ...FACES.flatMap(f => (draft.faces[f].noCutouts && !draft.faces[f].cutouts.length
+      ? [`  ${f === 'front' ? '' : `${f}-`}cutouts:`, `    note: ${q(`No opening in the ${f} face. ${draft.faces[f].noCutouts}`)}`] : [])),
     'chassis:',
     `  width: ${chassis.width}`,
     `  height: ${chassis.height}`,
@@ -804,10 +955,22 @@ function deviceYaml(device, draft) {
   const groups = Object.entries(draft.groups);
   if (groups.length) lines.push('groups:', ...groups.map(([id, g]) => `  ${id}: ${flow(g)}`));
   // a face is written in manufacturing order: the metal, the printing, then the parts
-  lines.push('views:', '  front:', `    size: {w: ${chassis.width}, h: ${chassis.height}}`);
-  if (draft.cutouts.length) lines.push('    panel:', '      cutouts:', ...draft.cutouts.map(c => `      - ${flow(c)}`));
-  if (draft.legends.length) lines.push('    silkscreen:', ...draft.legends.map(l => `    - ${flow(l)}`));
-  if (draft.placements.length) lines.push('    components:', '      placements:', ...draft.placements.map(x => `      - ${flow(x)}`));
+  lines.push('views:');
+  for (const f of FACES.filter(x => x === 'front' || (begun(draft.faces[x]) && !draft.leftOut[x]))) {
+    const face = draft.faces[f];
+    lines.push(`  ${f}:`, `    size: {w: ${chassis.width}, h: ${chassis.height}}`);
+    if (face.cutouts.length) lines.push('    panel:', '      cutouts:', ...face.cutouts.map(c => `      - ${flow(c)}`));
+    if (face.legends.length) lines.push('    silkscreen:', ...face.legends.map(l => `    - ${flow(l)}`));
+    if (face.placements.length || face.bays.length) lines.push('    components:');
+    if (face.bays.length) lines.push('      bays:', ...face.bays.map(x => `      - ${flow(x)}`));
+    if (face.placements.length) lines.push('      placements:', ...face.placements.map(x => `      - ${flow(x)}`));
+  }
+  for (const f of SIDES.filter(x => draft.sides[x])) {
+    lines.push(`  ${f}:`, `    size: ${flow(sideSize(draft, f))}`, `    empty: ${q(draft.sides[f].empty)}`);
+  }
+  // a face no document shows is a gap of the device, with what would close it
+  const gaps = ['rear', ...SIDES].filter(x => draft.leftOut[x]).map(x => draft.leftOut[x]);
+  if (gaps.length) lines.push('gaps:', ...gaps.map(g => `- ${flow(g)}`));
   return `${lines.join('\n')}\n`;
 }
 
@@ -832,7 +995,9 @@ function badArgs(schema, args) {
     if (p.minimum !== undefined && !(v >= p.minimum)) return `\`${k}\` must be ${p.minimum} or more, got ${v}`;
     if (p.type === 'string' && typeof v !== 'string') return `\`${k}\` must be text, got ${JSON.stringify(v)}`;
     if (p.exclusiveMinimum !== undefined && !(v > p.exclusiveMinimum)) return `\`${k}\` must be more than ${p.exclusiveMinimum}, got ${v}`;
-    if (p.minLength !== undefined && v.trim().length < p.minLength) return `\`${k}\` must not be empty`;
+    if (p.minLength !== undefined && v.trim().length < p.minLength) {
+      return p.minLength > 1 ? `\`${k}\` must be ${p.minLength} characters or more, got ${v.trim().length}` : `\`${k}\` must not be empty`;
+    }
     if (p.enum && !p.enum.includes(v)) return `\`${k}\` must be one of ${p.enum.join(', ')}, got ${JSON.stringify(v)}`;
   }
   return null;
@@ -841,7 +1006,7 @@ function badArgs(schema, args) {
 const copy = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const KINDS = ['lint', 'facts', 'device', 'figure', 'ears', 'cutouts', 'legends', 'parts'];
+const KINDS = ['lint', 'facts', 'device', 'figure', 'ears', 'cutouts', 'legends', 'parts', 'faces', 'ports', 'proposal'];
 
 function checkDefinitions(stages) {
   if (!stages || stages.format !== 1 || !Array.isArray(stages.stages) || !stages.stages.length) {
@@ -865,8 +1030,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   const defs = stages.stages;
   const limit = stages.attempts ?? 3;
   const lists = name => s => s.tools.some(t => t.name === name);
-  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, figure: null, noFigure: null, panel: null, ears: null, kits: [], cutouts: [], noCutouts: null,
-    legends: [], groups: {}, parts: null, candidates: {}, placements: [], sizes: {} };
+  const draft = newDraft();
   const approved = new Set();
   const actions = [];
   let review = null;     // the open stage review
@@ -874,7 +1038,10 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   const pinned = new Map();   // an approved stage's output, as its review showed it
   let handed = null;     // the files of the last hand edit, until a tool writes the file again
 
-  const open = () => defs.find(s => !approved.has(s.id)) ?? null;
+  // A REAR NO DOCUMENT SHOWS HAS NOTHING TO BUILD. The stage that chooses its
+  // figure is where that is said; the rear's other stages are then passed over.
+  const leftOut = s => s.face === 'rear' && !!draft.leftOut.rear && !lists('leave_face_out')(s);
+  const open = () => defs.find(s => !approved.has(s.id) && !leftOut(s)) ?? null;
   const named = s => `the ${s.id} stage`;
   const Named = s => `${named(s)[0].toUpperCase()}${named(s).slice(1)}`;
   const path = () => `${draft.device.vendor}/${draft.device.name}/device.yaml`;
@@ -894,7 +1061,18 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     return [{ box: 'device', path: path(), text: deviceYaml(draft.device, draft) }];
   }
 
+  // What one face has for a source: its figure, or why it has none.
+  function sourceOf(name) {
+    draft.face = name;
+    const f = draft.figure;
+    const out = { figure: f ? { ...figureOf(f), use: figureUse(f), status: f.u.status(), state: f.u.state() } : null,
+      noFigure: draft.noFigure, unchecked: uncheckedOf(draft), leftOut: copy(draft.leftOut[name]) ?? null };
+    draft.face = faceOf(open());
+    return out;
+  }
+
   function sources() {
+    draft.face = 'front';
     const f = draft.figure;
     return {
       device: draft.device ? { ...draft.device, form: draft.form, source: { ...draft.deviceSource } } : null,
@@ -906,6 +1084,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       unchecked: uncheckedOf(draft),
       stops: stopsOf(draft),
       notices: noticesOf(draft),
+      faces: Object.fromEntries(FACES.map(name => [name, sourceOf(name)])),
     };
   }
 
@@ -921,7 +1100,12 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         : `There is no tool named ${name}, and every stage is approved.`;
     }
     if (!now || !holders.includes(now)) {
-      const later = holders.find(s => !approved.has(s.id));
+      // a tool both faces have is spoken of by the stage of the face being built
+      const mine = now && holders.filter(s => (s.face ?? 'front') === (now.face ?? 'front')).find(s => approved.has(s.id));
+      if (mine) return `${name} belongs to ${named(mine)}, which is approved and protected, so it cannot be changed.`;
+      const later = holders.find(s => !approved.has(s.id) && !leftOut(s));
+      const out = holders.find(leftOut);
+      if (!later && out) return `${name} belongs to ${named(out)}, which is left out: no document shows the rear face.`;
       if (!later) return `${name} belongs to ${named(holders.at(-1))}, which is approved and protected, so it cannot be changed.`;
       return `${name} belongs to ${named(later)}, which is not open yet. It opens once ${named(now)} is approved.`;
     }
@@ -947,6 +1131,8 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     let result;
     if (!refused) {
       const tool = TOOLS[name];
+      draft.face = faceOf(open());
+      draft.building = open().face ?? 'front';
       const answers = {};
       const ask = async (what, a) => {
         if (asked) return copy(asked[what]) ?? null;
@@ -996,14 +1182,35 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       // stage used to pass, and only the review's count showed it. A face that
       // really has none says so, with its reason; a hand-edited file is lint's to read.
       if (handed || draft.cutouts.length || draft.noCutouts) return [];
-      return [failure(c, 'The front face has no opening yet. Add each one with set_cutout or add_cutout_row, or, for a face with no opening in its metal, say so with no_cutouts and the reason.')];
+      return [failure(c, `The ${draft.face} face has no opening yet. Add each one with set_cutout or add_cutout_row, or, for a face with no opening in its metal, say so with no_cutouts and the reason.`)];
+    }
+    if (c.faces) {
+      if (handed) return [];
+      return c.faces.filter(f => !draft.sides[f] && !draft.leftOut[f]).map(f => failure(c,
+        `The ${f} face is neither stated nor left out. State it with state_face, or leave it out with leave_face_out and what is missing.`));
+    }
+    if (c.ports) {
+      // each face's ports that no call named a source for, in one sentence a face
+      if (handed) return [];
+      return FACES.map(f => [f, portsOf(draft).filter(x => x.face === f && !x.source)]).filter(([, lost]) => lost.length).map(([f, lost]) => failure(c,
+        `${lost.length} port${lost.length > 1 ? 's' : ''} of the ${f} face ${lost.length > 1 ? 'are' : 'is'} not named beside a source: ${lost.map(x => x.id).join(', ')}. Cite each with cite_ports and the document and page that shows it.`));
+    }
+    if (c.proposal) {
+      // how a hand-edited file is finished is written in the file, and lint reads it
+      if (handed || !c.proposal.includes('finished')) return [];
+      if (!draft.finish) return [failure(c, 'The proposal does not say how it is finished: call finish_proposal.')];
+      const out = ['rear', ...SIDES].filter(f => draft.leftOut[f]);
+      if (draft.finish.maturity === 'modelled' && out.length) {
+        return [failure(c, `The ${out.join(', ')} face${out.length > 1 ? 's are' : ' is'} left out, so the proposal is not \`modelled\`: finish it as \`draft\` with finish_proposal.`)];
+      }
+      return [];
     }
     if (c.legends) {
       // every legend belongs to an opening of this face, or to the whole unit; a file edited by hand is lint's to read
       if (handed) return [];
-      const there = new Set(['chassis', ...draft.cutouts.map(x => x.id), ...draft.placements.map(x => x.id)]);
+      const there = new Set(['chassis', ...draft.cutouts.map(x => x.id), ...seated(draft).map(x => x.id)]);
       return draft.legends.flatMap(l => owners(l.for).filter(o => !there.has(o)).map(o => failure(c,
-        `${l.text !== undefined ? 'Legend' : 'Mark'} ${l.id} is for ${o}, and the front face has no opening of that name. Its openings are: ${draft.cutouts.map(x => x.id).join(', ') || 'none'}.`)));
+        `${l.text !== undefined ? 'Legend' : 'Mark'} ${l.id} is for ${o}, and the ${draft.face} face has no opening of that name. Its openings are: ${draft.cutouts.map(x => x.id).join(', ') || 'none'}.`)));
     }
     if (c.parts) {
       if (handed) return [];
@@ -1025,11 +1232,11 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       return out;
     }
     const f = draft.figure;
-    const outcome = draft.noFigure ? 'none' : !f ? null : { measure: 'aligned', count: 'counted' }[figureUse(f)] ?? null;
+    const outcome = draft.leftOut[draft.face] ? 'left-out' : draft.noFigure ? 'none' : !f ? null : { measure: 'aligned', count: 'counted' }[figureUse(f)] ?? null;
     if (outcome && c.figure.includes(outcome)) return [];
     if (outcome) return [failure(c, `${uncheckedOf(draft)} This stage needs a figure that is ${c.figure.join(' or ')}.`)];
     return [failure(c, f ? figureLacks(f)
-      : 'No figure is chosen for the front face. Choose one with choose_figure, or say there is none with no_figure.')];
+      : `No figure is chosen for the ${draft.face} face. Choose one with choose_figure, or say there is none with no_figure.`)];
   }
 
   // What lint says of the proposal as it stands, asked once for one submission
@@ -1041,19 +1248,23 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   }
 
   async function failuresOf(stage, asked = linting()) {
+    draft.face = faceOf(stage);
     const out = stage.checks.filter(c => !c.lint).flatMap(held);
-    const linted = stage.checks.filter(c => c.lint);
+    // a check that the proposal is clean reads every error lint finds, of any rule
+    const whole = c => !!c.proposal?.includes('clean');
+    const linted = stage.checks.filter(c => c.lint || whole(c));
     if (!linted.length) return out;
     if (!files().length) {
       return [...out, ...linted.map(c => failure(c,
         `Nothing has been built in ${named(stage)} yet. Its tools are: ${stage.tools.map(t => t.name).join(', ')}.`))];
     }
     const { problems } = await asked();
+    draft.face = faceOf(stage);
     // a finding the check is excused for: one on the files of a part the parts check marked
     const marked = new Set(candidatesOf(draft).filter(x => x.newStandard && draft.candidates[x.ref])
       .flatMap(x => candidateFiles(x.ref, draft.candidates[x.ref]).map(f => f.path)));
     const excused = (c, p) => c.unless === 'new-standard-needed' && marked.has(String(p.path ?? '').replace(/^components\//, ''));
-    const fails = (c, p) => c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error') && !excused(c, p);
+    const fails = (c, p) => (whole(c) ? p.severity === 'error' : c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error') && !excused(c, p));
     return [...out, ...linted.flatMap(c => problems.filter(p => fails(c, p)).map(p => ({
       check: c.id, says: c.says, rule: p.rule, severity: p.severity, line: p.line ?? null, message: p.message, hint: p.hint ?? null,
     })))];
@@ -1068,7 +1279,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     const passed = failures.length === 0;
     if (!passed) attempts += 1;
     if (passed || attempts >= limit) {
-      review = { stage: stage.id, passed, failures: copy(failures), shows: copy(stage.review.shows), attempts };
+      review = { stage: stage.id, face: faceOf(stage), passed, failures: copy(failures), shows: copy(stage.review.shows), attempts };
       if (passed && output !== undefined) review.output = copy(output);
       // what the person chooses by approving: told in the review of the stage that names the device
       const notices = stage.tools.some(t => t.name === 'set_device') ? noticesOf(draft) : [];
@@ -1079,6 +1290,8 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         review.notices = [...(review.notices ?? []), { id: 'shared-candidate', says: CANDIDATE_SAYS }];
       }
       if (passed && later?.length) review.later = copy(later);
+      // the audit shows every port by name, and how the proposal is finished
+      if (lists('finish_proposal')(stage)) Object.assign(review, { ports: portsOf(draft), finished: finished() });
     }
     actions.push({ stage: stage.id, type: 'submit', passed, failures: copy(failures), review: !!review });
     if (review?.output !== undefined) actions.at(-1).output = copy(review.output);
@@ -1217,6 +1430,18 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     return { ok: true, reopened: stage.id, closed, kept };
   }
 
+  // HOW THE PROPOSAL IS FINISHED. `clean` is true once the stage that finishes
+  // it has passed its checks at maturity `modelled`: a clean proposal lints
+  // with no error there and has all six faces. `faces` says what became of each.
+  function finished() {
+    const audit = defs.find(lists('finish_proposal'));
+    const passedAudit = !!audit && (approved.has(audit.id) || (review?.stage === audit.id && review.passed));
+    const side = f => (draft.leftOut[f] ? 'left-out' : draft.sides[f] ? 'stated' : 'waiting');
+    return { ...finishOf(draft), clean: passedAudit && draft.finish?.maturity === 'modelled',
+      faces: { front: draft.panel ? 'built' : 'waiting', rear: draft.leftOut.rear ? 'left-out' : begun(draft.faces.rear) ? 'built' : 'waiting',
+        ...Object.fromEntries(SIDES.map(f => [f, side(f)])) } };
+  }
+
   // WHAT ON THE FACE A PERSON CAN POINT AT (spec #1984, story 33): each
   // opening, legend and part the tools made, with its box in the face's
   // millimetres for a page to lay a hit area over, and `says`, the name and
@@ -1225,14 +1450,21 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   function pointable() {
     const at = x => `at ${x.at[0]}, ${x.at[1]}`;
     const marked = new Set(candidatesOf(draft).map(c => c.ref));
-    return [
-      ...draft.cutouts.map(c => ({ kind: 'cutout', id: c.id, face: 'front', box: boxOf([c]),
-        says: `the opening ${c.id}, ${c.size[0]} x ${c.size[1]} mm ${at(c)}` })),
-      ...draft.legends.filter(l => l.text !== undefined).map(l => ({ kind: 'legend', id: l.id, face: 'front', box: inkBox(l),
-        says: `the legend ${l.id}, ${JSON.stringify(l.text)}, ${at(l)}` })),
-      ...draft.placements.map(x => ({ kind: 'component', id: x.id, face: 'front', box: boxOfPart(draft, x),
-        says: `the part ${x.id}, ${x.ref}${marked.has(x.ref) ? ', a shared candidate' : ''}, ${at(x)}` })).filter(x => x.box),
-    ];
+    const out = FACES.flatMap(face => {
+      draft.face = face;
+      return [
+        ...draft.cutouts.map(c => ({ kind: 'cutout', id: c.id, face, box: boxOf([c]),
+          says: `the opening ${c.id}, ${c.size[0]} x ${c.size[1]} mm ${at(c)}` })),
+        ...draft.legends.filter(l => l.text !== undefined).map(l => ({ kind: 'legend', id: l.id, face, box: inkBox(l),
+          says: `the legend ${l.id}, ${JSON.stringify(l.text)}, ${at(l)}` })),
+        ...draft.placements.map(x => ({ kind: 'component', id: x.id, face, box: boxOfPart(draft, x),
+          says: `the part ${x.id}, ${x.ref}${marked.has(x.ref) ? ', a shared candidate' : ''}, ${at(x)}` })).filter(x => x.box),
+        ...draft.bays.map(b => ({ kind: 'bay', id: b.id, face, box: bayBox(b),
+          says: `the bay ${b.id}, ${b.size.w} x ${b.size.h} mm ${at(b)}${b.default ? `, with ${b.default} in it` : ', empty'}` })),
+      ];
+    });
+    draft.face = faceOf(open());
+    return out;
   }
 
   const api = {
@@ -1240,7 +1472,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     stages() {
       const now = open();
       return defs.map(s => ({ id: s.id, title: s.title,
-        state: approved.has(s.id) ? 'approved' : s !== now ? 'waiting' : review ? 'review' : 'open' }));
+        state: approved.has(s.id) ? 'approved' : leftOut(s) ? 'left-out' : s !== now ? 'waiting' : review ? 'review' : 'open' }));
     },
     reopen,
     // What each approved stage's review showed, for a check that has no record
@@ -1268,6 +1500,8 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     files,
     sources,
     candidates,
+    ports: () => portsOf(draft),
+    finished,
     record: () => ({ format: 2, device: draft.device ? { ...draft.device } : null, actions: copy(actions) }),
   };
   return { api, call, settle, submitRefusal, open, adopt, handRefusal, keep: a => actions.push(copy(a)) };
