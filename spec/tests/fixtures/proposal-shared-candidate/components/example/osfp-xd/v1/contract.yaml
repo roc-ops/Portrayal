@@ -1,0 +1,20 @@
+# A TEST FIXTURE, not a product: a shared candidate (ADR 0003, #1985). The
+# parts check answers `port: osfp-xd`, a standard the registry does not hold,
+# with this vendor component. spec/tests/test_proposal_shared_candidate_js.py
+# lints and draws the device that places it.
+format: 1
+kind: component
+name: osfp-xd
+version: 1.0.0
+class: port
+profile: networking
+description: >-
+  Example OSFP-XD cage cutout, made up for the proposal tests: a dark opening
+  with a collar round it.
+size: {w: 14.5, h: 10.0}
+size-confidence: {w: estimated, h: estimated}
+provenance:
+  size: estimated - test fixture, the size of the cage it replaces; no document states it
+elements:
+  opening: {at: [0.0, 0.0], size: [14.5, 10.0], class: cutout}
+skins: [default]
