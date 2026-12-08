@@ -19,6 +19,8 @@
 //   node spec/tools/stage.mjs files   --record r.json [--out library]
 //   node spec/tools/stage.mjs submit  --record r.json --from library
 //   node spec/tools/stage.mjs check   --record r.json --from library
+//   node spec/tools/stage.mjs underlay --state u.json --figure page.png setScale '{"fit": [...], "proof": {...}}'
+//   node spec/tools/stage.mjs review  --record r.json --out review.html [--underlay u.json]
 //
 // Every answer is one JSON document on stdout. `status` is the open stage with
 // its instructions, tools, checks and review. `files --out` writes the proposal
@@ -31,11 +33,28 @@
 // `files --out` put it, and submits it as the proposal. `check --from <folder>`
 // compares the device there with what each approved stage's review showed. It
 // exits 1, with the failures, when an approved stage's output changed.
+//
+// THE STAGE REVIEW (#1993). `review` writes a local page for the open stage
+// review and changes nothing: the skill then stops and waits for the person's
+// answer in the chat, and gives it with `verdict`. The page is what the Add a
+// device page shows at the same review, made by the same code: `reviewContent`
+// in the kit puts the library's own drawing of the proposal over the source
+// underlay.
+//
+// THE SOURCE UNDERLAY is the kit's (`createUnderlay`), kept in a JSON file.
+// `underlay --state <file> --figure <png or jpeg>` starts one on a rendered
+// page or an image; `underlay --state <file> <call> '<json>'` runs one of its
+// calls (setScale, measure, orthographic, setOrigin, shift, rescale, status),
+// and with no call it answers `status`. The figure goes UNDER the model only
+// once its scale is proved and it may be measured; otherwise the page shows it
+// beside the model and says the model is not checked against a drawing.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStagedBuild, replayRecord } from '../../kit/proposal-stages.js';
+import { CALLS, callUnderlay, createUnderlay } from '../../kit/proposal-underlay.js';
+import { reviewContent } from '../../kit/proposal-review.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -65,6 +84,119 @@ export function checkoutOutputs() {
   return async files => python(['-m', 'portrayal.proposal_stages', '--outputs'], JSON.stringify(files));
 }
 
+/** `render` for reviewContent: the library's renderer on this checkout, the
+ *  Python behind renderProposal. `options.without` names layers to leave out. */
+export function checkoutRender() {
+  return async (files, { config, without = [] } = {}) => python(
+    ['-m', 'portrayal.proposal_render', '--library', 'library', '--schemas', 'spec/schemas',
+      ...(config ? ['--config', config] : []), ...without.flatMap(w => ['--without', w])],
+    JSON.stringify(files));
+}
+
+// ---- the source underlay, kept in a file ----------------------------------------
+// The width and height of a PNG or a JPEG, from its header.
+function pixelSize(path) {
+  const b = readFileSync(path);
+  if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  if (b.length > 4 && b[0] === 0xff && b[1] === 0xd8) {
+    for (let i = 2; i + 9 < b.length;) {
+      if (b[i] !== 0xff) break;
+      const marker = b[i + 1];
+      // a start-of-frame segment holds the size; the others are skipped by their length
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5) };
+      }
+      i += 2 + b.readUInt16BE(i + 2);
+    }
+  }
+  throw new Error(`${path} is not a PNG or a JPEG; render the page to one first (pdftoppm -r 600 -png)`);
+}
+
+function underlayCommand(o) {
+  if (!o.state) throw new Error('give --state <file>, the file this underlay is kept in');
+  let kept;
+  if (existsSync(o.state)) kept = JSON.parse(readFileSync(o.state, 'utf8'));
+  else {
+    if (!o.figure) throw new Error(`${o.state} holds no underlay yet; give --figure <png or jpeg> to start one`);
+    kept = { figure: resolve(o.figure), underlay: pixelSize(o.figure) };
+  }
+  const u = createUnderlay(kept.underlay);
+  const [name = 'status', args = '{}'] = o._;
+  const out = callUnderlay(u, name, JSON.parse(args));
+  writeFileSync(o.state, `${JSON.stringify({ figure: kept.figure, underlay: u.state() }, null, 1)}\n`);
+  return out;
+}
+
+// ---- the local review page ------------------------------------------------------
+const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** The page a stage review is read on: `content` is reviewContent's answer,
+ *  `stage` the open stage, `device` the record's. One file that loads nothing
+ *  but the figure, and sends nothing. */
+export function reviewPage(content, { stage, device }) {
+  const shows = content.shows.map(s => {
+    let body = '<p class="note">This page does not draw this yet.</p>';
+    if (s.picture) {
+      body = `${s.note ? `<p class="note">${esc(s.note)}</p>` : ''}
+<div class="picture">${s.picture}</div>
+${s.figure === 'under' ? '<p class="fade"><label>Figure only <input type="range" min="0" max="100" value="60" data-fade> model only</label> <button type="button" data-flip>Flip</button></p>' : ''}
+${s.beside ? `<p>The figure, beside the model:</p><img class="beside" alt="the source figure" src="${esc(s.beside.href)}">` : ''}`;
+    } else if (s.figures) {
+      body = `<table>${s.figures.map(f => `<tr><th>${esc(f.name)}</th><td>${esc(f.value)}</td></tr>`).join('')}</table>`;
+    }
+    return `<section data-shows="${esc(s.id)}"><h2>${esc(s.says)}</h2>\n${body}</section>`;
+  }).join('\n');
+  const checks = content.passed
+    ? '<p class="passed">The checks of this stage passed.</p>'
+    : `<p class="failed">The checks of this stage still fail after ${esc(content.attempts)} attempts, so it cannot be approved:</p>
+<ul>${content.failures.map(f => `<li>${f.rule ? `<b>${esc(f.rule)}</b> ` : ''}${esc(f.message)}</li>`).join('')}</ul>`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Stage review: ${esc(stage.title)}</title>
+<style>
+:root { --bg: #f6f7f8; --ink: #1b1f23; --soft: #59636e; --line: #d0d7de; --warn: #9a3412; --grid: #0b5cad; }
+@media (prefers-color-scheme: dark) { :root { --bg: #15181c; --ink: #e6e9ec; --soft: #9aa4af; --line: #343b43; --warn: #fdba74; } }
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 1400px; margin: 0 auto; }
+h1 { font-size: 1.4rem; margin: 0 0 4px; } h2 { font-size: 1rem; margin: 28px 0 8px; }
+.device, .answer { color: var(--soft); } .note, .failed { color: var(--warn); }
+.picture { border: 1px solid var(--line); background: #fff; overflow-x: auto; }
+.picture > svg { display: block; width: 100%; min-width: 900px; height: auto; }
+.source-underlay line { stroke: var(--grid); stroke-width: 0.08; opacity: 0.45; } .source-underlay line.major { stroke-width: 0.16; opacity: 0.8; }
+.source-underlay text { font: 2.4px sans-serif; fill: var(--grid); }
+.stage-model { opacity: 0.6; }
+img.beside { max-width: 100%; border: 1px solid var(--line); }
+table { border-collapse: collapse; } th, td { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+<h1>Stage review: ${esc(stage.title)}</h1>
+<p class="device">${esc(device.manufacturer)} ${esc(device.model)} (${esc(device.vendor)}/${esc(device.name)})</p>
+${checks}
+${shows}
+<h2>Your answer</h2>
+<p class="answer">Answer in the chat: approve this stage, or say what is wrong in plain words, with rough sizes
+("the panel is about 2 mm too wide"). Nothing on this page sends an answer, and the work waits until you give one.</p>
+</main>
+<script>
+for (const range of document.querySelectorAll('[data-fade]')) {
+  const model = range.closest('section').querySelector('.stage-model');
+  const set = v => { range.value = v; model.style.opacity = v / 100; };
+  range.addEventListener('input', () => set(range.value));
+  range.closest('section').querySelector('[data-flip]').addEventListener('click', () => set(range.value > 50 ? 0 : 100));
+}
+</script>
+</body>
+</html>
+`;
+}
+
 function options(argv) {
   const o = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -74,12 +206,13 @@ function options(argv) {
   return o;
 }
 
-const VERBS = ['definition', 'start', 'status', 'call', 'submit', 'verdict', 'files', 'check'];
+const VERBS = ['definition', 'start', 'status', 'call', 'submit', 'verdict', 'files', 'check', 'underlay', 'review'];
 
 async function main(argv) {
   const [verb, ...rest] = argv;
   const o = options(rest);
   if (!VERBS.includes(verb)) throw new Error(`no command ${JSON.stringify(verb)}: ${VERBS.join(', ')}`);
+  if (verb === 'underlay') return underlayCommand(o);
   const stages = checkoutStages();
   if (verb === 'definition') return stages;
   if (!o.record) throw new Error('give --record <file>, the action record this build is kept in');
@@ -113,6 +246,24 @@ async function main(argv) {
       const r = await build.submit(o.from ? { files: handed() } : undefined);
       save();
       return r;
+    }
+    case 'review': {
+      const review = build.review();
+      if (!review) throw new Error('no stage review is open; `submit` opens one when the stage\'s checks pass');
+      if (!o.out) throw new Error('give --out <file>, the page to write');
+      let underlay = null;
+      if (o.underlay) {
+        const kept = JSON.parse(readFileSync(o.underlay, 'utf8'));
+        underlay = { href: pathToFileURL(kept.figure).href, status: createUnderlay(kept.underlay).status() };
+      }
+      const content = await reviewContent({ review, files: build.files(), render: checkoutRender(), underlay });
+      mkdirSync(dirname(resolve(o.out)), { recursive: true });
+      writeFileSync(o.out, reviewPage(content, { stage: build.stage(), device: build.record().device }));
+      return {
+        page: o.out, stage: content.stage, passed: content.passed, failures: content.failures,
+        shows: content.shows.map(({ id, figure, note, undrawn }) => ({ id, figure, note, undrawn })),
+        next: 'Show the person this page, then stop and wait for their answer in the chat. Give it with `verdict`: approve, or notes that say what is wrong.',
+      };
     }
     case 'check': {
       if (!o.from) throw new Error('give --from <folder>, the library folder the device was edited in');

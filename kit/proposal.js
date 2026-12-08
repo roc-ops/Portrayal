@@ -198,3 +198,13 @@ export { componentBoxes } from './proposal-components.js';
 // THE STAGED BUILD (#1986, spec #1984): a proposal built one build stage at a
 // time, with a stage review after each; see proposal-stages.js.
 export { createStagedBuild, replayRecord, loadStages } from './proposal-stages.js';
+
+// THE SOURCE UNDERLAY (#1987, #1993): a figure scaled to millimetres, proved,
+// and laid under the model; see proposal-underlay.js.
+export { createUnderlay, callUnderlay, gridLines, CALLS, ORTHOGRAPHIC_PCT,
+  underlayTree, underlayLayer, underlaySvg, markup, toDom } from './proposal-underlay.js';
+
+// WHAT A STAGE REVIEW SHOWS (#1993): the model over the source underlay and the
+// stage's figures, for the page and for a checkout's local review page; see
+// proposal-review.js.
+export { stagePicture, reviewContent } from './proposal-review.js';
