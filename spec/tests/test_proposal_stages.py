@@ -34,16 +34,35 @@ def definitions():
 
 def test_every_stage_is_defined_with_what_it_produces_its_instructions_tools_checks_and_review():
     doc = definitions()
-    assert [s["id"] for s in doc["stages"]] == ["sources", "panel", "ears", "cutouts"]
+    assert [s["id"] for s in doc["stages"]] == ["sources", "panel", "ears", "cutouts", "silkscreen", "components"]
     for s in doc["stages"]:
         assert s["title"] and s["produces"] and s["instructions"].strip(), s["id"]
         assert s["tools"] and s["checks"] and s["review"]["shows"], s["id"]
         for t in s["tools"]:
             assert t["name"] and t["description"] and t["inputSchema"]["type"] == "object", t
         for c in s["checks"]:
-            kinds = [k for k in ("lint", "facts", "device", "figure", "ears") if c.get(k)]
+            kinds = [k for k in proposal_stages.KINDS if c.get(k)]
             assert c["id"] and c["says"] and len(kinds) == 1, c
     assert doc["attempts"] == 3
+
+
+def test_the_silkscreen_and_components_stages_are_the_guides_sections_and_each_owns_its_part_of_the_face():
+    *_, silk, parts = definitions()["stages"]
+    guide = GUIDE.read_text()
+    assert silk["instructions"] == proposal_prompts.section(guide, "Stage 3: the silkscreen").strip()
+    assert parts["instructions"] == proposal_prompts.section(guide, "Stage 4: the components").strip()
+    assert "Label what the panel labels" in silk["instructions"] and "Reuse before building" in parts["instructions"]
+    assert "Label what the panel labels" not in SOURCE.read_text()
+    assert [t["name"] for t in silk["tools"]] == [
+        "set_legend", "add_legend_row", "set_mark", "move_legends", "remove_legends",
+        "underlay_measure", "underlay_status"]
+    assert [t["name"] for t in parts["tools"]] == [
+        "check_parts", "add_candidate", "set_group", "place_component", "fill_cutouts", "move_components",
+        "remove_components", "underlay_measure", "underlay_status"]
+    assert silk["output"] == ["views.front.silkscreen"]
+    assert parts["output"] == ["groups", "views.front.components"]
+    assert [s["id"] for s in silk["review"]["shows"]] == ["legends-over-underlay", "legends-list"]
+    assert [s["id"] for s in parts["review"]["shows"]] == ["components-over-underlay", "components-list"]
 
 
 def test_the_sources_stage_is_the_guides_section_on_sources_and_owns_the_facts_and_the_underlay():
@@ -64,11 +83,12 @@ def test_the_sources_stage_is_the_guides_section_on_sources_and_owns_the_facts_a
 
 
 def test_measuring_is_a_tool_of_every_stage_that_draws_and_is_defined_once():
-    sources, panel, _, cutouts = definitions()["stages"]
+    sources, panel, _, cutouts, silk, parts = definitions()["stages"]
     by_name = {t["name"]: t for t in sources["tools"]}
     assert [t["name"] for t in panel["tools"]] == ["set_panel", "underlay_measure", "underlay_status"]
     assert panel["tools"][1:] == [by_name["underlay_measure"], by_name["underlay_status"]]
-    assert cutouts["tools"][-2:] == panel["tools"][1:]
+    for later in (cutouts, silk, parts):
+        assert later["tools"][-2:] == panel["tools"][1:], later["id"]
     # the definition names the tool again, it does not describe it again
     assert SOURCE.read_text().count("name: underlay_measure") == 1
     assert "- same: underlay_measure" in SOURCE.read_text()
@@ -130,10 +150,13 @@ def test_a_stage_says_which_keys_of_the_device_are_its_output_and_they_are_read_
         "panel": {"chassis.width": 440, "chassis.height": 43.6, "chassis.depth": 300, "chassis.ru": 1,
                   "chassis.mount": None, "views.front.size": {"w": 440, "h": 43.6}},
         "ears": {"chassis.ears": None, "chassis.kits": None},
-        "cutouts": {"views.front.panel.cutouts": None}}
+        "cutouts": {"views.front.panel.cutouts": None},
+        "silkscreen": {"views.front.silkscreen": []},
+        "components": {"groups": None, "views.front.components": None}}
     # a file that does not parse has no output to protect or compare; lint's L0 says why
     files[0]["text"] = "chassis: [unclosed\n"
-    nothing = {"sources": None, "panel": None, "ears": None, "cutouts": None}
+    nothing = {s["id"]: None for s in doc["stages"]}
+    assert len(nothing) == 6
     assert proposal_stages.outputs(files, doc) == nothing
     assert proposal_stages.outputs([], doc) == nothing
 
@@ -683,7 +706,8 @@ def test_each_cutout_is_added_by_a_tool_alone_or_as_a_row_on_a_pitch_and_can_be_
         call("move_cutouts", ids=["p9"], dx=1), call("remove_cutouts", ids=["p3"]), {"do": "files"}], lint=[])
     assert stage["id"] == "cutouts"
     assert [t["name"] for t in stage["tools"]] == [
-        "set_cutout", "add_cutout_row", "move_cutouts", "remove_cutouts", "underlay_measure", "underlay_status"]
+        "set_cutout", "add_cutout_row", "move_cutouts", "remove_cutouts", "no_cutouts", "underlay_measure",
+        "underlay_status"]
     # every answer says where the opening is, in the face's millimetres, for the page to outline
     assert one == {"ok": True, "result": {
         "cutout": {"id": "sys", "at": [9.5, 31.5], "size": [3, 3], "shape": "circle"},
@@ -725,6 +749,39 @@ def test_the_cutouts_go_to_review_only_when_none_overlap_and_all_lie_on_the_face
 
 
 @needs_node
+def test_a_face_with_no_opening_is_not_approved_by_default_it_has_to_be_said_with_the_reason():
+    # the stage used to pass with nothing built: a face left empty by mistake went to review as done (#1995)
+    empty, said, files, stated, cut = cutouts_run([
+        {"do": "submit"}, call("no_cutouts", reason="the front is a blank bezel; every port is on the rear, page 4"),
+        {"do": "files"}, {"do": "submit"}, {"do": "verdict", "notes": "there is a console port on the front"},
+        ], lint=[CLEAN, CLEAN])
+    assert empty["passed"] is False and empty["review"] is None
+    assert [(f["check"], f["message"]) for f in empty["failures"]] == [
+        ("cutouts-stated", "The front face has no opening yet. Add each one with set_cutout or add_cutout_row, or, "
+                           "for a face with no opening in its metal, say so with no_cutouts and the reason.")]
+    assert said == {"ok": True, "result": {"cutouts": "none", "face": "front",
+                                           "reason": "the front is a blank bezel; every port is on the rear, page 4", "count": 0}}
+    import yaml
+    dev = yaml.safe_load(files[0]["text"])
+    assert dev["provenance"]["cutouts"] == {
+        "note": "No opening in the front face. the front is a blank bezel; every port is on the rear, page 4"}
+    assert "panel" not in dev["views"]["front"]
+    assert stated["passed"] is True and stated["review"]["stage"] == "cutouts"
+    assert cut["approved"] is False
+
+
+@needs_node
+def test_saying_a_face_has_no_opening_is_refused_while_it_has_one_and_an_opening_takes_the_statement_back():
+    said, cut, files, refused = cutouts_run([
+        call("no_cutouts", reason="a blank bezel"), call("set_cutout", **CUT), {"do": "files"},
+        call("no_cutouts", reason="a blank bezel")], lint=[])
+    assert said["ok"] is True and cut["result"]["count"] == 1
+    assert "provenance:\n  chassis:" in files[0]["text"] and "cutouts:\n    note" not in files[0]["text"]
+    assert refused == {"ok": False, "refused":
+                       "no_cutouts: the front face has 1 opening: sys. Remove them with remove_cutouts first, if the face has none."}
+
+
+@needs_node
 def test_the_librarys_own_lint_finds_an_overlap_an_opening_off_the_face_and_a_kit_the_library_lacks():
     # no lint is scripted: every check here is the library's lint on this checkout
     steps = [*PANELLED, call("set_ears", **EARS), call("add_kit", ref="acme/rack-kit@1", supply="in-box"), {"do": "submit"},
@@ -745,6 +802,229 @@ def test_the_librarys_own_lint_finds_an_overlap_an_opening_off_the_face_and_a_ki
     assert clean["passed"] is True and clean["failures"] == []
 
 
+# ---- the silkscreen (#1995) ------------------------------------------------------
+
+CUT_OUT = EARED + [call("add_cutout_row", **ROW), call("set_cutout", **CUT), {"do": "submit"},
+                   {"do": "verdict", "approved": True}]
+LEGEND = {"id": "sys-label", "text": "SYS", "x": 11, "y": 29.5, "for": "sys", "size": 2, "anchor": "middle"}
+NUMBERS = {"prefix": "n", "owner": "p", "count": 3, "x": 53.1, "y": 26, "pitch": 14.25, "size": 2}
+LEADER = {"id": "leader", "path": "M 60 27 H 75", "x": 60, "y": 27, "for": ["p1", "p2"], "width": 0.2}
+
+
+def silk_run(steps, lint=None, **more):
+    """The same, in the silkscreen stage, over a face with the openings p1 to
+    p3 and sys. `lint` scripts the checks of this stage only."""
+    more.setdefault("host", {"known": None})
+    return run(CUT_OUT + steps, lint=None if lint is None else [CLEAN, CLEAN, CLEAN, *lint], **more)[len(CUT_OUT):]
+
+
+@needs_node
+def test_each_legend_and_mark_is_printed_by_a_tool_alone_or_as_a_row_and_can_be_moved_and_removed():
+    stage, one, row, mark, again, moved, lost, gone, files = silk_run([
+        {"do": "stage"}, call("set_legend", **LEGEND), call("add_legend_row", **NUMBERS), call("set_mark", **LEADER),
+        call("set_legend", **{**LEGEND, "text": "SYST"}), call("move_legends", ids=["n1", "n2", "n3"], dy=0.5),
+        call("move_legends", ids=["n9"], dx=1), call("remove_legends", ids=["leader", "n3"]), {"do": "files"}], lint=[])
+    assert stage["id"] == "silkscreen" and stage["title"] == "The silkscreen"
+    assert one["ok"] is True and one["result"]["face"] == "front" and one["result"]["count"] == 1
+    assert one["result"]["legend"] == {"id": "sys-label", "at": [11, 29.5], "text": "SYS", "font-size": 2,
+                                       "anchor": "middle", "for": "sys"}
+    # where the ink lies, in the face's millimetres, for the page to outline: three letters of 2 mm type
+    # centred on x = 11, capitals 0.72 em above the baseline and 0.1 em below, as lint measures a mark
+    assert one["result"]["box"] == {"x": 9.2, "y": 28.06, "w": 3.6, "h": 1.64}
+    assert row["result"]["ids"] == ["n1", "n2", "n3"] and row["result"]["count"] == 4
+    assert mark["result"]["mark"] == {"id": "leader", "at": [60, 27], "path": "M 60 27 H 75", "stroke-width": 0.2,
+                                      "for": ["p1", "p2"]}
+    assert again["result"]["legend"]["text"] == "SYST" and again["result"]["count"] == 5     # the same id is replaced
+    assert moved["result"]["ids"] == ["n1", "n2", "n3"]
+    assert lost == {"ok": False, "refused":
+                    "move_legends: there is no legend or mark n9. The printing is: sys-label, n1, n2, n3, leader."}
+    assert gone["result"] == {"ids": ["n3", "leader"], "face": "front", "count": 3}
+    import yaml
+    dev = yaml.safe_load(files[0]["text"])
+    assert dev["views"]["front"]["silkscreen"] == [
+        {"id": "sys-label", "at": [11, 29.5], "text": "SYST", "font-size": 2, "anchor": "middle", "for": "sys"},
+        # a number is centred on its anchor point, which is what the renderer does with no `anchor`
+        {"id": "n1", "at": [53.1, 26.5], "text": "1", "font-size": 2, "for": "p1"},
+        {"id": "n2", "at": [67.35, 26.5], "text": "2", "font-size": 2, "for": "p2"}]
+    assert len(dev["views"]["front"]["panel"]["cutouts"]) == 4          # the stages before it are still in the file
+    # the face is written in manufacturing order: the metal, then the printing
+    assert list(dev["views"]["front"]) == ["size", "panel", "silkscreen"]
+
+
+@needs_node
+def test_the_silkscreen_goes_to_review_only_when_every_mark_has_an_opening_to_belong_to_and_none_is_on_a_hole():
+    on_hole = problem("L39", "error", "front: silkscreen '1' is printed inside cutout p1. There is no metal there to print on")
+    # nothing is placed yet, so lint cannot find the part a legend is for; the components stage asks that
+    unplaced = problem("L14", "error", "front: silkscreen 'SYS' is for 'sys', which is not a placement or bay in this view")
+    empty = problem("L39", "warning", "front: cutout p1 has nothing in it.")
+    orphan, fixed, held, passed = silk_run([
+        call("set_legend", **{**LEGEND, "for": ["sys", "alarm"]}), {"do": "submit"},
+        call("set_legend", **LEGEND), {"do": "submit"}, {"do": "submit"}],
+        lint=[[unplaced, empty], [on_hole, unplaced, empty], [unplaced, empty]])[1:]
+    assert orphan["passed"] is False and orphan["review"] is None
+    assert [(f["check"], f["message"]) for f in orphan["failures"]] == [
+        ("silkscreen-owned", "Legend sys-label is for alarm, and the front face has no opening of that name. "
+                             "Its openings are: p1, p2, p3, sys.")]
+    assert fixed["ok"] is True
+    assert [(f["check"], f["rule"], f["severity"]) for f in held["failures"]] == [("silkscreen-on-metal", "L39", "error")]
+    assert passed["passed"] is True and passed["review"]["stage"] == "silkscreen"
+    assert [s["id"] for s in passed["review"]["shows"]] == ["legends-over-underlay", "legends-list"]
+
+
+@needs_node
+def test_the_librarys_own_lint_finds_a_legend_printed_on_an_opening_and_passes_one_beside_it():
+    # no lint is scripted: every check here is the library's lint on this checkout
+    _, on_hole, moved, clean, noted, _, chassis = run([
+        *CUT_OUT, call("set_legend", id="n1", text="1", x=53.1, y=20, **{"for": "p1"}), {"do": "submit"},
+        call("move_legends", ids=["n1"], dy=6), {"do": "submit"}, {"do": "verdict", "notes": "the model name is missing"},
+        call("set_legend", id="model", text="SW-48", x=420, y=8, **{"for": "chassis"}), {"do": "submit"}],
+        host={"known": None})[len(CUT_OUT):]
+    assert [(f["check"], f["rule"]) for f in on_hole["failures"]] == [("silkscreen-on-metal", "L39")]
+    assert "silkscreen '1' is printed inside cutout p1" in on_hole["failures"][0]["message"]
+    assert moved["result"]["ids"] == ["n1"]
+    # beside its port the legend passes, though nothing is placed there yet for lint to find
+    assert clean["passed"] is True and clean["failures"] == [] and noted["approved"] is False
+    assert chassis["passed"] is True and chassis["failures"] == []
+
+
+# ---- the components (#1995) -------------------------------------------------------
+
+SILKED = CUT_OUT + [call("set_legend", **LEGEND), {"do": "submit"}, {"do": "verdict", "approved": True}]
+PARTS_LIST = """vendor: Example
+model: SW-48
+- port: sfp | count: 3 | rows: 1 | form: single | face: front
+- port: osfp-xd | count: 1 | rows: 1 | form: single | face: front
+"""
+CANDIDATE = "example/osfp-xd@1"
+CANDIDATE_AT = ROOT / "spec" / "tests" / "fixtures" / "proposal-shared-candidate" / "components" / "example" / "osfp-xd" / "v1"
+SFP_SIZE = {"size": {"w": 13.75, "h": 9.4}}
+GROUP = {"id": "sfp", "term": "Port", "role": "traffic", "attrs": {"media": "sfp-plus", "speed": "10g"}}
+
+
+@pytest.fixture(scope="module")
+def parts_answer():
+    """What the parts check answers the list, from the kit's own check over the
+    parts fixture library: the host of a staged build hands this back."""
+    import test_parts_check_js
+    return test_parts_check_js.one(PARTS_LIST)
+
+
+def parts_run(steps, answer, lint=None, **more):
+    """The same, in the components stage. `lint` scripts the checks of this
+    stage only; the host answers the parts check with `answer`."""
+    more.setdefault("host", {"known": None, "parts": answer, "component": SFP_SIZE})
+    return run(SILKED + steps, lint=None if lint is None else [CLEAN, CLEAN, CLEAN, CLEAN, *lint], **more)[len(SILKED):]
+
+
+@needs_node
+def test_parts_come_from_the_library_through_the_parts_check_and_are_centred_in_their_openings(parts_answer):
+    stage, early, checked, stray, group, filled, moved, gone, asked, files = parts_run([
+        {"do": "stage"}, call("fill_cutouts", ids=["p1", "p2", "p3"], ref="std/sfp@1"),
+        call("check_parts", list=PARTS_LIST), call("place_component", id="sys", ref="std/led-round@1"),
+        call("set_group", **GROUP), call("fill_cutouts", ids=["p1", "p2", "p3"], ref="std/sfp@1", group="sfp"),
+        call("move_components", ids=["p3"], dx=0.1), call("remove_components", ids=["p2"]),
+        {"do": "asked"}, {"do": "files"}], parts_answer, lint=[])
+    assert stage["id"] == "components" and stage["title"] == "The components"
+    assert early == {"ok": False, "refused":
+                     "fill_cutouts: the parts check has not run. Call check_parts with the parts list of this face first."}
+    # the answer is the kit's parts answer, as the host gave it
+    assert [(l["group"], l["ref"]) for l in checked["result"]["lines"]] == [
+        ("in-library", "std/sfp@1"), ("shared-candidate", CANDIDATE)]
+    assert stray["ok"] is False and stray["refused"].startswith(
+        "place_component: the parts check did not answer std/led-round@1. Add its line to the parts list and call "
+        "check_parts again; the refs it answered are: std/sfp@1, example/osfp-xd@1")
+    assert group["result"]["group"] == {"id": "sfp", "term": "Port", "role": "traffic", "index-origin": 1,
+                                        "attrs": {"media": "sfp-plus", "speed": "10g"}}
+    # a 13.75 x 9.4 part centred in a 14.25 x 10.4 opening at 46, 12: a quarter and a half millimetre in
+    assert filled == {"ok": True, "result": {
+        "ids": ["p1", "p2", "p3"], "ref": "std/sfp@1", "face": "front",
+        "box": {"x": 46.25, "y": 12.5, "w": 42.25, "h": 9.4}, "count": 3}}
+    assert moved["result"]["box"] == {"x": 74.85, "y": 12.5, "w": 13.75, "h": 9.4}
+    assert gone["result"] == {"ids": ["p2"], "face": "front", "count": 2}
+    # the page or the checkout was asked for the parts answer once, and for the size of the part
+    assert asked[1:] == [["parts", {"list": PARTS_LIST}], ["component", {"ref": "std/sfp@1"}]]
+    import yaml
+    dev = yaml.safe_load(files[0]["text"])
+    assert dev["groups"] == {"sfp": {"term": "Port", "role": "traffic", "index-origin": 1,
+                                     "attrs": {"media": "sfp-plus", "speed": "10g"}}}
+    assert dev["views"]["front"]["components"] == {"placements": [
+        {"ref": "std/sfp@1", "id": "p1", "at": [46.25, 12.5], "group": "sfp", "rel-pos": 1},
+        {"ref": "std/sfp@1", "id": "p3", "at": [74.85, 12.5], "group": "sfp", "rel-pos": 3}]}
+    assert list(dev["views"]["front"]) == ["size", "panel", "silkscreen", "components"]
+    assert list(dev).index("groups") < list(dev).index("views")
+
+
+def on_candidate(rule, severity, message, path="example/osfp-xd/v1/contract.yaml"):
+    return {**problem(rule, severity, message), "box": "component", "path": path}
+
+
+@needs_node
+def test_a_shared_candidate_is_placed_with_its_contract_and_skin_and_the_person_is_to_be_told_it_may_be_redrawn(parts_answer):
+    contract, skin = (CANDIDATE_AT / "contract.yaml").read_text(), (CANDIDATE_AT / "skins" / "default.svg").read_text()
+    told = ("A shared candidate is a part the library does not hold yet, built here for this device and marked for a "
+            "maintainer. It may be redrawn after the proposal is submitted, when the shared part is written and swapped in.")
+    checked, placed, unbuilt, stranger, built, files, passed, review = parts_run([
+        call("check_parts", list=PARTS_LIST), call("place_component", id="p3", ref=CANDIDATE, x=74.5, y=12.2),
+        {"do": "submit"}, call("add_candidate", ref="example/osfp@1", contract=contract, skin=skin),
+        call("add_candidate", ref=CANDIDATE, contract=contract, skin=skin), {"do": "files"},
+        {"do": "submit"}, {"do": "review"}], parts_answer, lint=[CLEAN, CLEAN])
+    assert checked["result"]["say"] == told + " Tell the person this once."
+    assert placed["result"]["component"] == {"ref": CANDIDATE, "id": "p3", "at": [74.5, 12.2]}
+    assert [(f["check"], f["message"]) for f in unbuilt["failures"]] == [
+        ("components-parts-checked", "p3 places the shared candidate example/osfp-xd@1, which has no contract and skin "
+                                     "yet: hand them in with add_candidate.")]
+    assert stranger == {"ok": False, "refused":
+                        "add_candidate: example/osfp@1 is not a shared candidate of the parts check. "
+                        "Its shared candidates are: example/osfp-xd@1."}
+    assert built["result"] == {"ref": CANDIDATE, "for": "osfp-xd", "marks": ["shared candidate", "new standard needed"],
+                               "files": ["example/osfp-xd/v1/contract.yaml", "example/osfp-xd/v1/skins/default.svg"],
+                               "say": told + " Tell the person this once."}
+    # the candidate travels with the proposal, as a vendor component: a contract box and a skin box
+    assert [(f["box"], f["path"]) for f in files] == [
+        ("device", "example/sw-48/device.yaml"), ("component", "example/osfp-xd/v1/contract.yaml"),
+        ("skin", "example/osfp-xd/v1/skins/default.svg")]
+    assert files[1]["text"] == contract and files[2]["text"] == skin
+    assert passed["passed"] is True
+    # the review says it too, for the person: the page and the skill tell them once
+    assert review["notices"] == [{"id": "shared-candidate", "says": told}]
+    assert review["candidates"] == [{"ref": CANDIDATE, "for": "osfp-xd", "newStandard": True,
+                                     "marks": ["shared candidate", "new standard needed"], "built": True}]
+
+
+@needs_node
+def test_an_opening_backed_by_no_standard_is_allowed_on_a_part_marked_new_standard_needed_and_on_no_other(parts_answer):
+    contract, skin = (CANDIDATE_AT / "contract.yaml").read_text(), (CANDIDATE_AT / "skins" / "default.svg").read_text()
+    l26 = "1 of 1 element(s) declaring class: cutout (opening) are backed by nothing"
+    marked, other = parts_run([
+        call("check_parts", list=PARTS_LIST), call("place_component", id="p3", ref=CANDIDATE, x=74.5, y=12.2),
+        call("add_candidate", ref=CANDIDATE, contract=contract, skin=skin), {"do": "submit"},
+        {"do": "verdict", "notes": "look again"}, {"do": "submit"}], parts_answer,
+        lint=[[on_candidate("L26", "warning", l26)],
+              [on_candidate("L26", "warning", l26), on_candidate("L26", "warning", l26, "example/psu-9/v1/contract.yaml")]])[3::2]
+    # lint reads files and cannot see the mark; the stage's check can, and excuses that part alone
+    assert marked["passed"] is True and marked["failures"] == []
+    assert [(f["check"], f["rule"], f["severity"]) for f in other["failures"]] == [("components-backed", "L26", "warning")]
+
+
+@needs_node
+def test_the_components_go_to_review_only_when_every_part_has_an_opening_and_no_opening_is_left_empty(parts_answer):
+    unfilled = problem("L39", "warning", "front: cutout sys has nothing in it. A hole in the metal means something goes through it")
+    no_cutout = problem("L39", "warning", "front: port extra has no cutout, on a panel that declares them. Either punch it or say why")
+    far = problem("L14", "error", "front: silkscreen 'SYS' at (11, 29.5) is for sys but sits well outside")
+    both, legend, clean = parts_run([
+        call("check_parts", list=PARTS_LIST), call("fill_cutouts", ids=["p1", "p2", "p3"], ref="std/sfp@1"),
+        {"do": "submit"}, {"do": "submit"}, {"do": "submit"}], parts_answer,
+        lint=[[unfilled, no_cutout], [far], CLEAN])[2:]
+    # what the cutouts stage let through as a warning holds this stage back: it is this stage's to fill
+    assert both["passed"] is False and both["review"] is None
+    assert [(f["check"], f["rule"], f["severity"]) for f in both["failures"]] == [
+        ("components-in-cutouts", "L39", "warning"), ("components-in-cutouts", "L39", "warning")]
+    # and a legend is held to the part it names once the parts are there
+    assert [(f["check"], f["rule"]) for f in legend["failures"]] == [("components-by-their-legends", "L14")]
+    assert clean["passed"] is True and [s["id"] for s in clean["review"]["shows"]] == [
+        "components-over-underlay", "components-list"]
+
+
 # ---- reopening an approved stage (#1994) ----------------------------------------
 # Only the person reopens a stage: it is theirs to give, as a verdict is.
 
@@ -758,7 +1038,8 @@ def test_an_approved_stage_can_be_reopened_and_its_tools_work_again():
         lint=[CLEAN], host={"known": None, "figure": FIGURE})
     assert later == {"ok": False, "refused": "The cutouts stage is not approved, so there is nothing to reopen."}
     assert unknown == {"ok": False, "refused":
-                       "There is no stage named bezel. The stages are: sources, panel, ears, cutouts."}
+                       "There is no stage named bezel. The stages are: sources, panel, ears, cutouts, silkscreen, "
+                       "components."}
     # the panel's review was waiting: it is closed, and the panel is submitted again later
     assert reopened == {"ok": True, "reopened": "sources", "closed": "panel", "kept": []}
     assert stage["id"] == "sources" and stage["state"] == "open" and review is None
@@ -767,71 +1048,86 @@ def test_an_approved_stage_can_be_reopened_and_its_tools_work_again():
                      "set_panel belongs to the panel stage, which is not open yet. "
                      "It opens once the sources stage is approved."}
     assert [(s["id"], s["state"]) for s in stages] == [
-        ("sources", "open"), ("panel", "waiting"), ("ears", "waiting"), ("cutouts", "waiting")]
+        ("sources", "open"), ("panel", "waiting"), ("ears", "waiting"), ("cutouts", "waiting"),
+        ("silkscreen", "waiting"), ("components", "waiting")]
     assert stages[0]["title"] == "The sources and the facts"
     assert {"stage": "panel", "type": "reopen", "reopened": "sources"} in record["actions"]
 
 
-# every stage approved, with a row of three openings whose last ends at x = 88.75
-BUILT = EARED + [call("add_cutout_row", **ROW), {"do": "submit"}, {"do": "verdict", "approved": True}]
+# every stage approved, with a row of three openings whose last ends at x = 88.75. Nothing is printed on the
+# face and nothing placed; with lint scripted, those two stages have nothing to fail.
+APPROVE = [{"do": "submit"}, {"do": "verdict", "approved": True}]
+BUILT = EARED + [call("add_cutout_row", **ROW), *APPROVE, *APPROVE, *APPROVE]
 
 
 @needs_node
 def test_reopening_keeps_the_later_stages_checks_them_again_and_returns_only_the_ones_that_fail():
     off = problem("L150", "error", "front: cutout p3 lies outside the face (74.5 to 88.75 on a 80 wide face)")
-    done, reopened, kept, narrow, submitted, approved, stages, early, fixed, again, last, end, record, replayed = run([
+    (done, reopened, kept, narrow, submitted, approved, stages, early, fixed, again, cut, parts, last, end, record,
+     replayed) = run([
         *BUILT, {"do": "stage"}, {"do": "reopen", "stage": "panel"}, {"do": "stages"},
         call(**{**PANEL, "width": 80}), {"do": "submit"}, {"do": "verdict", "approved": True}, {"do": "stages"},
         call("add_kit", **KIT), call("remove_cutouts", ids=["p3"]), {"do": "submit"},
-        {"do": "verdict", "approved": True}, {"do": "stage"}, {"do": "record"}, {"do": "replay"}],
+        {"do": "verdict", "approved": True}, {"do": "submit"}, {"do": "verdict", "approved": True},
+        {"do": "stage"}, {"do": "record"}, {"do": "replay"}],
         # one lint for each submission, however many stages it is read for
-        lint=[CLEAN, CLEAN, CLEAN, [off], CLEAN], host={"known": None})[len(BUILT):]
+        lint=[CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, [off], CLEAN, CLEAN], host={"known": None})[len(BUILT):]
     assert done is None
-    assert reopened == {"ok": True, "reopened": "panel", "closed": None, "kept": ["ears", "cutouts"]}
+    assert reopened == {"ok": True, "reopened": "panel", "closed": None,
+                        "kept": ["ears", "cutouts", "silkscreen", "components"]}
     assert [(s["id"], s["state"]) for s in kept] == [
-        ("sources", "approved"), ("panel", "open"), ("ears", "approved"), ("cutouts", "approved")]
+        ("sources", "approved"), ("panel", "open"), ("ears", "approved"), ("cutouts", "approved"),
+        ("silkscreen", "approved"), ("components", "approved")]
     assert narrow["ok"] is True
-    # the panel passes its own checks; the review says what approving it will send back
+    # the panel passes its own checks; the review says what approving it will send back. An opening off the
+    # face fails the cutouts, and the components too, whose parts have to lie on the face as well.
     assert submitted["passed"] is True and submitted["failures"] == []
     later = submitted["review"]["later"]
-    assert [(x["stage"], x["passed"]) for x in later] == [("ears", True), ("cutouts", False)]
+    assert [(x["stage"], x["passed"]) for x in later] == [
+        ("ears", True), ("cutouts", False), ("silkscreen", True), ("components", False)]
     assert [(f["check"], f["rule"], f["message"]) for f in later[1]["failures"]] == [
         ("cutouts-on-face", "L150", off["message"])]
-    assert approved == {"ok": True, "approved": True, "next": "cutouts", "returned": ["cutouts"]}
+    assert approved == {"ok": True, "approved": True, "next": "cutouts", "returned": ["cutouts", "components"]}
     assert [(s["id"], s["state"]) for s in stages] == [
-        ("sources", "approved"), ("panel", "approved"), ("ears", "approved"), ("cutouts", "open")]
+        ("sources", "approved"), ("panel", "approved"), ("ears", "approved"), ("cutouts", "open"),
+        ("silkscreen", "approved"), ("components", "waiting")]
     # the ears were kept and passed, so they stay protected; the cutouts are open with what they held
     assert early["ok"] is False and "approved and protected" in early["refused"]
     assert fixed["result"] == {"ids": ["p3"], "face": "front", "count": 2}
-    assert again["passed"] is True and "later" not in again["review"]
+    # the silkscreen is still approved after the cutouts, so it is checked again with them
+    assert again["passed"] is True and again["review"]["later"] == [{"stage": "silkscreen", "passed": True, "failures": []}]
+    assert cut == {"ok": True, "approved": True, "next": "components"}
+    assert parts["passed"] is True and "later" not in parts["review"]
     assert last == {"ok": True, "approved": True, "next": None} and end is None
     # the record holds the reopening and what the later stages answered, so it replays with no lint
     kinds = [(a["stage"], a["type"]) for a in record["actions"][len(BUILT):]]
     assert kinds == [(None, "reopen"), ("panel", "call"), ("panel", "submit"), ("panel", "verdict"),
-                     ("cutouts", "call"), ("cutouts", "call"), ("cutouts", "submit"), ("cutouts", "verdict")]
+                     ("cutouts", "call"), ("cutouts", "call"), ("cutouts", "submit"), ("cutouts", "verdict"),
+                     ("components", "submit"), ("components", "verdict")]
     assert record["actions"][len(BUILT) + 2]["later"] == later
-    assert record["actions"][len(BUILT) + 3] == {"stage": "panel", "type": "verdict", "approved": True, "returned": ["cutouts"]}
+    assert record["actions"][len(BUILT) + 3] == {"stage": "panel", "type": "verdict", "approved": True,
+                                                 "returned": ["cutouts", "components"]}
     assert replayed == {"files": replayed["files"], "record": record, "stage": None}
     assert "width: 80\n" in replayed["files"][0]["text"] and "p3" not in replayed["files"][0]["text"]
 
 
 @needs_node
 def test_a_reopened_stage_may_change_its_output_and_the_stages_kept_after_it_stay_protected():
-    *_, files = run([*BUILT, {"do": "files"}], lint=[CLEAN] * 3, outputs=True, host={"known": None})
+    *_, files = run([*BUILT, {"do": "files"}], lint=[CLEAN] * 5, outputs=True, host={"known": None})
     text = files[0]["text"]
     *_, open_again, moved, submitted, _, pinned, back = run([
         *BUILT, {"do": "reopen", "stage": "panel"}, call(**{**PANEL, "depth": 310}),
         {"do": "check"}, {"do": "check", "files": edited(text, "at: [46, 12]", "at: [47, 12]")},
         {"do": "submit"}, {"do": "verdict", "approved": True}, {"do": "check"},
         {"do": "check", "files": edited(text, "depth: 300\n", "depth: 300.5\n")}],
-        lint=[CLEAN] * 4, outputs=True, host={"known": None})
+        lint=[CLEAN] * 6, outputs=True, host={"known": None})
     # the panel is open, so its depth may move; the cutouts after it are still pinned
-    assert open_again == {"ok": True, "passed": True, "failures": [], "approved": ["sources", "ears", "cutouts"]}
+    assert open_again == {"ok": True, "passed": True, "failures": [], "approved": ["sources", "ears", "cutouts", "silkscreen", "components"]}
     assert [(f["stage"], f["message"][:60]) for f in moved["failures"]] == [
         ("cutouts", "The cutouts stage is approved and its views.front.panel.cuto")]
     assert submitted["review"]["output"]["chassis.depth"] == 310
     # approved again, it is pinned at what its new review showed
-    assert pinned["passed"] is True and pinned["approved"] == ["sources", "panel", "ears", "cutouts"]
+    assert pinned["passed"] is True and pinned["approved"] == ["sources", "panel", "ears", "cutouts", "silkscreen", "components"]
     assert [f["message"] for f in back["failures"]] == [
         "The panel stage is approved and its chassis.depth changed from 310 to 300.5. Reopen the panel stage to change it."]
 
@@ -1067,7 +1363,8 @@ def test_the_command_reopens_a_stage_and_the_approved_outputs_are_checked_with_n
         assert command("submit", *rec)["passed"] is True
         assert command("verdict", *rec, "approve")["approved"] is True
     status = command("status", *rec)
-    assert status["stage"] is None and [s["state"] for s in status["stages"]] == ["approved"] * 4
+    assert status["stage"]["id"] == "silkscreen"
+    assert [s["state"] for s in status["stages"]] == ["approved"] * 4 + ["open", "waiting"]
     command("files", *rec, "--out", lib)
 
     # what each approved stage's review showed, as a file a check can read anywhere
@@ -1101,7 +1398,7 @@ def test_the_command_reopens_a_stage_and_the_approved_outputs_are_checked_with_n
     command("review", *rec, "--out", page)
     assert ("The stages after this one were kept, and their checks were run again: the ears stage passes, "
             "the cutouts stage passes.") in page.read_text()
-    assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": None}
+    assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": "silkscreen"}
     assert command("check", *rec, "--from", lib)["passed"] is True
     assert command("reopen", *rec, "bezel")["refused"].startswith("There is no stage named bezel.")
     assert "give the stage to reopen" in command("reopen", *rec, ok=False)

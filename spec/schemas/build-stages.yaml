@@ -506,12 +506,26 @@ stages:
           required: [ids]
           properties:
             ids: {type: array, description: The ids of the openings to remove.}
+      - name: no_cutouts
+        description: >-
+          Say that the front face has no opening in its metal at all, and why:
+          a blank bezel, a face whose ports are all on the rear. It is refused
+          while the face has an opening, and adding one takes it back.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason: {type: string, minLength: 1, description: 'What shows the face is blank: the document, the page and the figure.'}
       - same: underlay_measure
       - same: underlay_status
     checks:
       - id: cutouts-file
         says: The file parses and fits the schema.
         lint: [L0, L1]
+      - id: cutouts-stated
+        says: The face has its openings, or says with a reason that it has none.
+        cutouts: [stated]
       - id: cutouts-apart
         says: No two openings overlap.
         lint: [L39]
@@ -525,3 +539,265 @@ stages:
           says: Every opening over the source underlay, with silkscreen left out.
         - id: cutouts-count
           says: How many openings there are, and each one's name, place and size.
+
+  - id: silkscreen
+    title: The silkscreen
+    produces: >-
+      Everything printed on the metal of the front face: each legend and each
+      printed line or symbol, at its measured place, saying which opening it
+      belongs to.
+    output:
+      - views.front.silkscreen
+    instructions:
+      guide: 'Stage 3: the silkscreen'
+    tools:
+      - name: set_legend
+        description: >-
+          Print one legend on the front face, in millimetres from the face's
+          top-left corner. `x` and `y` are where the text is anchored: the
+          baseline, at the start, middle or end of the words. Calling it again
+          with the same id replaces that legend.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, text, x, y, for]
+          properties:
+            id: {type: string, minLength: 1, description: 'A name for the legend: lower-case letters, digits and hyphens.'}
+            text: {type: string, minLength: 1, description: The words, spelled as the panel prints them.}
+            x: {type: number, description: The anchor point, in mm from the left of the face.}
+            y: {type: number, description: The baseline, in mm from the top of the face.}
+            for: {description: 'The id of the opening the legend labels, or a list of ids for a legend that labels several. `chassis` for printing about the whole unit, such as the model name.'}
+            size: {type: number, exclusiveMinimum: 0, description: 'The type size in mm. Left out, the renderer uses its own.'}
+            anchor: {type: string, enum: [start, middle, end], description: 'Which point of the words sits at `x`. Left out, it is `middle`.'}
+            rotate: {type: number, description: 'Degrees clockwise about the anchor, for printing that runs sideways: 90 reads top to bottom, -90 bottom to top.'}
+            color: {type: string, minLength: 1, description: 'The colour of the ink, only when it is not the usual white.'}
+      - name: add_legend_row
+        description: >-
+          Print a row of numbers on one pitch, left to right: the port numbers
+          under a block of ports. Each legend is named with the prefix and its
+          number, prints that number, and labels the opening named with the
+          owner prefix and the same number.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [prefix, owner, count, x, y, pitch]
+          properties:
+            prefix: {type: string, minLength: 1, description: 'What the legends are named after: `n` gives n1, n2, n3.'}
+            owner: {type: string, minLength: 1, description: 'What the openings they label are named after: `p` labels p1, p2, p3.'}
+            first: {type: integer, minimum: 0, description: 'The first number. Left out, it is 1.'}
+            count: {type: integer, minimum: 1, description: How many legends the row has.}
+            x: {type: number, description: The anchor point of the first legend, in mm from the left of the face.}
+            y: {type: number, description: The baseline of the row, in mm from the top of the face.}
+            pitch: {type: number, exclusiveMinimum: 0, description: 'From one anchor point to the next, in mm.'}
+            size: {type: number, exclusiveMinimum: 0, description: The type size in mm.}
+            anchor: {type: string, enum: [start, middle, end], description: 'Left out, it is `middle`: a number centred on its port.'}
+      - name: set_mark
+        description: >-
+          Print a line or a symbol on the front face: a leader between two
+          things, a bracket round a block, an arrow. Calling it again with the
+          same id replaces that mark.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, path, x, y, for]
+          properties:
+            id: {type: string, minLength: 1, description: 'A name for the mark: lower-case letters, digits and hyphens.'}
+            path: {type: string, minLength: 1, description: 'The line as SVG path data, in mm from the point `x`, `y`: `M 0 0 H 15` is a line 15 mm to the right of it.'}
+            x: {type: number, description: 'The point the path is drawn from, in mm from the left of the face.'}
+            y: {type: number, description: 'The point the path is drawn from, in mm from the top of the face.'}
+            for: {description: 'The id of the opening the mark belongs to, a list of ids for a mark that joins several, or `chassis`.'}
+            filled: {type: boolean, description: 'True for a solid shape. Left out, the path is drawn as a line.'}
+            width: {type: number, exclusiveMinimum: 0, description: The width of the line in mm.}
+      - name: move_legends
+        description: >-
+          Move the named legends and marks together by millimetres, right and
+          down. Use it when the person says a row of printing is a little off.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the legends and marks to move.}
+            dx: {type: number, description: Millimetres to the right. A negative number moves them left.}
+            dy: {type: number, description: Millimetres down. A negative number moves them up.}
+      - name: remove_legends
+        description: Take the named legends and marks off the face.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the legends and marks to remove.}
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: silkscreen-file
+        says: The file parses, fits the schema, and every name in it is well formed.
+        lint: [L0, L1, L2]
+      - id: silkscreen-owned
+        says: Every legend and mark says which opening of this face it belongs to, or that it is about the whole unit.
+        legends: [owned]
+      - id: silkscreen-on-metal
+        says: Nothing is printed inside an opening, where there is no metal to print on.
+        lint: [L39]
+        severity: error
+      - id: silkscreen-says-what-for
+        says: A mark says what it annotates.
+        lint: [L42]
+    review:
+      shows:
+        - id: legends-over-underlay
+          says: The front face with its printing, over the source underlay.
+        - id: legends-list
+          says: Each legend and mark, what it prints, where, and what it belongs to.
+
+  - id: components
+    title: The components
+    produces: >-
+      The part that goes in each opening of the front face, taken from the
+      library through the parts check, each in its group and numbered, with a
+      shared candidate built for any shared part the library lacks.
+    output:
+      - groups
+      - views.front.components
+    instructions:
+      guide: 'Stage 4: the components'
+    tools:
+      - name: check_parts
+        description: >-
+          Run the parts check on the parts list of this face. The answer sorts
+          every line: in the library with the exact ref to place, a new vendor
+          component, a shared candidate, or unsure with a short list to pick
+          from. Nothing in the answer stops the work. Call it again when the
+          list changes; each call replaces the last answer.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [list]
+          properties:
+            list:
+              type: string
+              minLength: 1
+              description: >-
+                The parts list as plain text. A `vendor:` line and a `model:`
+                line, then one line for each kind of port or part, its fields
+                separated by `|`, such as `- port: sfp | count: 48 | rows: 2 |
+                form: ganged | face: front` or `- part: common/fan-40mm |
+                count: 4 | face: rear`.
+      - name: add_candidate
+        description: >-
+          Hand in the contract and the skin of a shared candidate: a part the
+          parts check answered as `shared-candidate`, built for this device in
+          the vendor's namespace and marked for a maintainer. It is held to
+          the vendor component rules. Calling it again with the same ref
+          replaces both files.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ref, contract, skin]
+          properties:
+            ref: {type: string, minLength: 1, description: 'The candidate, exactly as the parts check wrote it: namespace/name@major.'}
+            contract: {type: string, minLength: 1, description: The whole text of its contract.yaml.}
+            skin: {type: string, minLength: 1, description: The whole text of its default skin, an SVG.}
+      - name: set_group
+        description: >-
+          Declare a group for the parts of one family: the vendor's word for
+          its members, what the family is for, and the number its members
+          count from. Calling it again with the same id replaces that group.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, term, role]
+          properties:
+            id: {type: string, minLength: 1, description: 'The name of the family: lower-case letters, digits and hyphens, such as `sfp28` or `mgmt`.'}
+            term: {type: string, minLength: 1, description: "The vendor's word for one member: Port, Slot, LED."}
+            role: {type: string, enum: [traffic, fabric, management, service, indicator, furniture, stack-control], description: What the family is for.}
+            origin: {type: integer, minimum: 0, description: 'The number the members count from. Left out, it is 1.'}
+            attrs: {type: object, description: 'What every member shares, such as {media: sfp28, speed: 25g}.'}
+            mixed: {type: string, minLength: 1, description: 'For a block that spans media: the job its members do together.'}
+            description: {type: string, minLength: 1, description: What the family is, in a sentence.}
+      - name: place_component
+        description: >-
+          Place one part on the front face under the id of the opening it goes
+          in. With no `x` and `y` a library part is centred in that opening.
+          Calling it again with the same id replaces that part.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, ref]
+          properties:
+            id: {type: string, minLength: 1, description: 'The id of the opening the part goes in. A part that bolts onto the metal and has no opening takes a name of its own.'}
+            ref: {type: string, minLength: 1, description: 'The part, exactly as the parts check wrote it: namespace/name@major.'}
+            x: {type: number, description: "The part's left edge before any turn, in mm from the left of the face."}
+            y: {type: number, description: "The part's top edge before any turn, in mm from the top of the face."}
+            rotate: {type: number, description: 'Degrees clockwise about the centre of the part.'}
+            group: {type: string, minLength: 1, description: The id of the group the part joins.}
+            number: {type: integer, minimum: 0, description: "The part's number in its group, as the panel prints it."}
+            for: {description: 'For a lamp or a button: the id of the part it belongs to, a list of ids, or `chassis`.'}
+            attrs: {type: object, description: 'What this one part states that its group does not.'}
+      - name: fill_cutouts
+        description: >-
+          Place the same library part in each of the named openings, centred,
+          under the id of the opening: a block of ports in one call. The parts
+          are numbered in the order the ids are given.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids, ref]
+          properties:
+            ids: {type: array, description: 'The ids of the openings to fill, in the order the panel numbers them.'}
+            ref: {type: string, minLength: 1, description: 'The part, exactly as the parts check wrote it: namespace/name@major.'}
+            rotate: {type: number, description: 'Degrees clockwise about the centre of each part: 180 for the lower row of a belly-to-belly pair.'}
+            group: {type: string, minLength: 1, description: The id of the group the parts join.}
+            first: {type: integer, minimum: 0, description: 'The number of the first part in its group. Left out, it is 1.'}
+      - name: move_components
+        description: >-
+          Move the named parts together by millimetres, right and down. Use it
+          when the person says a part is a little off.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the parts to move.}
+            dx: {type: number, description: Millimetres to the right. A negative number moves them left.}
+            dy: {type: number, description: Millimetres down. A negative number moves them up.}
+      - name: remove_components
+        description: Take the named parts off the face.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the parts to remove.}
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: components-file
+        says: The files parse and fit the schema, every part placed is one the library or the proposal holds, and no shared part comes with the proposal.
+        lint: [L0, L1, L3, L5, shared, library-has, bad-path]
+      - id: components-parts-checked
+        says: Every part placed is one the parts check answered, and each shared candidate placed has its contract and skin.
+        parts: [checked]
+      - id: components-in-cutouts
+        says: Every part sits centred in an opening of its own, and no opening is left with nothing in it.
+        lint: [L39]
+      - id: components-on-face
+        says: Every part lies on the face, inside its edges.
+        lint: [L150]
+      - id: components-grouped
+        says: Every part is in a declared group, and a port says what media it takes.
+        lint: [L17, L18]
+      - id: components-by-their-legends
+        says: Every legend names a part that is there and sits beside it, and no part covers a legend.
+        lint: [L14, L21]
+      - id: components-backed
+        says: Every opening a part of the proposal draws is backed by a standard, unless the parts check marked the part "new standard needed".
+        lint: [L26]
+        unless: new-standard-needed
+    review:
+      shows:
+        - id: components-over-underlay
+          says: The front face with every part in its opening, over the source underlay.
+        - id: components-list
+          says: Each part, the library part it is, its group and number, and each shared candidate with what it stands in for.

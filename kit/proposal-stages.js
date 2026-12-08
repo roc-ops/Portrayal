@@ -332,6 +332,7 @@ const TOOLS = {
       const cut = cutoutOf(a.id, a.x, a.y, a);
       const at = draft.cutouts.findIndex(c => c.id === a.id);
       if (at < 0) draft.cutouts.push(cut); else draft.cutouts[at] = cut;
+      draft.noCutouts = null;
       return { cutout: copy(cut), face: 'front', box: boxOf([cut]), count: draft.cutouts.length };
     },
   },
@@ -345,6 +346,7 @@ const TOOLS = {
         const at = draft.cutouts.findIndex(c => c.id === cut.id);
         if (at < 0) draft.cutouts.push(cut); else draft.cutouts[at] = cut;
       }
+      draft.noCutouts = null;
       return { ids: row.map(c => c.id), face: 'front', box: boxOf(row), count: draft.cutouts.length };
     },
   },
@@ -368,7 +370,286 @@ const TOOLS = {
       return { ids: gone, face: 'front', count: draft.cutouts.length };
     },
   },
+  no_cutouts: {
+    writes: true,
+    run(draft, a) {
+      const n = draft.cutouts.length;
+      if (n) return refuse(`the front face has ${n} opening${n > 1 ? 's' : ''}: ${draft.cutouts.map(c => c.id).join(', ')}. Remove them with remove_cutouts first, if the face has none`);
+      draft.noCutouts = a.reason;
+      return { cutouts: 'none', face: 'front', reason: a.reason, count: 0 };
+    },
+  },
+
+  set_legend: {
+    writes: true,
+    run(draft, a) {
+      const bad = badPrinting(a);
+      if (bad) return refuse(bad);
+      const legend = { id: a.id, at: [mm(a.x), mm(a.y)], text: a.text, ...printed(a), for: copy(a.for) };
+      put(draft.legends, legend);
+      return { legend: copy(legend), face: 'front', box: inkBox(legend), count: draft.legends.length };
+    },
+  },
+  add_legend_row: {
+    writes: true,
+    run(draft, a) {
+      const row = Array.from({ length: a.count }, (_, i) => {
+        const n = (a.first ?? 1) + i;
+        return { id: `${a.prefix}${n}`, at: [mm(a.x + i * a.pitch), mm(a.y)], text: String(n), ...printed(a), for: `${a.owner}${n}` };
+      });
+      const bad = row.map(l => (SEGMENT.test(l.id) ? SEGMENT.test(l.for) ? null : BAD_OWNER(l.for) : BAD_PRINT_ID(l.id))).find(Boolean);
+      if (bad) return refuse(bad);
+      for (const l of row) put(draft.legends, l);
+      return { ids: row.map(l => l.id), face: 'front', box: around(row.map(inkBox)), count: draft.legends.length };
+    },
+  },
+  set_mark: {
+    writes: true,
+    run(draft, a) {
+      const bad = badPrinting(a);
+      if (bad) return refuse(bad);
+      const mark = { id: a.id, at: [mm(a.x), mm(a.y)], path: a.path,
+        ...(a.width !== undefined ? { 'stroke-width': a.width } : {}), ...(a.filled ? { filled: true } : {}), for: copy(a.for) };
+      put(draft.legends, mark);
+      return { mark: copy(mark), face: 'front', count: draft.legends.length };
+    },
+  },
+  move_legends: {
+    writes: true,
+    run(draft, a) {
+      const lost = noneOf(draft.legends, a.ids, 'legend or mark', 'The printing is');
+      if (lost) return refuse(lost);
+      const moved = draft.legends.filter(l => a.ids.includes(l.id));
+      for (const l of moved) l.at = [mm(l.at[0] + (a.dx ?? 0)), mm(l.at[1] + (a.dy ?? 0))];
+      const boxes = moved.filter(l => l.text !== undefined).map(inkBox);
+      return { ids: moved.map(l => l.id), face: 'front', ...(boxes.length ? { box: around(boxes) } : {}), count: draft.legends.length };
+    },
+  },
+  remove_legends: {
+    writes: true,
+    run(draft, a) {
+      const lost = noneOf(draft.legends, a.ids, 'legend or mark', 'The printing is');
+      if (lost) return refuse(lost);
+      const gone = draft.legends.filter(l => a.ids.includes(l.id)).map(l => l.id);
+      draft.legends = draft.legends.filter(l => !a.ids.includes(l.id));
+      return { ids: gone, face: 'front', count: draft.legends.length };
+    },
+  },
+
+  check_parts: {
+    async run(draft, a, ask) {
+      const answer = await ask('parts', { list: a.list });
+      if (!answer || answer.format !== 2 || !Array.isArray(answer.lines)) return refuse('the parts check did not give a parts answer of format 2');
+      draft.parts = copy(answer);
+      // a candidate whose line is gone from the list does not come with the proposal any more
+      const still = new Set(candidatesOf(draft).map(c => c.ref));
+      for (const ref of Object.keys(draft.candidates)) if (!still.has(ref)) delete draft.candidates[ref];
+      const say = candidatesOf(draft).length ? { say: `${CANDIDATE_SAYS} Tell the person this once.` } : {};
+      return { ...copy(answer), ...say };
+    },
+  },
+  add_candidate: {
+    writes: true,
+    run(draft, a) {
+      const c = candidatesOf(draft).find(x => x.ref === a.ref);
+      if (!c) {
+        const are = candidatesOf(draft).map(x => x.ref).join(', ');
+        return refuse(`${a.ref} is not a shared candidate of the parts check. ${draft.parts
+          ? `Its shared candidates are: ${are || 'none'}` : 'Run check_parts first'}`);
+      }
+      draft.candidates[a.ref] = { contract: a.contract, skin: a.skin };
+      return { ref: c.ref, for: c.for, marks: copy(c.marks), files: candidateFiles(a.ref, draft.candidates[a.ref]).map(f => f.path),
+        say: `${CANDIDATE_SAYS} Tell the person this once.` };
+    },
+  },
+  set_group: {
+    writes: true,
+    run(draft, a) {
+      if (!SEGMENT.test(a.id)) return refuse(`a group's id is lower-case letters, digits and hyphens, got ${JSON.stringify(a.id)}`);
+      const group = { term: a.term, role: a.role, 'index-origin': a.origin ?? 1,
+        ...(a.mixed ? { mixed: a.mixed } : {}), ...(a.attrs ? { attrs: copy(a.attrs) } : {}), ...(a.description ? { description: a.description } : {}) };
+      draft.groups[a.id] = group;
+      return { group: { id: a.id, ...copy(group) }, groups: Object.keys(draft.groups) };
+    },
+  },
+  place_component: {
+    writes: true,
+    async run(draft, a, ask) {
+      if (!SEGMENT.test(a.id)) return refuse(`a part's id is lower-case letters, digits and hyphens, got ${JSON.stringify(a.id)}`);
+      const wrong = notPlaceable(draft, a) ?? (a.for === undefined ? null : badOwner(a.for));
+      if (wrong) return refuse(wrong);
+      if ((a.x === undefined) !== (a.y === undefined)) return refuse('give both `x` and `y`, or neither to centre the part in its opening');
+      const known = ask.can('component') ? await ask('component', { ref: a.ref }) : null;
+      let at;
+      if (a.x !== undefined) at = [mm(a.x), mm(a.y)];
+      else {
+        const cut = draft.cutouts.find(c => c.id === a.id);
+        if (!cut) return refuse(`there is no cutout ${a.id} to centre the part in. Give \`x\` and \`y\`, or the id of an opening: ${draft.cutouts.map(c => c.id).join(', ') || 'there are none'}`);
+        if (!known?.size) return refuse(`the size of ${a.ref} is not known here, so it cannot be centred. Give \`x\` and \`y\`, the part's top-left corner`);
+        at = centred(cut, known, a.rotate);
+      }
+      const part = placementOf(a, at, a.number);
+      put(draft.placements, part);
+      if (known?.size) draft.sizes[a.id] = copy(known.size); else delete draft.sizes[a.id];
+      return { component: copy(part), face: 'front', ...partBox(draft, [part]), count: draft.placements.length };
+    },
+  },
+  fill_cutouts: {
+    writes: true,
+    async run(draft, a, ask) {
+      const lost = noCutout(draft, a.ids);
+      const wrong = lost ?? notPlaceable(draft, a);
+      if (wrong) return refuse(wrong);
+      const known = await ask('component', { ref: a.ref });
+      if (!known?.size) return refuse(`the size of ${a.ref} is not known here, so it cannot be centred. Place each one with place_component and its \`x\` and \`y\``);
+      const parts = a.ids.map((id, i) => placementOf({ ...a, id }, centred(draft.cutouts.find(c => c.id === id), known, a.rotate),
+        a.group ? (a.first ?? 1) + i : undefined));
+      for (const part of parts) { put(draft.placements, part); draft.sizes[part.id] = copy(known.size); }
+      return { ids: parts.map(x => x.id), ref: a.ref, face: 'front', ...partBox(draft, parts), count: draft.placements.length };
+    },
+  },
+  move_components: {
+    writes: true,
+    run(draft, a) {
+      const lost = noneOf(draft.placements, a.ids, 'part', 'The parts placed are');
+      if (lost) return refuse(lost);
+      const moved = draft.placements.filter(x => a.ids.includes(x.id));
+      for (const x of moved) x.at = [mm(x.at[0] + (a.dx ?? 0)), mm(x.at[1] + (a.dy ?? 0))];
+      return { ids: moved.map(x => x.id), face: 'front', ...partBox(draft, moved), count: draft.placements.length };
+    },
+  },
+  remove_components: {
+    writes: true,
+    run(draft, a) {
+      const lost = noneOf(draft.placements, a.ids, 'part', 'The parts placed are');
+      if (lost) return refuse(lost);
+      const gone = draft.placements.filter(x => a.ids.includes(x.id)).map(x => x.id);
+      draft.placements = draft.placements.filter(x => !a.ids.includes(x.id));
+      for (const id of gone) delete draft.sizes[id];
+      return { ids: gone, face: 'front', count: draft.placements.length };
+    },
+  },
 };
+
+// ---- the silkscreen -------------------------------------------------------------
+// A legend or a mark as the device file writes it. A legend's `at` is its
+// baseline, at the start, middle or end of the words.
+const BAD_PRINT_ID = id => `a legend's id is lower-case letters, digits and hyphens, got ${JSON.stringify(id)}`;
+const BAD_OWNER = id => `\`for\` is the id of an opening, a list of ids, or \`chassis\`, got ${JSON.stringify(id)}`;
+const owners = v => (Array.isArray(v) ? v : [v]);
+const badOwner = v => ((Array.isArray(v) ? v.length : typeof v === 'string') && owners(v).every(o => typeof o === 'string' && SEGMENT.test(o)) ? null : BAD_OWNER(v));
+const badPrinting = a => (SEGMENT.test(a.id) ? badOwner(a.for) : BAD_PRINT_ID(a.id));
+const printed = a => ({
+  ...(a.size !== undefined ? { 'font-size': a.size } : {}),
+  ...(a.anchor ? { anchor: a.anchor } : {}),
+  ...(a.rotate ? { rotate: a.rotate } : {}),
+  ...(a.color ? { fill: a.color } : {}),
+});
+
+function put(list, item) {
+  const at = list.findIndex(x => x.id === item.id);
+  if (at < 0) list.push(item); else list[at] = item;
+}
+
+function noneOf(list, ids, what, are) {
+  if (!ids.length || ids.some(id => typeof id !== 'string')) return `\`ids\` is a list of ids, and it is empty or holds something else`;
+  const lost = ids.filter(id => !list.some(x => x.id === id));
+  return lost.length ? `there is no ${what} ${lost.join(', ')}. ${are}: ${list.map(x => x.id).join(', ') || 'none yet'}` : null;
+}
+
+// Where a legend's ink lies, by the glyph metrics the library's lint measures
+// a mark with (manifest.text_extent): 0.6 em a letter, capitals 0.72 em above
+// the baseline and 0.1 em below, 2.2 mm type and centred unless it says.
+function inkBox(l) {
+  const [x, y] = l.at;
+  const fs = l['font-size'] ?? 2.2;
+  const w = String(l.text).length * fs * 0.6, up = fs * 0.72, down = fs * 0.1;
+  const anchor = l.anchor ?? 'middle';
+  const lead = anchor === 'end' ? w : anchor === 'middle' ? w / 2 : 0;
+  const turn = (((Math.trunc(l.rotate ?? 0) % 360) + 360) % 360);
+  const [x0, y0, x1, y1] = turn === 90 ? [x - down, y - lead, x + up, y - lead + w]
+    : turn === 270 ? [x - up, y + lead - w, x + down, y + lead]
+      : turn === 180 ? [x - w + lead, y - down, x + lead, y + up]
+        : [x - lead, y - up, x - lead + w, y + down];
+  return { x: mm(x0), y: mm(y0), w: mm(x1 - x0), h: mm(y1 - y0) };
+}
+
+// The box that holds every box given.
+function around(boxes) {
+  const x = Math.min(...boxes.map(b => b.x)), y = Math.min(...boxes.map(b => b.y));
+  return { x: mm(x), y: mm(y), w: mm(Math.max(...boxes.map(b => b.x + b.w)) - x), h: mm(Math.max(...boxes.map(b => b.y + b.h)) - y) };
+}
+
+// ---- the components ---------------------------------------------------------------
+const REF = /^[a-z0-9-]+\/[a-z0-9-]+@\d+$/;
+const CANDIDATE_SAYS = 'A shared candidate is a part the library does not hold yet, built here for this device and marked for a maintainer. '
+  + 'It may be redrawn after the proposal is submitted, when the shared part is written and swapped in.';
+
+// The shared candidates of the parts answer: {ref, for, newStandard, marks}.
+function candidatesOf(draft) {
+  return (draft.parts?.sharedCandidates ?? []).filter(c => c.ref).map(c => ({ ref: c.ref, for: c.for, newStandard: !!c.newStandard,
+    marks: draft.parts.lines.find(l => l.ref === c.ref && l.group === 'shared-candidate')?.marks ?? [] }));
+}
+
+// Every ref the parts answer gives: a settled line's own, the form or forms of
+// a port line, and the pick list of an unsure one.
+function answered(draft) {
+  const refs = new Set();
+  for (const l of draft.parts?.lines ?? []) {
+    for (const r of [l.ref, l.forms?.single?.ref, l.forms?.ganged?.ref, ...(l.candidates ?? [])]) if (r) refs.add(r);
+  }
+  return refs;
+}
+
+function notPlaceable(draft, a) {
+  if (!REF.test(a.ref)) return `\`ref\` is namespace/name@major, as the parts check writes it, got ${JSON.stringify(a.ref)}`;
+  if (!draft.parts) return 'the parts check has not run. Call check_parts with the parts list of this face first';
+  if (!answered(draft).has(a.ref)) return `the parts check did not answer ${a.ref}. Add its line to the parts list and call check_parts again; the refs it answered are: ${[...answered(draft)].join(', ') || 'none'}`;
+  return null;
+}
+
+const placementOf = (a, at, number) => ({ ref: a.ref, id: a.id, at, ...(a.rotate ? { rotate: a.rotate } : {}),
+  ...(a.group ? { group: a.group } : {}), ...(number !== undefined ? { 'rel-pos': number } : {}),
+  ...(a.for !== undefined ? { for: copy(a.for) } : {}), ...(a.attrs ? { attrs: copy(a.attrs) } : {}) });
+
+// Where a part's top-left corner goes for it to sit centred in an opening.
+// `known` is the host's {size: {w, h}, opening?: {at, size}}: a part that
+// composes its opening (a cage under a lamp band) is centred by that opening,
+// as the library's lint compares it. A turn pivots on the part's own centre.
+function centred(cut, known, rotate = 0) {
+  const { w, h } = known.size;
+  const o = known.opening;
+  const dx = o ? o.at[0] + o.size[0] / 2 - w / 2 : 0, dy = o ? o.at[1] + o.size[1] / 2 - h / 2 : 0;
+  const t = (rotate * Math.PI) / 180;
+  const cx = cut.at[0] + cut.size[0] / 2 - (dx * Math.cos(t) - dy * Math.sin(t));
+  const cy = cut.at[1] + cut.size[1] / 2 - (dx * Math.sin(t) + dy * Math.cos(t));
+  return [mm(cx - w / 2), mm(cy - h / 2)];
+}
+
+// A placed part's box on the face: its own where its size is known (turned a
+// quarter, its sides swap about its centre), else the opening of the same id.
+function boxOfPart(draft, part) {
+  const size = draft.sizes[part.id];
+  if (size) {
+    const quarter = Math.abs(Math.trunc(part.rotate ?? 0)) % 180 === 90;
+    const [w, h] = quarter ? [size.h, size.w] : [size.w, size.h];
+    return { x: mm(part.at[0] + (size.w - w) / 2), y: mm(part.at[1] + (size.h - h) / 2), w, h };
+  }
+  const cut = draft.cutouts.find(c => c.id === part.id);
+  return cut ? boxOf([cut]) : null;
+}
+function partBox(draft, parts) {
+  const boxes = parts.map(x => boxOfPart(draft, x)).filter(Boolean);
+  return boxes.length ? { box: around(boxes) } : {};
+}
+
+// A candidate's two files, where they would sit in the library.
+function candidateFiles(ref, boxes) {
+  const [, ns, name, major] = /^([^/]+)\/([^@]+)@(\d+)$/.exec(ref);
+  const folder = `${ns}/${name}/v${major}`;
+  return [{ box: 'component', path: `${folder}/contract.yaml`, text: boxes.contract },
+    { box: 'skin', path: `${folder}/skins/default.svg`, text: boxes.skin }];
+}
 
 // ---- the cutouts ----------------------------------------------------------------
 // An id as the device schema takes one, and a millimetre to three places, so a
@@ -488,6 +769,7 @@ function deviceYaml(device, draft) {
     `    confidence: ${confidence}`,
     `    note: ${q(source)}`,
     ...(draft.ears ? ['  ears:', `    note: ${q(`${EARS_SAID[draft.ears.ears]} ${draft.ears.source}`)}`] : []),
+    ...(draft.noCutouts && !draft.cutouts.length ? ['  cutouts:', `    note: ${q(`No opening in the front face. ${draft.noCutouts}`)}`] : []),
     'chassis:',
     `  width: ${chassis.width}`,
     `  height: ${chassis.height}`,
@@ -505,8 +787,13 @@ function deviceYaml(device, draft) {
     }
   }
   if (draft.kits.length) lines.push('  kits:', ...draft.kits.map(k => `  - ${flow(k)}`));
+  const groups = Object.entries(draft.groups);
+  if (groups.length) lines.push('groups:', ...groups.map(([id, g]) => `  ${id}: ${flow(g)}`));
+  // a face is written in manufacturing order: the metal, the printing, then the parts
   lines.push('views:', '  front:', `    size: {w: ${chassis.width}, h: ${chassis.height}}`);
   if (draft.cutouts.length) lines.push('    panel:', '      cutouts:', ...draft.cutouts.map(c => `      - ${flow(c)}`));
+  if (draft.legends.length) lines.push('    silkscreen:', ...draft.legends.map(l => `    - ${flow(l)}`));
+  if (draft.placements.length) lines.push('    components:', '      placements:', ...draft.placements.map(x => `      - ${flow(x)}`));
   return `${lines.join('\n')}\n`;
 }
 
@@ -540,7 +827,7 @@ function badArgs(schema, args) {
 const copy = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const KINDS = ['lint', 'facts', 'device', 'figure', 'ears'];
+const KINDS = ['lint', 'facts', 'device', 'figure', 'ears', 'cutouts', 'legends', 'parts'];
 
 function checkDefinitions(stages) {
   if (!stages || stages.format !== 1 || !Array.isArray(stages.stages) || !stages.stages.length) {
@@ -564,7 +851,8 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   const defs = stages.stages;
   const limit = stages.attempts ?? 3;
   const lists = name => s => s.tools.some(t => t.name === name);
-  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, figure: null, noFigure: null, panel: null, ears: null, kits: [], cutouts: [] };
+  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, figure: null, noFigure: null, panel: null, ears: null, kits: [], cutouts: [], noCutouts: null,
+    legends: [], groups: {}, parts: null, candidates: {}, placements: [], sizes: {} };
   const approved = new Set();
   const actions = [];
   let review = null;     // the open stage review
@@ -580,8 +868,10 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   function files() {
     if (handed) return copy(handed);
     if (!draft.panel) return [];
-    return [{ box: 'device', path: path(), text: deviceYaml(draft.device, draft) }];
+    return [{ box: 'device', path: path(), text: deviceYaml(draft.device, draft) }, ...ownParts()];
   }
+  // the shared candidates that come with the proposal, each a contract and a skin
+  const ownParts = () => Object.keys(draft.candidates).sort().flatMap(ref => candidateFiles(ref, draft.candidates[ref]));
   // The files a stage's output is read from: the proposal, or before anything
   // is drawn the device file with only its name in it.
   function stated() {
@@ -604,6 +894,9 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       notices: noticesOf(draft),
     };
   }
+
+  // The shared candidates of the parts answer, and whether each has its files.
+  const candidates = () => candidatesOf(draft).map(c => ({ ...c, built: !!draft.candidates[c.ref] }));
 
   function refusal(name, args) {
     const now = open();
@@ -642,10 +935,11 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       const tool = TOOLS[name];
       const answers = {};
       const ask = async (what, a) => {
-        if (asked) return copy(asked[what]);
+        if (asked) return copy(asked[what]) ?? null;
         if (typeof host[what] !== 'function') throw new Error(NO_HOST[what]);
         return (answers[what] = copy(await host[what](a)) ?? null);
       };
+      ask.can = what => !!asked || typeof host[what] === 'function';
       try {
         result = await tool.run(draft, args, ask);
         if (result?.[REFUSED]) refused = `${name}: ${result[REFUSED]}.`;
@@ -683,6 +977,39 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       const wrong = earsWrong(draft, draft.ears);
       return wrong ? [failure(c, `${wrong[0].toUpperCase()}${wrong.slice(1)}.`)] : [];
     }
+    if (c.cutouts) {
+      // A FACE LEFT EMPTY IS NOT A FACE WITH NO OPENING. With nothing built the
+      // stage used to pass, and only the review's count showed it. A face that
+      // really has none says so, with its reason; a hand-edited file is lint's to read.
+      if (handed || draft.cutouts.length || draft.noCutouts) return [];
+      return [failure(c, 'The front face has no opening yet. Add each one with set_cutout or add_cutout_row, or, for a face with no opening in its metal, say so with no_cutouts and the reason.')];
+    }
+    if (c.legends) {
+      // every legend belongs to an opening of this face, or to the whole unit; a file edited by hand is lint's to read
+      if (handed) return [];
+      const there = new Set(['chassis', ...draft.cutouts.map(x => x.id), ...draft.placements.map(x => x.id)]);
+      return draft.legends.flatMap(l => owners(l.for).filter(o => !there.has(o)).map(o => failure(c,
+        `${l.text !== undefined ? 'Legend' : 'Mark'} ${l.id} is for ${o}, and the front face has no opening of that name. Its openings are: ${draft.cutouts.map(x => x.id).join(', ') || 'none'}.`)));
+    }
+    if (c.parts) {
+      if (handed) return [];
+      const out = [];
+      if (draft.placements.length && !draft.parts) out.push(failure(c, 'The parts check has not run: call check_parts with the parts list of this face.'));
+      const ok = answered(draft);
+      const built = new Set(Object.keys(draft.candidates));
+      const candidates = new Set(candidatesOf(draft).map(x => x.ref));
+      const vendor = new Set((draft.parts?.lines ?? []).filter(l => l.group === 'new-vendor-component').map(l => l.ref));
+      const said = new Set();
+      for (const x of draft.parts ? draft.placements : []) {
+        if (said.has(x.ref)) continue;
+        if (!ok.has(x.ref)) out.push(failure(c, `${x.id} places ${x.ref}, which the parts check did not answer. Add its line to the parts list and call check_parts again.`));
+        else if (candidates.has(x.ref) && !built.has(x.ref)) out.push(failure(c, `${x.id} places the shared candidate ${x.ref}, which has no contract and skin yet: hand them in with add_candidate.`));
+        else if (vendor.has(x.ref)) out.push(failure(c, `${x.id} places ${x.ref}, a new vendor component. It is built in a side run of its own, which this build does not have yet.`));
+        else continue;
+        said.add(x.ref);
+      }
+      return out;
+    }
     const f = draft.figure;
     const outcome = draft.noFigure ? 'none' : !f ? null : { measure: 'aligned', count: 'counted' }[figureUse(f)] ?? null;
     if (outcome && c.figure.includes(outcome)) return [];
@@ -708,7 +1035,11 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         `Nothing has been built in ${named(stage)} yet. Its tools are: ${stage.tools.map(t => t.name).join(', ')}.`))];
     }
     const { problems } = await asked();
-    const fails = (c, p) => c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error');
+    // a finding the check is excused for: one on the files of a part the parts check marked
+    const marked = new Set(candidatesOf(draft).filter(x => x.newStandard && draft.candidates[x.ref])
+      .flatMap(x => candidateFiles(x.ref, draft.candidates[x.ref]).map(f => f.path)));
+    const excused = (c, p) => c.unless === 'new-standard-needed' && marked.has(String(p.path ?? '').replace(/^components\//, ''));
+    const fails = (c, p) => c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error') && !excused(c, p);
     return [...out, ...linted.flatMap(c => problems.filter(p => fails(c, p)).map(p => ({
       check: c.id, says: c.says, rule: p.rule, severity: p.severity, line: p.line ?? null, message: p.message, hint: p.hint ?? null,
     })))];
@@ -728,6 +1059,11 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       // what the person chooses by approving: told in the review of the stage that names the device
       const notices = stage.tools.some(t => t.name === 'set_device') ? noticesOf(draft) : [];
       if (notices.length) review.notices = notices;
+      // the stage that places the parts lists the shared candidates, and says once what one is
+      if (stage.tools.some(t => t.name === 'add_candidate') && candidates().length) {
+        review.candidates = candidates();
+        review.notices = [...(review.notices ?? []), { id: 'shared-candidate', says: CANDIDATE_SAYS }];
+      }
       if (passed && later?.length) review.later = copy(later);
     }
     actions.push({ stage: stage.id, type: 'submit', passed, failures: copy(failures), review: !!review });
@@ -763,7 +1099,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     const given = set.map(f => ({ box: f.box, path: f.path.replace(/^devices\//, ''), text: f.text }));
     actions.push({ stage: open().id, type: 'edit', files: copy(given) });
     // the file exactly as the tools wrote it is no edit, and the tools go on writing it
-    const own = !handed && given.length === 1 && draft.panel && given[0].text === deviceYaml(draft.device, draft);
+    const own = !handed && draft.panel && same(given, files());
     if (!own) handed = given;
   }
 
@@ -898,6 +1234,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     check,
     files,
     sources,
+    candidates,
     record: () => ({ format: 2, device: draft.device ? { ...draft.device } : null, actions: copy(actions) }),
   };
   return { api, call, settle, submitRefusal, open, adopt, handRefusal, keep: a => actions.push(copy(a)) };

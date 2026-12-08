@@ -245,3 +245,58 @@ test('the review of a reopened stage carries what the stages after it answered',
   assert.deepEqual(got.later, later);
   assert.equal((await reviewContent({review: REVIEW, files: FILES, render: renderer().render})).later, undefined);
 });
+
+// ---- the silkscreen and the components (#1995) ----------------------------------
+// a render stand-in that keeps what it was asked, to see the printing is drawn
+const asking = source => {
+  const asked = [];
+  return {asked, render: async (files, options) => {
+    asked.push(options);
+    return {device: 'sw-48', faces: {front: FACE}, dist: {'sw-48.source.json': JSON.stringify(source)}};
+  }};
+};
+
+test('a silkscreen review shows the face with its printing, and each legend and mark with what it belongs to', async () => {
+  const shows = [{id: 'legends-over-underlay', says: 'The front face with its printing.'}, {id: 'legends-list', says: 'Each legend and mark.'}];
+  const source = {...SOURCE, views: {front: {size: {w: 440, h: 43.6}, silkscreen: [
+    {id: 'n1', at: [53.1, 26.5], text: '1', 'font-size': 2, for: 'p1'},
+    {id: 'leader', at: [60, 27], path: 'M 0 0 H 15', for: ['p1', 'p2']},
+    {at: [420, 8], text: 'SW-48', rotate: -90, for: 'chassis'}]}}};
+  const r = asking(source);
+  const got = await reviewContent({review: {...REVIEW, stage: 'silkscreen', shows}, files: FILES, render: r.render,
+    underlay: {href: 'fig.png', status: figure().status()}});
+  // the printing is what this review is about, so it is not left out, and the face is drawn once
+  assert.deepEqual(r.asked, [{}]);
+  assert.equal(got.shows[0].figure, 'under');
+  assert.deepEqual(got.shows[1].figures, [
+    {name: 'Legends and marks', value: '3'},
+    {name: 'n1', value: '"1", 2 mm type, at 53.1, 26.5 mm, for p1'},
+    {name: 'leader', value: 'a line or symbol, at 60, 27 mm, for p1 and p2'},
+    {name: 'SW-48', value: '"SW-48", turned -90 degrees, at 420, 8 mm, for the whole unit'},
+  ]);
+  const none = await reviewContent({review: {...REVIEW, stage: 'silkscreen', shows}, files: FILES, render: drawn(SOURCE)});
+  assert.deepEqual(none.shows[1].figures, [{name: 'Legends and marks', value: 'none: nothing is printed on the face'}]);
+});
+
+test('a components review lists each part with its group and number, and each shared candidate with its marks', async () => {
+  const shows = [{id: 'components-over-underlay', says: 'The front face with every part.'}, {id: 'components-list', says: 'Each part.'}];
+  const source = {...SOURCE, groups: {sfp: {term: 'Port', role: 'traffic', 'index-origin': 1}},
+    views: {front: {size: {w: 440, h: 43.6}, components: {placements: [
+      {ref: 'std/sfp@1', id: 'p1', at: [46, 12.2], group: 'sfp', 'rel-pos': 1},
+      {ref: 'example/osfp-xd@1', id: 'p3', at: [74.5, 12.2], rotate: 180}]}}}};
+  const candidates = [{ref: 'example/osfp-xd@1', for: 'osfp-xd', newStandard: true, marks: ['shared candidate', 'new standard needed'], built: true}];
+  const notices = [{id: 'shared-candidate', says: 'A shared candidate may be redrawn.'}];
+  const r = asking(source);
+  const got = await reviewContent({review: {...REVIEW, stage: 'components', shows, candidates, notices}, files: FILES, render: r.render});
+  assert.deepEqual(r.asked, [{}]);
+  assert.deepEqual(got.shows[1].figures, [
+    {name: 'Parts', value: '2'},
+    {name: 'Group sfp', value: 'Port, traffic, numbered from 1'},
+    {name: 'p1', value: 'std/sfp@1, Port 1 of sfp, at 46, 12.2 mm'},
+    {name: 'p3', value: 'example/osfp-xd@1, in no group, turned 180 degrees, at 74.5, 12.2 mm'},
+    {name: 'Shared candidate', value: 'example/osfp-xd@1, in place of osfp-xd: shared candidate, new standard needed'},
+  ]);
+  // what the person is told once about a shared candidate travels with the review
+  assert.deepEqual(got.notices, notices);
+  assert.deepEqual(got.candidates, candidates);
+});
