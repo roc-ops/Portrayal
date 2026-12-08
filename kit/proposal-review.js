@@ -13,6 +13,9 @@
 //                                    [{stage, passed, failures}], the stages
 //                                    after it, checked again, and `notices`
 //                                    and `candidates` where the review has them
+//                                    A review says which face it is of
+//                                    (`review.face`), and a rear stage shows
+//                                    the rear over its own figure (`hrefs.rear`)
 //   stagePicture({face, underlay})   the model over the source underlay: one
 //                                    <svg>, as text, in the model's millimetres
 //
@@ -74,13 +77,14 @@ const UNCHECKED = 'Not checked against a drawing';
 // ---- what each `shows` id draws -------------------------------------------------
 // `ctx.drawn(options)` is the proposal drawn once per set of options;
 // `ctx.underlay` is as given to reviewContent.
-async function over(face, ctx, options) {
+async function over(ctx, options) {
+  const face = ctx.face;
   const r = await ctx.drawn(options);
   const u = ctx.underlay;
   if (!r.faces?.[face]) return { undrawn: true };
   if (!u) return { picture: stagePicture({ face: r.faces[face] }), figure: 'none', note: ctx.unchecked ?? `${UNCHECKED}: no source underlay was given.` };
   // a figure the sources stage has not settled for measuring is never under the model
-  if (!u.status.measurable || (ctx.sources && ctx.sources.figure.use !== 'measure')) {
+  if (!u.status.measurable || (ctx.source && ctx.source.figure.use !== 'measure')) {
     return { picture: stagePicture({ face: r.faces[face] }), figure: 'beside', beside: { href: u.href },
       note: ctx.unchecked ?? `${UNCHECKED}: ${u.status.why ?? 'the figure is not aligned'}` };
   }
@@ -126,7 +130,7 @@ function alignedPicture(href, status) {
   });
 }
 
-function figureAlignment({ sources, href }) {
+function figureAlignment({ source: sources, href }) {
   if (!sources) return { undrawn: true };
   const f = sources.figure;
   if (!f) return { figure: 'none', note: sources.unchecked ?? `${UNCHECKED}: no figure is chosen.`, figures: [] };
@@ -190,7 +194,7 @@ async function earsAndKits(ctx) {
 }
 
 async function cutoutsCount(ctx) {
-  const cuts = (await deviceOf(ctx)).views?.front?.panel?.cutouts ?? [];
+  const cuts = (await deviceOf(ctx)).views?.[ctx.face]?.panel?.cutouts ?? [];
   if (!cuts.length) return { figures: [{ name: 'Openings', value: 'none: the face has no opening in it' }] };
   return { figures: [
     { name: 'Openings', value: String(cuts.length) },
@@ -204,7 +208,7 @@ const at = p => `at ${p.at[0]}, ${p.at[1]} mm`;
 const turned = p => (p.rotate ? `turned ${p.rotate} degrees` : null);
 
 async function legendsList(ctx) {
-  const marks = (await deviceOf(ctx)).views?.front?.silkscreen ?? [];
+  const marks = (await deviceOf(ctx)).views?.[ctx.face]?.silkscreen ?? [];
   if (!marks.length) return { figures: [{ name: 'Legends and marks', value: 'none: nothing is printed on the face' }] };
   return { figures: [
     { name: 'Legends and marks', value: String(marks.length) },
@@ -219,30 +223,110 @@ async function legendsList(ctx) {
 async function componentsList(ctx) {
   const device = await deviceOf(ctx);
   const groups = device.groups ?? {};
-  const parts = device.views?.front?.components?.placements ?? [];
+  const parts = device.views?.[ctx.face]?.components?.placements ?? [];
+  const bays = device.views?.[ctx.face]?.components?.bays ?? [];
   const numbered = p => (p.group ? `${groups[p.group]?.term ?? 'number'} ${p['rel-pos'] ?? '(no number)'} of ${p.group}` : 'in no group');
   return { figures: [
     { name: 'Parts', value: parts.length ? String(parts.length) : 'none: nothing is placed on the face' },
+    ...(bays.length ? [{ name: 'Bays', value: String(bays.length) }] : []),
     ...Object.entries(groups).map(([id, g]) => ({ name: `Group ${id}`, value: `${g.term}, ${g.role}, numbered from ${g['index-origin'] ?? 1}` })),
     ...parts.map(p => ({ name: p.id, value: [p.ref, numbered(p), turned(p), p.at ? at(p) : null].filter(Boolean).join(', ') })),
+    // a bay is a slot with a module in it: its size, and the module the device ships with
+    ...bays.map(b => ({ name: b.id, value: [`a bay ${b.size?.w} x ${b.size?.h} mm`, numbered(b),
+      b.default ? `with ${b.default} in it` : `empty, takes ${(b.accepts ?? []).join(' or ') || 'nothing it names'}`, b.at ? at(b) : null].filter(Boolean).join(', ') })),
     // a shared candidate is listed with its marks: they are the parts check's, and travel with it
     ...(ctx.review.candidates ?? []).map(c => ({ name: 'Shared candidate',
       value: `${c.ref}, in place of ${c.for}: ${c.marks.join(', ')}${c.built ? '' : '; its contract and skin are not handed in yet'}` })),
   ] };
 }
 
+// ---- the other four faces, and the audit (#1996) -----------------------------------
+const SIDES = ['top', 'bottom', 'left', 'right'];
+const titled = s => `${s[0].toUpperCase()}${s.slice(1)}`;
+
+async function facesList(ctx) {
+  const device = await deviceOf(ctx);
+  return { figures: SIDES.map(f => {
+    const v = device.views?.[f];
+    const gap = (device.gaps ?? []).find(g => g.what === `${f}-face`);
+    const value = v ? `${v.size?.w} x ${v.size?.h} mm. ${v.empty ?? 'It has detail drawn on it.'}`
+      : gap ? `left out (${gap.reason}): ${gap.note} Wanted: ${gap.wanted}` : 'not stated yet';
+    return { name: titled(f), value };
+  }) };
+}
+
+// Every port by name, beside the document and page that shows it.
+function portsByName({ review }) {
+  if (!Array.isArray(review.ports)) return { undrawn: true };
+  return { ports: review.ports.map(p => ({ face: p.face, id: p.id, name: p.name, part: p.ref, source: cited(p.source) })) };
+}
+
+// The figure alone, cut to the box the model's drawing has, so the two can be
+// looked at side by side over the same millimetres.
+function matched(face, href, placement) {
+  const { box } = nested(face);
+  return markup({
+    tag: 'svg',
+    attrs: { xmlns: SVG_NS, class: 'stage-picture', 'data-frame': 'mm', viewBox: `${round(box.x)} ${round(box.y)} ${round(box.width)} ${round(box.height)}` },
+    kids: [underlayTree({ href, placement, grid: false })],
+  });
+}
+
+// EACH BUILT FACE BESIDE ITS SOURCE AT MATCHED SCALE. `model` and `source` are
+// two pictures over the same millimetres. A face whose figure may not be
+// measured has its figure handed back as it is (`beside`), with the reason.
+async function facesBesideSources(ctx) {
+  const r = await ctx.drawn({});
+  const faces = [];
+  for (const face of ['front', 'rear']) {
+    if (!r.faces?.[face]) continue;
+    const model = stagePicture({ face: r.faces[face] });
+    const s = ctx.sourceOf(face);
+    const href = ctx.hrefOf(face);
+    if (!s?.figure) faces.push({ face, model, figure: 'none', note: s?.unchecked ?? `${UNCHECKED}: no figure is chosen.` });
+    else if (s.figure.use !== 'measure') faces.push({ face, model, figure: 'beside', beside: { href }, note: s.unchecked ?? `${UNCHECKED}: ${s.figure.status.why ?? 'the figure is not aligned'}` });
+    else faces.push({ face, model, figure: 'matched', source: matched(r.faces[face], href, s.figure.status.placement), note: null });
+  }
+  return { faces };
+}
+
+// The device for the 3D viewer: `three` is the drawing's {device, config, dist},
+// which `proposalDist` and the kit's viewer take as they stand.
+async function device3d(ctx) {
+  const r = await ctx.drawn({});
+  const missing = r.missing ?? [];
+  return { three: { device: r.device, config: r.config ?? null, dist: r.dist }, missing,
+    note: missing.length ? `The 3D object needs all six faces, and this proposal has no ${missing.join(', ')} face.` : null };
+}
+
+function proposalState({ review }) {
+  const f = review.finished;
+  if (!f) return { undrawn: true };
+  const unchecked = Object.fromEntries((f.unchecked ?? []).map(u => [u.face, u.says]));
+  return { figures: [
+    { name: 'Finished as', value: f.maturity ? `${f.maturity}: ${f.clean ? 'a clean proposal' : 'not a clean proposal'}` : 'not said yet' },
+    { name: 'Missing', value: f.missing?.length ? f.missing.join(' ') : 'nothing' },
+    ...Object.entries(f.faces ?? {}).map(([face, state]) => ({ name: titled(face), value: `${state.replace('-', ' ')}${unchecked[face] ? `. ${unchecked[face]}` : ''}` })),
+  ] };
+}
+
 const SHOWS = {
-  'legends-over-underlay': ctx => over('front', ctx, {}),
+  'faces-list': facesList,
+  'ports-by-name': portsByName,
+  'faces-beside-sources': facesBesideSources,
+  'device-3d': device3d,
+  'proposal-state': proposalState,
+  'legends-over-underlay': ctx => over(ctx, {}),
   'legends-list': legendsList,
-  'components-over-underlay': ctx => over('front', ctx, {}),
+  'components-over-underlay': ctx => over(ctx, {}),
   'components-list': componentsList,
-  'cutouts-over-underlay': ctx => over('front', ctx, { without: ['silkscreen'] }),
+  'cutouts-over-underlay': ctx => over(ctx, { without: ['silkscreen'] }),
   'cutouts-count': cutoutsCount,
   'ears-and-kits': earsAndKits,
-  'ears-face': ctx => over('front', ctx, { without: ['silkscreen'] }),
+  'ears-face': ctx => over(ctx, { without: ['silkscreen'] }),
   'facts-table': factsTable,
   'figure-alignment': figureAlignment,
-  'panel-over-underlay': ctx => over('front', ctx, { without: ['silkscreen'] }),
+  'panel-over-underlay': ctx => over(ctx, { without: ['silkscreen'] }),
   async 'panel-figures'(ctx) {
     const r = await ctx.drawn({ without: ['silkscreen'] });
     const device = JSON.parse(r.dist[`${r.device}.source.json`]);
@@ -264,9 +348,10 @@ const SHOWS = {
  * `(files, options) => Promise<result>`). `sources` is `build.sources()`: the
  * device, the facts and the figure the sources stage holds. `href` is that
  * figure as the page or the command can show it, a URL of the rendered page.
+ * `hrefs` is the same for each built face that has a figure, `{front, rear}`.
  * With no `sources`, `underlay` gives a figure directly, as `{href, status}`.
  */
-export async function reviewContent({ review, files, render, sources = null, href = null, underlay = null } = {}) {
+export async function reviewContent({ review, files, render, sources = null, href = null, hrefs = null, underlay = null } = {}) {
   if (!review || !Array.isArray(review.shows)) throw new TypeError('reviewContent: give the open stage review, build.review()');
   const made = new Map();
   const drawn = options => {
@@ -274,14 +359,22 @@ export async function reviewContent({ review, files, render, sources = null, hre
     if (!made.has(key)) made.set(key, render(files, options));
     return made.get(key);
   };
-  if (!underlay && sources?.figure) underlay = { href, status: sources.figure.status };
-  const ctx = { drawn, any: () => made.values().next().value ?? null, review, underlay, sources, href, unchecked: sources?.unchecked ?? null };
+  // THE FACE THE REVIEW IS OF (#1996). A rear stage shows the rear face over
+  // the rear's own figure; every other stage shows the front. A stage about
+  // the whole device (`face: 'all'`) reads each face's source itself.
+  const face = review.face === 'rear' ? 'rear' : 'front';
+  const sourceOf = f => sources?.faces?.[f] ?? (f === 'front' ? sources : null);
+  const hrefOf = f => hrefs?.[f] ?? (f === 'front' ? href : null);
+  const source = sourceOf(face);
+  if (!underlay && source?.figure) underlay = { href: hrefOf(face), status: source.figure.status };
+  const ctx = { drawn, any: () => made.values().next().value ?? null, review, underlay, sources, source, sourceOf, hrefOf, face,
+    href: hrefOf(face), unchecked: source?.unchecked ?? null };
   const shows = [];
   for (const s of review.shows) {
     const draw = Object.hasOwn(SHOWS, s.id) ? SHOWS[s.id] : null;
     shows.push({ id: s.id, says: s.says, ...(draw ? await draw(ctx) : { undrawn: true }) });
   }
-  return { stage: review.stage, passed: review.passed, failures: review.failures, attempts: review.attempts, shows,
+  return { stage: review.stage, ...(review.face ? { face: review.face } : {}), passed: review.passed, failures: review.failures, attempts: review.attempts, shows,
     // a reopened stage: what the approved stages after it answered when checked again
     ...(review.later ? { later: review.later } : {}),
     // what the person is told at this review, and the shared candidates the proposal brings

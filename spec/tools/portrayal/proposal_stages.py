@@ -211,14 +211,28 @@ def component(ref, library):
         return None
     out = {"ref": ref, "class": doc.get("class"), "conforms": doc.get("conforms"),
            "size": {"w": size["w"], "h": size["h"]}}
+    ap = opening(ref, roots)
+    if ap:
+        out["opening"] = ap
+    return out
+
+
+def opening(ref, roots):
+    """The opening a library part composes, `{at: [x, y], size: [w, h]}` in the
+    part's own frame, or None for a part that is its own opening. It is lint's
+    own reading (`_composed_aperture`), so a tool that centres a part and the
+    rule that checks it (L39) cannot disagree. `components_index.py` publishes
+    it as `opening`, which is how a page with no contracts on disk reads it."""
+    from portrayal import lint
+
     # lint reads the registry of standards when it runs as a command; here it is read the same way
     if not lint.STANDARDS:
         lint.STANDARDS.update(yaml.safe_load((REPO / "spec" / "schemas" / "standards.yaml").read_text())["standards"])
-    ap = lint._composed_aperture(ref, roots)
-    if ap:
-        (aw, ah), (ax, ay) = ap
-        out["opening"] = {"at": [ax, ay], "size": [aw, ah]}
-    return out
+    ap = lint._composed_aperture(ref, [Path(r) for r in roots])
+    if not ap:
+        return None
+    (aw, ah), (ax, ay) = ap
+    return {"at": [ax, ay], "size": [aw, ah]}
 
 
 def read(source=SOURCE, guide=GUIDE):
