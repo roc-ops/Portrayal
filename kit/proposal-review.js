@@ -9,6 +9,9 @@
 //   await reviewContent({review, files, render, underlay})
 //                                    what `build.review()` asks to be shown:
 //                                    {stage, passed, failures, attempts, shows}
+//                                    and `later` for a stage that was reopened:
+//                                    [{stage, passed, failures}], the stages
+//                                    after it, checked again
 //   stagePicture({face, underlay})   the model over the source underlay: one
 //                                    <svg>, as text, in the model's millimetres
 //
@@ -239,5 +242,7 @@ export async function reviewContent({ review, files, render, sources = null, hre
     const draw = Object.hasOwn(SHOWS, s.id) ? SHOWS[s.id] : null;
     shows.push({ id: s.id, says: s.says, ...(draw ? await draw(ctx) : { undrawn: true }) });
   }
-  return { stage: review.stage, passed: review.passed, failures: review.failures, attempts: review.attempts, shows };
+  return { stage: review.stage, passed: review.passed, failures: review.failures, attempts: review.attempts, shows,
+    // a reopened stage: what the approved stages after it answered when checked again
+    ...(review.later ? { later: review.later } : {}) };
 }

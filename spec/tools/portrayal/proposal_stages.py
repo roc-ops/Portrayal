@@ -21,6 +21,11 @@ Usage: proposal_stages.py --out library/dist     write proposal/stages.json
        proposal_stages.py --json                 print the document
        proposal_stages.py --outputs              each stage's output in the file set
                                                  read as JSON on stdin
+       proposal_stages.py --check pins.json [--library library]
+                                                 whether an approved stage's output
+                                                 changed, from the pins `stage.mjs pins`
+                                                 wrote: no record, no Node, exit 1 on
+                                                 a change
 """
 import argparse
 import json
@@ -134,6 +139,43 @@ def outputs(files, doc):
     return {s["id"]: {p: _at(device, p) for p in s["output"]} for s in doc["stages"]}
 
 
+def check(pins, library):
+    """Whether an approved stage's output changed, with no record and no Node.
+
+    `pins` is what `stage.mjs pins` wrote: `{format: 1, device, approved:
+    {stage id: {path: value}}}`, each stage's output as its review showed it.
+    `library` is the folder the device is under (`devices/<vendor>/<name>/`).
+    The answer has the shape of the kit's `build.check()`, failure for failure."""
+    if pins.get("format") != 1 or not isinstance(pins.get("approved"), dict) or not pins.get("device"):
+        raise ValueError("not a pins file of format 1; `stage.mjs pins --out` writes one")
+    at = Path(library) / "devices" / pins["device"] / "device.yaml"
+    try:
+        device = yaml.safe_load(at.read_text())
+    except (OSError, yaml.YAMLError):
+        device = None
+    failures = []
+
+    def fail(stage, message):
+        failures.append({"check": "approved-output", "stage": stage, "rule": None, "severity": "error", "line": None,
+                         "says": "The output of an approved stage does not change unless the stage is reopened.",
+                         "message": message, "hint": None})
+
+    def said(value):
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+    for stage, was in pins["approved"].items():
+        head = f"The {stage} stage is approved"
+        if not isinstance(device, dict):
+            fail(stage, f"{head}, and the device file can no longer be read to compare its output.")
+            continue
+        for key, value in was.items():
+            now = _at(device, key)
+            if now != value:
+                fail(stage, f"{head} and its {key} changed from {said(value)} to {said(now)}. "
+                            f"Reopen the {stage} stage to change it.")
+    return {"ok": True, "passed": not failures, "failures": failures, "approved": list(pins["approved"])}
+
+
 def read(source=SOURCE, guide=GUIDE):
     return stages(Path(source).read_text(), Path(guide).read_text())
 
@@ -154,7 +196,14 @@ def main():
     ap.add_argument("--guide", default=str(GUIDE))
     ap.add_argument("--outputs", action="store_true",
                     help="print each stage's output in the file set on stdin")
+    ap.add_argument("--check", metavar="PINS",
+                    help="compare the device under --library with the pins `stage.mjs pins` wrote; exit 1 on a change")
+    ap.add_argument("--library", default=str(REPO / "library"), help="with --check: the folder the device is under")
     a = ap.parse_args()
+    if a.check:
+        out = check(json.loads(Path(a.check).read_text()), a.library)
+        json.dump(out, sys.stdout, indent=1)
+        sys.exit(0 if out["passed"] else 1)
     if a.outputs:
         json.dump(outputs(json.load(sys.stdin), read(a.source, a.guide)), sys.stdout)
         return

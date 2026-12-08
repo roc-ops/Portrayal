@@ -29,7 +29,7 @@ def test_a_stage_review_shows_the_model_over_the_underlay_and_the_stages_figures
                        cwd=str(SCRIPT.parent), timeout=300)
     assert p.returncode == 0, p.stdout[-4000:] + p.stderr[-2000:]
     # the file ran and held its tests: a script that loaded nothing also exits 0
-    assert int(re.search(r"^# pass (\d+)", p.stdout, re.M).group(1)) >= 15, p.stdout[-2000:]
+    assert int(re.search(r"^# pass (\d+)", p.stdout, re.M).group(1)) >= 16, p.stdout[-2000:]
 
 
 # ---- the local review page, written by the checkout command ---------------------

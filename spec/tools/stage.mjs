@@ -22,6 +22,8 @@
 //   node spec/tools/stage.mjs submit  --record r.json --from library
 //   node spec/tools/stage.mjs check   --record r.json --from library
 //   node spec/tools/stage.mjs review  --record r.json --out review.html
+//   node spec/tools/stage.mjs reopen  --record r.json panel
+//   node spec/tools/stage.mjs pins    --record r.json --out pins.json
 //
 // Every answer is one JSON document on stdout. `status` is the open stage with
 // its instructions, tools, checks and review. `files --out` writes the proposal
@@ -34,6 +36,20 @@
 // `files --out` put it, and submits it as the proposal. `check --from <folder>`
 // compares the device there with what each approved stage's review showed. It
 // exits 1, with the failures, when an approved stage's output changed.
+//
+// REOPENING (#1994). `reopen <stage>` opens an approved stage again. Only the
+// person decides it: the skill runs it when they say so, never on its own.
+// The stages after it stay approved. When the reopened stage is submitted,
+// their checks run again, the review lists what they said (`review.later`),
+// and an approval sends back only the ones that fail (`returned`).
+//
+// THE CHECK WITH NO RECORD (#1994). The record is the session's and is not
+// committed, so `check` cannot run where the record is not. `pins --out` writes
+// what each approved stage's review showed, as plain JSON with no path of this
+// machine in it, and
+//   python3 -m portrayal.proposal_stages --check pins.json --library library
+// compares the device under that folder with it, exit 1 when an approved
+// stage's output changed. It needs no Node, no record and no build.
 //
 // THE STAGE REVIEW (#1993). `review` writes a local page for the open stage
 // review and changes nothing: the skill then stops and waits for the person's
@@ -159,6 +175,10 @@ export function reviewPage(content, { stage, device }) {
     ? '<p class="passed">The checks of this stage passed.</p>'
     : `<p class="failed">The checks of this stage still fail after ${esc(content.attempts)} attempts, so it cannot be approved:</p>
 <ul>${content.failures.map(f => `<li>${f.rule ? `<b>${esc(f.rule)}</b> ` : ''}${esc(f.message)}</li>`).join('')}</ul>`;
+  const again = !content.later?.length ? '' : `<p class="${content.later.every(l => l.passed) ? 'passed' : 'failed'}" data-later>The stages after this one were kept, and their checks were run again: ${
+    content.later.map(l => `the ${esc(l.stage)} stage ${l.passed ? 'passes' : 'fails'}`).join(', ')}.${
+    content.later.some(l => !l.passed) ? ' Approving this stage sends the failing ones back to review:' : ''}</p>${
+    content.later.filter(l => !l.passed).map(l => `<ul>${l.failures.map(f => `<li>${esc(l.stage)}: ${f.rule ? `<b>${esc(f.rule)}</b> ` : ''}${esc(f.message)}</li>`).join('')}</ul>`).join('')}`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -190,6 +210,7 @@ th { font-weight: 600; white-space: nowrap; }
 <h1>Stage review: ${esc(stage.title)}</h1>
 <p class="device">${device ? `${esc(device.manufacturer)} ${esc(device.model)} (${esc(device.vendor)}/${esc(device.name)})` : 'The device is not named yet.'}</p>
 ${checks}
+${again}
 ${shows}
 <h2>Your answer</h2>
 <p class="answer">Answer in the chat: approve this stage, or say what is wrong in plain words, with rough sizes
@@ -217,7 +238,7 @@ function options(argv) {
   return o;
 }
 
-const VERBS = ['definition', 'start', 'status', 'call', 'submit', 'verdict', 'files', 'check', 'review'];
+const VERBS = ['definition', 'start', 'status', 'call', 'submit', 'verdict', 'reopen', 'files', 'check', 'pins', 'review'];
 
 async function main(argv) {
   const [verb, ...rest] = argv;
@@ -249,7 +270,7 @@ async function main(argv) {
   const save = () => writeFileSync(o.record, `${JSON.stringify(build.record(), null, 1)}\n`);
   switch (verb) {
     case 'start': save(); return { stage: build.stage() };
-    case 'status': return { stage: build.stage(), review: build.review() };
+    case 'status': return { stage: build.stage(), review: build.review(), stages: build.stages() };
     case 'call': {
       const r = await build.call(o._[0], JSON.parse(o._[1] ?? '{}'));
       save();
@@ -283,6 +304,20 @@ async function main(argv) {
       const r = o._[0] === 'approve' ? build.verdict({ approved: true }) : build.verdict({ notes: o._.slice(1).join(' ') });
       save();
       return r;
+    }
+    case 'reopen': {
+      if (!o._[0]) throw new Error(`give the stage to reopen: ${build.stages().filter(s => s.state === 'approved').map(s => s.id).join(', ') || 'none is approved yet'}`);
+      const r = build.reopen(o._[0]);
+      save();
+      return r;
+    }
+    case 'pins': {
+      const pins = build.pins();
+      if (o.out) {
+        mkdirSync(dirname(resolve(o.out)), { recursive: true });
+        writeFileSync(o.out, `${JSON.stringify(pins, null, 1)}\n`);
+      }
+      return pins;
     }
     case 'files': {
       const files = build.files();

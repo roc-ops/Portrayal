@@ -925,6 +925,27 @@ def test_a_tool_that_writes_no_file_leaves_a_hand_edit_in_place():
     assert files == mine
 
 
+@needs_node
+def test_a_tool_that_would_write_the_file_again_is_refused_after_a_hand_edit_so_the_edit_is_never_lost():
+    _, (written,) = panel_run([call(), {"do": "files"}], lint=[])
+    mine = edited(written["text"])
+    *_, refused, measured, files, record, replayed = panel_run([
+        call(), {"do": "submit", "files": mine}, {"do": "verdict", "notes": "the depth is 310"},
+        call(**{**PANEL, "depth": 310}), call("underlay_status"), {"do": "files"}, {"do": "record"}, {"do": "replay"}],
+        lint=[CLEAN])
+    assert refused == {"ok": False, "refused":
+                       "set_panel: device.yaml was edited by hand, and this tool would write the whole file again "
+                       "from the tools' own figures and lose that edit. Make this change in the file, and submit the file."}
+    assert measured["ok"] is False and "no figure is chosen" in measured["refused"]     # a tool that writes nothing still runs
+    assert files == mine
+    assert replayed["files"] == mine and replayed["record"] == record
+    # a file handed in exactly as the tools wrote it is no edit, and the tools go on working
+    *_, moved, files = panel_run([
+        call(), {"do": "submit", "files": [written]}, {"do": "verdict", "notes": "about 2 mm too wide"},
+        call(**{**PANEL, "width": 438}), {"do": "files"}], lint=[CLEAN])
+    assert moved["ok"] is True and "width: 438\n" in files[0]["text"]
+
+
 # ---- the checkout command ------------------------------------------------------
 
 def command(*args, ok=True, status=0):
@@ -1034,6 +1055,58 @@ def test_the_skill_edits_the_file_submits_it_waits_for_the_verdict_and_an_approv
     assert "no device.yaml" in command("check", *rec, "--from", tmp_path / "nowhere", ok=False)
 
 
+@needs_node
+def test_the_command_reopens_a_stage_and_the_approved_outputs_are_checked_with_no_record_and_no_node(tmp_path):
+    import sys
+    rec = ("--record", tmp_path / "record.json")
+    lib = tmp_path / "library"
+    device = lib / "devices" / "example" / "sw-48" / "device.yaml"
+    started(rec)
+    for tool, args in [("set_panel", PANEL), ("set_ears", EARS), ("add_cutout_row", ROW)]:
+        assert command("call", *rec, tool, json.dumps(args))["ok"] is True
+        assert command("submit", *rec)["passed"] is True
+        assert command("verdict", *rec, "approve")["approved"] is True
+    status = command("status", *rec)
+    assert status["stage"] is None and [s["state"] for s in status["stages"]] == ["approved"] * 4
+    command("files", *rec, "--out", lib)
+
+    # what each approved stage's review showed, as a file a check can read anywhere
+    pins = tmp_path / "pins.json"
+    written = command("pins", *rec, "--out", pins)
+    assert written == json.loads(pins.read_text())
+    assert written["format"] == 1 and written["device"] == "example/sw-48"
+    assert list(written["approved"]) == ["sources", "panel", "ears", "cutouts"]
+    assert written["approved"]["panel"]["chassis.depth"] == 300
+    assert str(tmp_path) not in pins.read_text()            # nothing of this machine is in it
+
+    def check():
+        p = subprocess.run([sys.executable, "-m", "portrayal.proposal_stages", "--check", str(pins), "--library", str(lib)],
+                           capture_output=True, text=True, cwd=ROOT, env={**__import__("os").environ, "PYTHONPATH": str(ROOT / "spec" / "tools")})
+        return p.returncode, json.loads(p.stdout)
+    assert check() == (0, {"ok": True, "passed": True, "failures": [], "approved": ["sources", "panel", "ears", "cutouts"]})
+    device.write_text(device.read_text().replace("depth: 300\n", "depth: 320\n"))
+    code, failed = check()
+    assert code == 1 and failed["passed"] is False
+    assert failed["failures"] == command("check", *rec, "--from", lib, status=1)["failures"]     # the kit's own answer
+    assert [f["message"] for f in failed["failures"]] == [
+        "The panel stage is approved and its chassis.depth changed from 300 to 320. Reopen the panel stage to change it."]
+
+    # the person reopens the panel: the edited depth is submitted, and the stages after it are kept
+    assert command("reopen", *rec, "panel") == {"ok": True, "reopened": "panel", "closed": None, "kept": ["ears", "cutouts"]}
+    assert command("status", *rec)["stage"]["id"] == "panel"
+    submitted = command("submit", *rec, "--from", lib)
+    assert submitted["passed"] is True
+    assert [(x["stage"], x["passed"]) for x in submitted["review"]["later"]] == [("ears", True), ("cutouts", True)]
+    page = tmp_path / "review.html"
+    command("review", *rec, "--out", page)
+    assert ("The stages after this one were kept, and their checks were run again: the ears stage passes, "
+            "the cutouts stage passes.") in page.read_text()
+    assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": None}
+    assert command("check", *rec, "--from", lib)["passed"] is True
+    assert command("reopen", *rec, "bezel")["refused"].startswith("There is no stage named bezel.")
+    assert "give the stage to reopen" in command("reopen", *rec, ok=False)
+
+
 # ---- the modelling skill follows the same procedure (#1993, ADR 0004) -----------
 
 SKILL = ROOT / ".claude" / "skills" / "portrayal-model-device" / "SKILL.md"
@@ -1042,8 +1115,11 @@ SKILL = ROOT / ".claude" / "skills" / "portrayal-model-device" / "SKILL.md"
 def test_the_skill_runs_the_stage_command_stops_at_a_review_and_holds_no_stage_instructions_of_its_own():
     skill = SKILL.read_text()
     flat = " ".join(skill.split())
-    for verb in ("start", "status", "call", "submit", "review", "verdict", "check"):
+    for verb in ("start", "status", "call", "submit", "review", "verdict", "check", "reopen", "pins"):
         assert f"stage.mjs {verb}" in skill, verb
+    # a stage is reopened only on the person's word, and the check runs with no record
+    assert "only the person reopens a stage" in flat.lower()
+    assert "proposal_stages --check" in skill
     # the device is named by the first stage's tool, never on the command line
     assert "--vendor" not in skill and "--underlay" not in skill and "stage.mjs underlay" not in skill
     assert "--figure <page.png> choose_figure" in skill
