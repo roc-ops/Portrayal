@@ -88,9 +88,11 @@
 //                     against a drawing, {face, says}. `faces` is what became
 //                     of each of the six: built, stated, left-out or waiting.
 //   build.sources()   what the sources stage holds (#1992):
-//                     {device, inLibrary, facts, gaps, figure, noFigure,
+//                     {device, inLibrary, facts, gaps, documents, figure, noFigure,
 //                     unchecked, stops, notices}. `device` is null until set_device
-//                     names it. `figure` is the source underlay: where it came
+//                     names it. `documents` is every document the build cites,
+//                     [{document, kind, title, link?}]: `title` is what
+//                     cite_document gave it, or the file's name. `figure` is the source underlay: where it came
 //                     from, its size, `use` ('measure' | 'count' | 'unsettled'),
 //                     `status` and `state`. `unchecked` is the sentence that
 //                     marks the front face "Not checked against a drawing", or
@@ -101,7 +103,7 @@
 //                     device, so the library's is used in place of theirs
 //                     (ADR 0002). The stage's review carries the notices, and
 //                     approving it is the person's choice to carry on.
-//   build.record()    the action record: {format: 2, device, actions}, plain
+//   build.record()    the action record: {format: 3, device, actions}, plain
 //                     JSON. `device` is what set_device last named, or null.
 //                     Each action is {stage, type: 'call', tool, args, ok,
 //                     result | refused, host?}, {stage, type: 'submit', passed,
@@ -292,6 +294,17 @@ const TOOLS = {
       delete draft.facts[a.fact];
       draft.gaps[a.fact] = { fact: a.fact, note: a.note };
       return { gap: { ...draft.gaps[a.fact] } };
+    },
+  },
+  // A document's own title, and the address it came from when the person gave
+  // one: what a citation names it by (#1998). The record and the proposal hold
+  // the citation and never the document.
+  cite_document: {
+    run(draft, a) {
+      if (a.link !== undefined && !/^https?:\/\/\S+$/.test(a.link)) return refuse(`\`link\` is the web address the document was obtained from, got ${JSON.stringify(a.link)}. Leave it out when the person gave none`);
+      const cited = { document: a.document, kind: a.kind ?? 'guide', title: a.title, ...(a.link ? { link: a.link } : {}) };
+      draft.documents[a.document] = cited;
+      return { ...cited };
     },
   },
   choose_figure: {
@@ -878,7 +891,7 @@ function uncheckedOf(draft) {
 const FACES = ['front', 'rear'];
 const newFace = () => ({ figure: null, noFigure: null, cutouts: [], noCutouts: null, legends: [], parts: null, placements: [], bays: [], sizes: {} });
 function newDraft() {
-  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, panel: null, ears: null, kits: [],
+  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, documents: {}, panel: null, ears: null, kits: [],
     groups: {}, groupFace: {}, runs: {}, sides: {}, leftOut: {}, cited: {}, finish: null, face: 'front', building: 'front', faces: Object.fromEntries(FACES.map(f => [f, newFace()])) };
   for (const key of Object.keys(newFace())) {
     Object.defineProperty(draft, key, { get() { return this.faces[this.face][key]; }, set(v) { this.faces[this.face][key] = v; } });
@@ -939,10 +952,110 @@ function flow(v) {
 // figure, or the statement that it has none, or something built on it.
 const begun = face => !!(face.figure || face.noFigure || face.cutouts.length || face.noCutouts || face.legends.length || face.placements.length || face.bays.length);
 
+// ---- what the documents said, as the device file keeps it (#1998) ------------------
+// The facts are stated as the documents print them, so each goes where the
+// device format takes it as stated, and nowhere it would have to be guessed
+// into. Every one of them, with its document and page, is the provenance of
+// the facts; the rest is below.
+const FACT_NAMES = { 'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth', 'rack-units': 'Rack units',
+  power: 'Power', weight: 'Weight', airflow: 'Airflow' };
+const GAP_WORDS = { 'part-numbers': 'part numbers', width: 'width', height: 'height', depth: 'depth', 'rack-units': 'height in rack units',
+  power: 'power', weight: 'weight', airflow: 'airflow' };
+const citedAt = x => `${x.document}, page ${x.page}${x.where ? `, ${x.where}` : ''}`;
+const endStop = s => (/[.!?]$/.test(s) ? s : `${s}.`);
+
+// The part numbers a document lists, one key each: a part number is one run of
+// letters, digits and its own punctuation. Anything else in the statement (a
+// description, a sentence) is left to the provenance, which has it whole.
+const PART_NUMBER = /^[A-Za-z0-9][A-Za-z0-9._/+#=-]*$/;
+function partNumbers(fact) {
+  if (!fact) return [];
+  return [...new Set(fact.value.split(/\s*(?:[,;\n]|\band\b|\bor\b)\s*/).map(x => x.trim()).filter(x => PART_NUMBER.test(x) && /\d/.test(x)))];
+}
+// A weight the document gives in kilograms is the chassis's own figure.
+const kilograms = fact => { const m = /(\d+(?:\.\d+)?)\s*kg\b/i.exec(fact?.value ?? ''); return m ? +m[1] : null; };
+// An airflow the document gives as one direction is the chassis's own word. A
+// device sold in both directions is two configurations, which nothing here
+// writes, so its statement stays a note.
+function airflowWord(fact) {
+  const v = (fact?.value ?? '').toLowerCase().replace(/[\s-]+/g, ' ');
+  const f2b = /\b(front|port side) to (back|rear)\b|\bport side intake\b/.test(v), b2f = /\b(back|rear) to (front|port side)\b|\bport side exhaust\b/.test(v);
+  return f2b === b2f ? null : f2b ? 'front-to-back' : 'back-to-front';
+}
+
+// The documents the build cites, in the order they were first cited, each by
+// its title: the datasheet, and the rest as references.
+function documentsOf(draft) {
+  const named = [draft.deviceSource, ...Object.values(draft.facts), ...FACES.map(f => draft.faces[f].figure && figureOf(draft.faces[f].figure)),
+    ...Object.values(draft.cited)].filter(Boolean).map(x => x.document);
+  const all = [...new Set([...named, ...Object.keys(draft.documents)])].map(document => ({ document, kind: 'guide', title: document, ...draft.documents[document] }));
+  const datasheet = all.find(d => d.kind === 'datasheet') ?? null;
+  return { all, datasheet, references: all.filter(d => d !== datasheet) };
+}
+const reference = d => ({ title: d.title, ...(d.link ? { url: d.link } : {}) });
+
+// How a built face was checked against its figure, for the file: the figure
+// and the marks its scale was fitted and proved on, or why it was not checked.
+function faceSource(draft, name) {
+  const was = draft.face;
+  draft.face = name;
+  const f = draft.figure, unchecked = uncheckedOf(draft);
+  draft.face = was;
+  if (unchecked) return unchecked;
+  if (!f) return null;
+  const st = f.u.status(), at = figureOf(f);
+  const from = `${at.figure ? `${at.figure}, ` : ''}${at.document}, page ${at.page}`;
+  if (!st.pxPerMm || !st.proof?.ok) return null;
+  return `Drawn over ${from}, at ${st.pxPerMm} px/mm. The scale is proved on a feature of ${st.proof.mm} mm that was not used to fit it, which measures ${st.proof.measured} mm.`;
+}
+
+// The ports the audit cited, as one sentence a face.
+function portSources(draft) {
+  const by = new Map();
+  for (const [key, src] of Object.entries(draft.cited)) {
+    const [face, id] = key.split('/');
+    const where = `${face}\u0000${citedAt(src)}`;
+    by.set(where, [...(by.get(where) ?? []), id]);
+  }
+  return [...by].map(([where, ids]) => { const [face, at] = where.split('\u0000'); return `${face[0].toUpperCase()}${face.slice(1)} ${ids.join(', ')}: ${at}.`; }).join(' ');
+}
+
+// The lines of the file that hold what the documents said: the keys before
+// `provenance:`, the provenance entries, the attrs, the chassis keys and the gaps.
+function factLines(draft) {
+  const facts = draft.facts;
+  const top = [];
+  const numbers = partNumbers(facts['part-numbers']);
+  if (numbers.length) top.push('part-numbers:', ...numbers.map(n => `  ${q(n)}: ${q(`${facts['part-numbers'].document}, page ${facts['part-numbers'].page}`)}`));
+  const { datasheet, references } = documentsOf(draft);
+  if (datasheet) top.push(`datasheet: ${flow(reference(datasheet))}`);
+  if (references.length) top.push('references:', ...references.map(d => `- ${flow(reference(d))}`));
+  const provenance = [];
+  const stated = Object.keys(FACT_NAMES).filter(k => facts[k]).map(k => `${FACT_NAMES[k]}: ${facts[k].value} (${citedAt(facts[k])}).`);
+  if (stated.length) provenance.push('  facts:', '    confidence: datasheet', `    note: ${q(stated.join(' '))}`);
+  for (const f of FACES) {
+    const says = faceSource(draft, f);
+    if (says && (f === 'front' || !draft.leftOut[f])) provenance.push(`  ${f}-face:`, `    note: ${q(says)}`);
+  }
+  const ports = portSources(draft);
+  if (ports) provenance.push('  port-sources:', `    note: ${q(ports)}`);
+  const sections = {};
+  const kg = kilograms(facts.weight), air = airflowWord(facts.airflow);
+  if (facts.weight && kg === null) (sections.physical ??= {})['weight-note'] = facts.weight.value;
+  if (facts.power) (sections.power ??= {})['power-note'] = facts.power.value;
+  if (facts.airflow && !air) (sections.thermal ??= {})['airflow-note'] = facts.airflow.value;
+  const attrs = Object.keys(sections).length ? ['attrs:', ...Object.entries(sections).flatMap(([name, keys]) =>
+    [`  ${name}:`, ...Object.entries(keys).map(([k, v]) => `    ${k}: ${q(v)}`)])] : [];
+  const chassis = [...(kg !== null ? [`  weight-kg: ${kg}`] : []), ...(air ? [`  airflow: ${air}`] : [])];
+  const gaps = Object.values(draft.gaps).map(g => ({ what: g.fact, reason: 'vendor-silent', note: endStop(g.note), wanted: `A document that states the ${GAP_WORDS[g.fact] ?? g.fact}.` }));
+  return { top, provenance, attrs, chassis, gaps };
+}
+
 // The device file. Before the panel stage it holds the device's name and
 // nothing to draw; that form is only read for a stage's output, never linted
 // and never handed out by `files()`.
 function deviceYaml(device, draft) {
+  const said = factLines(draft);
   const lines = [
     'format: 1',
     'kind: device',
@@ -952,21 +1065,29 @@ function deviceYaml(device, draft) {
     `manufacturer: ${q(device.manufacturer)}`,
     `model: ${q(device.model)}`,
     `profile: ${device.profile}`,
+    ...said.top,
   ];
   if (!draft.panel) return `${lines.join('\n')}\n`;
   const { chassis, confidence, source } = draft.panel;
+  const gaps = [...['rear', ...SIDES].filter(x => draft.leftOut[x]).map(x => draft.leftOut[x]), ...said.gaps];
   lines.push(
     'provenance:',
     '  chassis:',
     `    confidence: ${confidence}`,
     `    note: ${q(source)}`,
+    ...said.provenance,
     ...(draft.ears ? ['  ears:', `    note: ${q(`${EARS_SAID[draft.ears.ears]} ${draft.ears.source}`)}`] : []),
     ...FACES.flatMap(f => (draft.faces[f].noCutouts && !draft.faces[f].cutouts.length
       ? [`  ${f === 'front' ? '' : `${f}-`}cutouts:`, `    note: ${q(`No opening in the ${f} face. ${draft.faces[f].noCutouts}`)}`] : [])),
+    ...said.attrs,
+    // a face no document shows is a gap of the device, with what would close it; so is a fact no document states.
+    // The views stay the last thing in the file, where a hand adds to them.
+    ...(gaps.length ? ['gaps:', ...gaps.map(g => `- ${flow(g)}`)] : []),
     'chassis:',
     `  width: ${chassis.width}`,
     `  height: ${chassis.height}`,
     `  depth: ${chassis.depth}`,
+    ...said.chassis,
   );
   if (chassis.ru !== undefined) lines.push(`  ru: ${chassis.ru}`);
   if (chassis.mount !== 'rack') lines.push(`  mount: ${chassis.mount}`);
@@ -996,9 +1117,6 @@ function deviceYaml(device, draft) {
   for (const f of SIDES.filter(x => draft.sides[x])) {
     lines.push(`  ${f}:`, `    size: ${flow(sideSize(draft, f))}`, `    empty: ${q(draft.sides[f].empty)}`);
   }
-  // a face no document shows is a gap of the device, with what would close it
-  const gaps = ['rear', ...SIDES].filter(x => draft.leftOut[x]).map(x => draft.leftOut[x]);
-  if (gaps.length) lines.push('gaps:', ...gaps.map(g => `- ${flow(g)}`));
   return `${lines.join('\n')}\n`;
 }
 
@@ -1139,6 +1257,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       inLibrary: copy(draft.inLibrary),
       facts: Object.values(draft.facts).map(x => ({ ...x })),
       gaps: Object.values(draft.gaps).map(x => ({ ...x })),
+      documents: documentsOf(draft).all,
       figure: f ? { ...figureOf(f), use: figureUse(f), status: f.u.status(), state: f.u.state() } : null,
       noFigure: draft.noFigure,
       unchecked: uncheckedOf(draft),
@@ -1733,7 +1852,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     finished,
     // a part being built or built here, as its tools hold it, for a review to list
     part: ref => copy(draft.runs[ref ?? side]?.part ?? null),
-    record: () => ({ format: 2, device: draft.device ? { ...draft.device } : null, actions: copy(actions) }),
+    record: () => ({ format: RECORD_FORMAT, device: draft.device ? { ...draft.device } : null, actions: copy(actions) }),
   };
   return { api, call, settle, submitRefusal, open, adopt, handRefusal, keep: a => actions.push(copy(a)) };
 }
@@ -1755,6 +1874,25 @@ function unkept(result) {
   return { ...copy(rest), ...(typeof text === 'string' ? { characters: text.length } : {}), kept: false };
 }
 
+/** THE FORMAT OF AN ACTION RECORD. It goes up whenever a recorded call would
+ *  build a different proposal than it did: a record is replayed to get the
+ *  same files back, so one from another version is refused, in words, and is
+ *  never replayed into something else. 3 is #1998: the facts, the gaps and the
+ *  citations are written into the device file. */
+export const RECORD_FORMAT = 3;
+
+/** Why `record` is not replayed here, as a sentence, or null when it is one
+ *  this version reads. For a page or a command that is handed a record. */
+export function recordRefusal(record) {
+  if (record && record.format === RECORD_FORMAT && Array.isArray(record.actions)) return null;
+  const f = record?.format;
+  const why = !Number.isInteger(f) ? ''
+    : f === 1 ? ' (it is format 1, from before the device was named by a tool)'
+      : f < RECORD_FORMAT ? ` (it is format ${f}, which an earlier version of the staged build wrote: replayed now it would not rebuild the same proposal, so it is not replayed. Build the device again, or replay it with the version that made it)`
+        : f > RECORD_FORMAT ? ` (it is format ${f}, which a later version of the staged build wrote: update this one to replay it)` : '';
+  return `not an action record of format ${RECORD_FORMAT}${why}`;
+}
+
 /** A proposal being built in stages. See the top of this file. */
 export function createStagedBuild(options) {
   return make(options).api;
@@ -1762,8 +1900,8 @@ export function createStagedBuild(options) {
 
 /** The build a record gives, with no model, no lint and no host. */
 export async function replayRecord(record, { stages, lint, lintOptions, outputs, host } = {}) {
-  if (!record || record.format !== 2 || !Array.isArray(record.actions)) {
-    throw new TypeError(`replayRecord: not an action record of format 2${record?.format === 1 ? ' (it is format 1, from before the device was named by a tool)' : ''}`);
+  if (!record || record.format !== RECORD_FORMAT || !Array.isArray(record.actions)) {
+    throw new TypeError(`replayRecord: ${recordRefusal(record)}`);
   }
   const { api, call, settle, submitRefusal, open, adopt, handRefusal, keep } = make({ stages, lint, lintOptions, outputs, host });
   const stop = (i, why) => { throw new Error(`replayRecord: action ${i + 1} of ${record.actions.length} does not replay: ${why}`); };

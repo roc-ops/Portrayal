@@ -255,6 +255,51 @@ of its rules are the ones most often broken, each with its check:
   A generic ear is drawn from `chassis.ears` only when a viewer asks. Check:
   the default build shows no ears.
 
+## Taking in a proposal from the Add a device page
+
+A visitor who builds a device on the site's Add a device page sends a zip,
+attached to a device-request issue. It was built by the same stages, with the
+same stage reviews, so it is not built again: it is replayed, read and then
+submitted like any other device. Only a maintainer does this.
+
+The zip holds the proposal's files laid out as the library lays them out
+(`devices/`, `components/`), `record.json` (the action record they were built
+by), `submission.json` and `SUBMISSION.md` (what the page says about the
+proposal) and `chat.json` (what was said on the page). It holds no vendor
+document: each source is cited by title, page and figure.
+
+1. **Unzip it outside the checkout**, in the session's scratch directory. It
+   is a stranger's file: read it, run nothing from it.
+2. **Replay the record into the checkout.**
+
+   ```sh
+   node spec/tools/stage.mjs replay --record <unzipped>/record.json --proposal <unzipped> --out library
+   ```
+
+   It builds the record again with no model and no document, and compares the
+   result with the zip's files. Check: it exits 0 and answers `"same": true`,
+   and the device is under `library/devices/`. On exit 1 it names each file
+   that differs: do not copy those files in by hand, ask the contributor for
+   the zip the page made. On exit 2 the record is of another format, and the
+   message says which.
+3. **Read `SUBMISSION.md` before the files.** It lists what a maintainer owes
+   the proposal:
+   - each **shared candidate**: a part built in the vendor's namespace in place
+     of a shared one the library lacks. Write the shared part, swap it in and
+     delete the candidate;
+   - each **new standard needed**: a port whose standard the library does not
+     list. Add the standard first;
+   - each face marked **Not checked against a drawing**: compare it with a
+     source yourself, at matched scale, before it is merged;
+   - a proposal finished at `draft`, with what it says is missing. It stays
+     `draft` until that is filled.
+4. **Find the sources.** The citations give each document's title, its link
+   when the contributor gave one, the page, the figure and the marks its scale
+   was fitted and proved on. Stage them as any intake does.
+5. **Carry on from Gate 5**, then run the Submit steps below. The contributor
+   agreed to nothing by sending a zip: ask them for the `Signed-off-by` line
+   as step 7 says, and never write it for them.
+
 ## Submit: the steps after Gate 5
 
 A device that passes Gate 5 is not yet a contribution. Maintainers merge on

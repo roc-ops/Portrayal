@@ -2793,9 +2793,13 @@ This is also how the source underlay's alignment is corrected after the
 sources stage was approved: reopen `sources` and its `underlay_` tools work.
 It is refused for a stage that is not approved.
 
-**The action record** is `{format: 2, device, actions}`; `device` is what
-`set_device` last named, or `null`. Format 1, from before the device was named
-by a tool, does not replay. Each action is
+**The action record** is `{format: 3, device, actions}`; `device` is what
+`set_device` last named, or `null`. The format (`RECORD_FORMAT`) goes up
+whenever a recorded call would build a different proposal than it did, so a
+record of another format does not replay: `replayRecord` throws, and
+`recordRefusal(record)` gives the same reason as a sentence, or `null` for a
+record this version reads. Format 3 is the facts written into the device file
+(below). Each action is
 `{stage, type: 'call', tool, args, ok, result | refused, host?}`,
 `{stage, type: 'submit', passed, failures, review, later?}`,
 `{stage, type: 'verdict', approved, notes, returned?}` or
@@ -2806,6 +2810,31 @@ stage was approved).
 takes submissions and verdicts as recorded, so it needs no lint and no host. A
 refused call and a reading tool are kept as recorded and not run. It throws when a call no longer answers as the
 record says.
+
+**What the documents said is written into the device file.** The sources
+stage holds the facts, the gaps and where each was read, and `build.files()`
+carries them wherever the device format takes a fact as the document states
+it:
+
+| What the stage holds | Where it is written |
+|---|---|
+| each part number in the `part-numbers` fact | a key of `part-numbers:`, with its document and page |
+| a document `cite_document` called the datasheet | `datasheet:` (`title`, and `url` when a link was given) |
+| every other document the build cites | `references:`, by title, or by the file's name when none was given |
+| every fact as stated, with document, page and place | `provenance.facts.note` |
+| a weight given in kilograms | `chassis.weight-kg`; any other weight, `attrs.physical.weight-note` |
+| an airflow given as one direction | `chassis.airflow`; any other, `attrs.thermal.airflow-note` |
+| the power as stated | `attrs.power.power-note` |
+| each gap | an entry of `gaps:`, `reason: vendor-silent` |
+| how each built face was checked: its figure and scale, or "Not checked against a drawing" | `provenance.front-face.note`, `provenance.rear-face.note` |
+| the source `cite_ports` gave each port | `provenance.port-sources.note` |
+
+The width, height, depth and rack units are the panel stage's (`set_panel`),
+which states its own source. A power figure is not turned into `power-max-w`
+and a device sold in two airflows gets no `configurations`: a maintainer
+writes those. After a hand edit the file is the hand's, and a fact stated
+later is in the record only. `build.sources().documents` lists every cited
+document, `[{document, kind, title, link?}]`.
 
 **A file edited by hand.** The procedure does not fix how an edit is made: a
 page calls tools, a skill may edit `device.yaml`. `submit({files})` takes the
@@ -2855,8 +2884,12 @@ refused there. `submit --from <library folder>` submits
 the device as it was edited there, `check --from <library folder>` exits 1
 when an approved stage's output changed, and `review --out <page.html>` writes
 the local page of the open stage review (below).
+`replay --record <unzipped>/record.json --proposal <unzipped> [--out <library
+folder>]` takes in a proposal the Add a device page zipped: it replays the
+record with no model and no document, compares what it builds with the zip's
+files, and exits 1 naming each file that differs.
 
-`createStagedBuild`, `replayRecord` and `loadStages` are part of the contract
+`createStagedBuild`, `replayRecord`, `recordRefusal`, `RECORD_FORMAT` and `loadStages` are part of the contract
 of `@portrayal/kit/proposal`, with the shapes above. `proposal-stages.js`, the
 module behind them, is not exported on its own.
 

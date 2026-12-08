@@ -391,6 +391,25 @@ stages:
               enum: [part-numbers, width, height, depth, rack-units, weight, power, airflow]
               description: Which fact was not found.
             note: {type: string, minLength: 1, description: 'Where you looked, and why it is not there.'}
+      - name: cite_document
+        description: >-
+          Give a document its own title, as its first page prints it, and say
+          whether it is the vendor's datasheet or a guide. Give the web address
+          it was obtained from only when the person gave one: never make one
+          up. The proposal cites the document by this and holds no copy of it.
+          Call it again for the same document to correct it.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [document, title]
+          properties:
+            document: {type: string, minLength: 1, description: The document's name, as list_sources gives it.}
+            title: {type: string, minLength: 1, description: 'The title the document gives itself on its first page, not its file name.'}
+            kind:
+              type: string
+              enum: [datasheet, guide]
+              description: '`datasheet` for the vendor datasheet; `guide` for an installation guide, a manual or anything else. Left out, `guide`.'
+            link: {type: string, minLength: 1, description: 'The web address the person said the document came from. Left out when they gave none.'}
       - name: choose_figure
         description: >-
           Choose the figure that shows the face this stage builds, on one page
