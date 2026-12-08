@@ -15,6 +15,8 @@
 //   {do: 'stages'}             every stage with its state, in order
 //   {do: 'pointable'}          what on the face a person can point at
 //   {do: 'candidates'}         the shared candidates of the parts answer
+//   {do: 'runs'}               the side runs: each part the library lacks, with its stages
+//   {do: 'reopen', stage, part}   the person reopens an approved stage of a built part
 //   {do: 'check', files}       whether an approved stage's output changed, in
 //                              the build's files or in the ones given
 //   {do: 'replay'}             the record so far, replayed with no lint at all:
@@ -53,7 +55,8 @@ async function step(build, s) {
     case 'submit': return build.submit(s.files ? { files: s.files } : undefined);
     case 'verdict': return build.verdict({ approved: s.approved, notes: s.notes });
     case 'check': return build.check(s.files ? { files: s.files } : undefined);
-    case 'reopen': return build.reopen(s.stage);
+    case 'reopen': return build.reopen(s.stage, s.part ? { part: s.part } : undefined);
+    case 'runs': return build.runs();
     case 'stages': return build.stages();
     case 'pointable': return build.pointable();
     case 'candidates': return build.candidates();
