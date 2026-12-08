@@ -49,6 +49,21 @@
 //                     stage back to open. An approval closes the stage and
 //                     protects it: its tools are refused from then on. An
 //                     approval is refused while the stage's checks fail.
+//   build.reopen(id)  the person opens an approved stage again (#1994). It is
+//                     theirs to do, as a verdict is, and no stage has a tool
+//                     for it. {ok: true, reopened, closed, kept}: `closed` is
+//                     the stage whose waiting review was closed, `kept` the
+//                     approved stages after the reopened one. Those stay
+//                     approved. When the reopened stage is submitted and
+//                     passes, their checks run again and the review carries
+//                     `later: [{stage, passed, failures}]`; an approval then
+//                     answers `returned`, the ones that failed, and only they
+//                     come back to review.
+//   build.stages()    every stage in order: [{id, title, state: 'approved' |
+//                     'open' | 'review' | 'waiting'}]
+//   build.pins()      {format: 1, device, approved: {<stage id>: output}}:
+//                     what each approved stage's review showed, for a check
+//                     that has no record
 //   build.files()     the proposal so far, a file set for lintProposal and
 //                     renderProposal: [{box, path, text}]
 //   build.sources()   what the sources stage holds (#1992):
@@ -69,9 +84,11 @@
 //                     JSON. `device` is what set_device last named, or null.
 //                     Each action is {stage, type: 'call', tool, args, ok,
 //                     result | refused, host?}, {stage, type: 'submit', passed,
-//                     failures, review} or {stage, type: 'verdict', approved,
-//                     notes?}, in the order they happened. `host` is what the
-//                     host answered during the call.
+//                     failures, review, later?}, {stage, type: 'verdict',
+//                     approved, notes?, returned?}, {stage, type: 'edit',
+//                     files} or {stage, type: 'reopen', reopened}, in the
+//                     order they happened. `host` is what the host answered
+//                     during the call.
 //   await replayRecord(record, {stages})
 //                     a build rebuilt from a record with no model, no lint and
 //                     no host: calls are made again with the host's recorded
