@@ -173,7 +173,7 @@ function checkDevice(device) {
   return { vendor: d.vendor, name: d.name, manufacturer: d.manufacturer, model: d.model, profile };
 }
 
-function make({ stages, device, lint, lintOptions } = {}) {
+function make({ stages, device, lint, lintOptions, outputs } = {}) {
   checkDefinitions(stages);
   const dev = checkDevice(device);
   const defs = stages.stages;
@@ -184,11 +184,14 @@ function make({ stages, device, lint, lintOptions } = {}) {
   const actions = [];
   let review = null;     // the open stage review
   let attempts = 0;      // failed submissions of the open stage since it last opened
+  const pinned = new Map();   // an approved stage's output, as its review showed it
+  let handed = null;     // the files of the last hand edit, until a tool writes again
 
   const open = () => defs.find(s => !approved.has(s.id)) ?? null;
   const named = s => `the ${s.id} stage`;
 
   function files() {
+    if (handed) return copy(handed);
     if (!draft.panel) return [];
     return [{ box: 'device', path: `${dev.vendor}/${dev.name}/device.yaml`, text: deviceYaml(dev, draft) }];
   }
@@ -213,7 +216,10 @@ function make({ stages, device, lint, lintOptions } = {}) {
     const action = { stage: open()?.id ?? null, type: 'call', tool: String(name), args: copy(args) ?? null };
     const refused = refusal(String(name), args);
     if (refused) Object.assign(action, { ok: false, refused });
-    else Object.assign(action, { ok: true, result: TOOLS[name](draft, args) });
+    else {
+      Object.assign(action, { ok: true, result: TOOLS[name](draft, args) });
+      handed = null;       // a tool writes the whole file again, from the draft
+    }
     actions.push(action);
     return action.ok ? { ok: true, result: copy(action.result) } : { ok: false, refused };
   }
@@ -232,13 +238,17 @@ function make({ stages, device, lint, lintOptions } = {}) {
   }
 
   // One submission's outcome, from the checks or from a record being replayed.
-  function settle(stage, failures) {
+  // `output` is the stage's output as the submitted files state it, where the
+  // caller can read one (`outputs`): an approval pins it.
+  function settle(stage, failures, output) {
     const passed = failures.length === 0;
     if (!passed) attempts += 1;
     if (passed || attempts >= limit) {
       review = { stage: stage.id, passed, failures: copy(failures), shows: copy(stage.review.shows), attempts };
+      if (passed && output !== undefined) review.output = copy(output);
     }
     actions.push({ stage: stage.id, type: 'submit', passed, failures: copy(failures), review: !!review });
+    if (review?.output !== undefined) actions.at(-1).output = copy(review.output);
     const out = { ok: true, passed, failures: copy(failures), review: copy(review) };
     if (!review) out.attemptsLeft = limit - attempts;
     return out;
@@ -251,11 +261,64 @@ function make({ stages, device, lint, lintOptions } = {}) {
     return null;
   }
 
-  async function submit() {
-    const refused = submitRefusal();
+  // A FILE EDITED BY HAND. The procedure does not fix how an edit is made
+  // (ADR 0004): a page calls tools, a skill may edit device.yaml. The edited
+  // files come in with `submit` and are the proposal from then on.
+  function handRefusal(set) {
+    const path = `${dev.vendor}/${dev.name}/device.yaml`;
+    const ok = Array.isArray(set) && set.every(f => f && typeof f.box === 'string' && typeof f.path === 'string' && typeof f.text === 'string');
+    if (!ok) return 'The files of a hand edit are a list of {box, path, text}.';
+    const devices = set.filter(f => f.box === 'device' || f.box === 'layout');
+    if (devices.length !== 1 || devices[0].box !== 'device' || devices[0].path.replace(/^devices\//, '') !== path) {
+      return `A hand edit hands in this build's one device, a device box at ${path}.`;
+    }
+    return null;
+  }
+
+  function adopt(set) {
+    handed = set.map(f => ({ box: f.box, path: f.path.replace(/^devices\//, ''), text: f.text }));
+    actions.push({ stage: open().id, type: 'edit', files: copy(handed) });
+  }
+
+  async function submit({ files: set } = {}) {
+    const refused = submitRefusal() ?? (set === undefined ? null : handRefusal(set));
     if (refused) return { ok: false, refused };
+    if (set !== undefined) adopt(set);
     const now = open();
-    return settle(now, await failuresOf(now));
+    const failures = await failuresOf(now);
+    const output = outputs && !failures.length ? (await outputs(files()))[now.id] ?? null : undefined;
+    return settle(now, failures, output);
+  }
+
+  // THE PROTECTION OF AN APPROVED STAGE, FOR A FILE ANYONE CAN EDIT. A tool of
+  // an approved stage is refused; a hand edit cannot be, so this compares. It
+  // asks nothing of lint and writes nothing to the record.
+  const APPROVED_SAYS = 'The output of an approved stage does not change unless the stage is reopened.';
+  async function check({ files: set } = {}) {
+    if (!outputs) throw new TypeError('createStagedBuild: check needs `outputs`, a function from a file set to each stage\'s output');
+    if (set !== undefined) {
+      const refused = handRefusal(set);
+      if (refused) return { ok: false, refused };
+    }
+    const now = await outputs(set ?? files());
+    const failures = [];
+    const fail = (stage, message) => failures.push({ check: 'approved-output', says: APPROVED_SAYS, stage: stage.id,
+      rule: null, severity: 'error', line: null, message, hint: null });
+    for (const stage of defs.filter(s => approved.has(s.id))) {
+      const was = pinned.get(stage.id);
+      const is = now[stage.id];
+      const head = `${named(stage)[0].toUpperCase()}${named(stage).slice(1)} is approved`;
+      if (!was) fail(stage, `${head}, and its output was not recorded when it was, so a change to it cannot be seen.`);
+      else if (!is) fail(stage, `${head}, and the device file can no longer be read to compare its output.`);
+      else {
+        for (const key of Object.keys(was)) {
+          if (!same(was[key], is[key])) {
+            fail(stage, `${head} and its ${key} changed from ${JSON.stringify(was[key])} to ${JSON.stringify(is[key] ?? null)}. Reopen ${named(stage)} to change it.`);
+          }
+        }
+      }
+    }
+    return { ok: true, passed: !failures.length, failures, approved: [...approved] };
   }
 
   function verdict({ approved: yes, notes } = {}) {
@@ -266,6 +329,7 @@ function make({ stages, device, lint, lintOptions } = {}) {
         return { ok: false, refused: `${named(stage)[0].toUpperCase()}${named(stage).slice(1)} cannot be approved while its checks fail. Say what to change instead.` };
       }
       approved.add(stage.id);
+      if (review.output !== undefined) pinned.set(stage.id, review.output);
       review = null;
       attempts = 0;
       actions.push({ stage: stage.id, type: 'verdict', approved: true });
@@ -293,10 +357,11 @@ function make({ stages, device, lint, lintOptions } = {}) {
     submit,
     review: () => copy(review),
     verdict,
+    check,
     files,
     record: () => ({ format: 1, device: { ...dev }, actions: copy(actions) }),
   };
-  return { api, settle, submitRefusal, open };
+  return { api, settle, submitRefusal, open, adopt, handRefusal };
 }
 
 /** A proposal being built in stages. See the top of this file. */
@@ -305,11 +370,11 @@ export function createStagedBuild(options) {
 }
 
 /** The build a record gives, with no model and no lint. */
-export async function replayRecord(record, { stages, lint, lintOptions } = {}) {
+export async function replayRecord(record, { stages, lint, lintOptions, outputs } = {}) {
   if (!record || record.format !== 1 || !Array.isArray(record.actions)) {
     throw new TypeError('replayRecord: not an action record (format 1)');
   }
-  const { api, settle, submitRefusal, open } = make({ stages, device: record.device, lint, lintOptions });
+  const { api, settle, submitRefusal, open, adopt, handRefusal } = make({ stages, device: record.device, lint, lintOptions, outputs });
   const stop = (i, why) => { throw new Error(`replayRecord: action ${i + 1} of ${record.actions.length} does not replay: ${why}`); };
   for (const [i, a] of record.actions.entries()) {
     const at = open()?.id ?? null;
@@ -318,10 +383,14 @@ export async function replayRecord(record, { stages, lint, lintOptions } = {}) {
       const r = await api.call(a.tool, a.args);
       const was = a.ok ? { ok: true, result: a.result } : { ok: false, refused: a.refused };
       if (!same(r, was)) stop(i, `${a.tool} now answers ${JSON.stringify(r)}, and the record says ${JSON.stringify(was)}`);
+    } else if (a.type === 'edit') {
+      const refused = submitRefusal() ?? handRefusal(a.files);
+      if (refused) stop(i, refused);
+      adopt(a.files);
     } else if (a.type === 'submit') {
       const refused = submitRefusal();
       if (refused) stop(i, refused);
-      const r = settle(open(), a.failures ?? []);
+      const r = settle(open(), a.failures ?? [], a.output);
       if (r.passed !== a.passed || !!r.review !== !!a.review) stop(i, 'the submission does not end as recorded');
     } else if (a.type === 'verdict') {
       const r = api.verdict({ approved: a.approved, notes: a.notes });

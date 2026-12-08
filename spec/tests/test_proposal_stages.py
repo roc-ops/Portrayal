@@ -59,13 +59,29 @@ def test_a_guide_that_loses_the_section_stops_the_build():
         proposal_stages.stages(SOURCE.read_text(), "# Modelling a device\n\n## Stage 2: the cutouts\n")
 
 
-@pytest.mark.parametrize("drop", ["produces", "instructions", "tools", "checks", "review"])
+@pytest.mark.parametrize("drop", ["produces", "output", "instructions", "tools", "checks", "review"])
 def test_a_stage_missing_a_part_of_its_definition_is_refused(drop):
     import yaml
     doc = yaml.safe_load(SOURCE.read_text())
     del doc["stages"][0][drop]
     with pytest.raises(ValueError, match=f"panel.*{drop}"):
         proposal_stages.stages(yaml.safe_dump(doc), GUIDE.read_text())
+
+
+def test_a_stage_says_which_keys_of_the_device_are_its_output_and_they_are_read_from_a_file():
+    doc = definitions()
+    assert doc["stages"][0]["output"] == [
+        "chassis.width", "chassis.height", "chassis.depth", "chassis.ru", "chassis.mount", "views.front.size"]
+    text = ("name: sw-48\nchassis:\n  width: 440\n  height: 43.6\n  depth: 300\n  ru: 1\n"
+            "views:\n  front:\n    size: {w: 440, h: 43.6}\n    silkscreen: []\n")
+    files = [{"box": "device", "path": "example/sw-48/device.yaml", "text": text}]
+    assert proposal_stages.outputs(files, doc) == {"panel": {
+        "chassis.width": 440, "chassis.height": 43.6, "chassis.depth": 300, "chassis.ru": 1,
+        "chassis.mount": None, "views.front.size": {"w": 440, "h": 43.6}}}
+    # a file that does not parse has no output to protect or compare; lint's L0 says why
+    files[0]["text"] = "chassis: [unclosed\n"
+    assert proposal_stages.outputs(files, doc) == {"panel": None}
+    assert proposal_stages.outputs([], doc) == {"panel": None}
 
 
 # ---- the staged build, driven with scripted calls ------------------------------
@@ -93,13 +109,15 @@ L125 = [{"box": "device", "path": "example/sw-48/device.yaml", "line": None, "se
          "meaning": "a face draws something", "hint": "draw it", "message": "front: the face declares a size and nothing else"}]
 
 
-def run(steps, device=DEVICE, doc=None, lint=None):
+def run(steps, device=DEVICE, doc=None, lint=None, outputs=False):
     """One scripted session in Node. Returns what each step returned, in order.
     `lint` scripts what each successive check is told (a list of problem lists);
     left out, the checks run the library's lint on this checkout."""
     case = {"device": device, "steps": steps}
     if lint is not None:
         case["lint"] = lint
+    if outputs:
+        case["outputs"] = True
     payload = {"stages": doc or definitions(), "cases": {"case": case}}
     p = subprocess.run(["node", str(SCRIPT)], input=json.dumps(payload),
                        capture_output=True, text=True, cwd=ROOT, timeout=300)
@@ -271,15 +289,79 @@ def test_a_definition_that_names_a_tool_the_kit_does_not_have_is_refused():
     assert "stage panel names the tool set_bezel, which this kit does not have" in out["results"]["case"]["error"]
 
 
+# ---- a file edited by hand (#1993) ---------------------------------------------
+# The procedure does not fix how an edit is made (ADR 0004): the page calls
+# tools, the skill may edit device.yaml. The edited file goes in with `submit`.
+
+def edited(text_from, old="width: 440\n", new="width: 438\n"):
+    assert old in text_from
+    return [{"box": "device", "path": "example/sw-48/device.yaml", "text": text_from.replace(old, new)}]
+
+
+@needs_node
+def test_a_file_edited_by_hand_is_submitted_in_place_of_what_the_tools_wrote_and_replays():
+    _, (written,) = run([call(), {"do": "files"}], lint=[])
+    mine = edited(written["text"])
+    _, submitted, files, record, replayed = run([
+        call(), {"do": "submit", "files": mine}, {"do": "files"}, {"do": "record"}, {"do": "replay"}], lint=[CLEAN])
+    assert submitted["passed"] is True and submitted["review"]["stage"] == "panel"
+    assert files == mine
+    assert [a["type"] for a in record["actions"]] == ["call", "edit", "submit"]
+    assert record["actions"][1] == {"stage": "panel", "type": "edit", "files": mine}
+    assert replayed == {"files": mine, "record": record, "stage": replayed["stage"]}
+    assert replayed["stage"]["state"] == "review"
+
+
+@needs_node
+def test_a_hand_edit_that_is_not_this_builds_device_is_refused_and_changes_nothing():
+    other = [{"box": "device", "path": "example/other/device.yaml", "text": "name: other\n"}]
+    _, wrong, shape, files, record = run([
+        call(), {"do": "submit", "files": other}, {"do": "submit", "files": [{"path": "x"}]},
+        {"do": "files"}, {"do": "record"}], lint=[])
+    assert wrong == {"ok": False, "refused":
+                     "A hand edit hands in this build's one device, a device box at example/sw-48/device.yaml."}
+    assert shape == {"ok": False, "refused": "The files of a hand edit are a list of {box, path, text}."}
+    assert "width: 440\n" in files[0]["text"]
+    assert [a["type"] for a in record["actions"]] == ["call"]
+
+
+# ---- an approved stage is protected from a hand edit (#1993) --------------------
+
+APPROVED = [call(), {"do": "submit"}, {"do": "verdict", "approved": True}]
+
+
+@needs_node
+def test_a_check_fails_when_an_approved_stages_output_changed_and_says_what_moved():
+    *_, files = run(APPROVED + [{"do": "files"}], lint=[CLEAN], outputs=True)
+    text = files[0]["text"]
+    note = edited(text, "confidence: datasheet", "confidence: drawing")      # not the panel's output
+    *_, same, moved, elsewhere, record = run(APPROVED + [
+        {"do": "check"}, {"do": "check", "files": edited(text)}, {"do": "check", "files": note}, {"do": "record"}],
+        lint=[CLEAN], outputs=True)
+    assert same == {"ok": True, "passed": True, "failures": [], "approved": ["panel"]}
+    assert moved["ok"] is True and moved["passed"] is False and moved["approved"] == ["panel"]
+    assert [f["message"] for f in moved["failures"]] == [
+        "The panel stage is approved and its chassis.width changed from 440 to 438. "
+        "Reopen the panel stage to change it."]
+    assert moved["failures"][0]["check"] == "approved-output" and moved["failures"][0]["stage"] == "panel"
+    assert elsewhere["passed"] is True
+    # a check is a question; it is not part of how the proposal was built
+    assert [a["type"] for a in record["actions"]] == ["call", "submit", "verdict"]
+    assert record["actions"][1]["output"]["chassis.width"] == 440
+
+
 # ---- the checkout command ------------------------------------------------------
 
-def command(*args, ok=True):
+def command(*args, ok=True, status=0):
     p = subprocess.run(["node", str(COMMAND), *map(str, args)], capture_output=True, text=True, cwd=ROOT, timeout=300)
     if not ok:
         assert p.returncode == 2, p.stdout
         return p.stderr
-    assert p.returncode == 0, p.stderr[-3000:]
+    assert p.returncode == status, p.stderr[-3000:]
     return json.loads(p.stdout)
+
+
+START = ("--vendor", "example", "--name", "sw-48", "--manufacturer", "Example", "--model", "SW-48")
 
 
 @needs_node
@@ -330,3 +412,37 @@ def test_the_checkout_command_runs_the_panel_stage_to_an_approval_and_writes_the
 def test_the_checkout_command_says_what_it_needs():
     assert "give --record" in command("status", ok=False)
     assert "no command" in command("approve", "--record", "nowhere.json", ok=False)
+
+
+@needs_node
+def test_the_skill_edits_the_file_submits_it_waits_for_the_verdict_and_an_approved_panel_is_protected(tmp_path):
+    rec = ("--record", tmp_path / "record.json")
+    lib = tmp_path / "library"
+    device = lib / "devices" / "example" / "sw-48" / "device.yaml"
+    command("start", *rec, *START)
+    command("call", *rec, "set_panel", json.dumps(PANEL))
+    command("files", *rec, "--out", lib)
+    # the skill edits the file it was given, and hands the folder back
+    device.write_text(device.read_text().replace("width: 440\n", "width: 438\n"))
+    submitted = command("submit", *rec, "--from", lib)
+    assert submitted["passed"] is True and submitted["review"]["output"]["chassis.width"] == 438
+    # it does not continue until a verdict is given: a second submission and a tool are both refused
+    assert "waiting for its stage review" in command("submit", *rec, "--from", lib)["refused"]
+    assert "Wait for the verdict" in command("call", *rec, "set_panel", json.dumps(PANEL))["refused"]
+    # notes send it back into the same stage, with the edited file still the proposal
+    assert command("verdict", *rec, "notes", "the depth is 310")["stage"] == "panel"
+    assert command("status", *rec)["stage"]["state"] == "open"
+    device.write_text(device.read_text().replace("depth: 300\n", "depth: 310\n"))
+    assert command("submit", *rec, "--from", lib)["passed"] is True
+    assert command("verdict", *rec, "approve")["approved"] is True
+    assert command("files", *rec)["files"][0]["text"] == device.read_text()
+    # approved: the file as it stands passes, and a change to the panel fails the check
+    assert command("check", *rec, "--from", lib) == {"ok": True, "passed": True, "failures": [], "approved": ["panel"]}
+    device.write_text(device.read_text().replace("depth: 310\n", "depth: 320\n"))
+    failed = command("check", *rec, "--from", lib, status=1)
+    assert failed["passed"] is False
+    assert [f["message"] for f in failed["failures"]] == [
+        "The panel stage is approved and its chassis.depth changed from 310 to 320. Reopen the panel stage to change it."]
+    assert "give --from" in command("check", *rec, ok=False)
+    assert "no device.yaml" in command("check", *rec, "--from", tmp_path / "nowhere", ok=False)
+
