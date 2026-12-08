@@ -106,6 +106,16 @@ class Parses:
             return real(data)
 
         monkeypatch.setattr(L, "_id_corpus_parse", counted)
+        # a miss computes the answer again, and parses only the files whose
+        # contribution is not held on disk; so a miss is told by `computed`
+        self.computed = 0
+        compute = L._id_corpus_compute
+
+        def computing(files):
+            self.computed += 1
+            return compute(files)
+
+        monkeypatch.setattr(L, "_id_corpus_compute", computing)
         if forbid:
             def no_load_yaml(*a, **k):
                 raise AssertionError("a cache hit called load_yaml")
@@ -263,7 +273,7 @@ def test_changing_a_conforms_misses_and_changes_the_answer(lib, _cache_dir, monk
 
     p = Parses(monkeypatch)
     after = corpus([lib])
-    assert p.n > 100, "an edited contract was answered from the cache"
+    assert p.computed == 1 and p.n >= 1, "an edited contract was answered from the cache"
     assert len(entries(_cache_dir)) == 2
     assert "zzq-probe-standard" in after[0] and "zzq" in after[0]
     assert after != before
@@ -300,7 +310,7 @@ def test_changing_a_placement_id_misses_and_changes_the_answer(lib, _cache_dir, 
     _rewrite(where[pid], rename)
     p = Parses(monkeypatch)
     after = corpus([lib])
-    assert p.n > 100, "an edited device was answered from the cache"
+    assert p.computed == 1 and p.n >= 1, "an edited device was answered from the cache"
     assert len(entries(_cache_dir)) == 2
     assert pid not in after[2]
     assert_same(after, uncached([lib]))
@@ -314,8 +324,31 @@ def test_a_new_file_misses(lib, _cache_dir, monkeypatch):
     extra.write_text("conforms: zzq-new-file\n")
     p = Parses(monkeypatch)
     after = corpus([lib])
-    assert p.n > 100
+    assert p.computed == 1 and p.n == 1, "a new file was answered from the cache"
     assert "zzq-new-file" in after[0]
+
+
+def test_a_new_process_parses_only_the_file_that_changed_and_a_damaged_facts_file_is_ignored(
+        mini, _cache_dir, monkeypatch):
+    """What each file contributes is kept on disk by its content hash, so a
+    proposal linted again after an edit does not parse the library again."""
+    lib = mini
+    corpus([lib])
+    (facts,) = sorted(_cache_dir.glob("id-facts-*.json"))
+    extra = lib / "components" / "zzq" / "probe" / "v1" / "contract.yaml"
+    extra.parent.mkdir(parents=True)
+    extra.write_text("conforms: zzq-first\n")
+    p = Parses(monkeypatch)
+    after = corpus([lib])
+    assert (p.computed, p.n) == (1, 1), f"parsed {p.n} files; only the new one is new"
+    assert_same(after, uncached([lib]))
+    for damage in (b"\x00\xffnot json", b'{"components:short": ["x"]}', b'[]'):
+        facts.write_bytes(damage)
+        extra.write_text(f"conforms: zzq-{len(damage)}\n")
+        p = Parses(monkeypatch)
+        again = corpus([lib])
+        assert p.n == MINI_DISTINCT + 1, "a damaged facts file was believed"
+        assert_same(again, uncached([lib]))
 
 
 @pytest.mark.heavy
@@ -572,7 +605,7 @@ def test_a_damaged_entry_is_ignored_and_recomputed(damage, mini, _cache_dir, mon
 
     p = Parses(monkeypatch)
     again = corpus([lib])
-    assert p.n == MINI_DISTINCT, "a damaged entry was believed"
+    assert p.computed == 1, "a damaged entry was believed"
     assert_same(again, good)
     # and the recomputation repaired the entry
     _again(monkeypatch, _cache_dir, forbid=True)

@@ -75,6 +75,7 @@ def stated(rec):
     command("call", *rec, "set_gap", json.dumps({"fact": "airflow", "note": "no document states a direction"}))
 
 
+@pytest.mark.heavy
 @needs_node
 def test_at_each_stage_review_the_skill_writes_a_local_page_the_facts_then_the_panel_over_the_figure(tmp_path):
     rec = ("--record", tmp_path / "record.json")
@@ -146,6 +147,7 @@ def test_at_each_stage_review_the_skill_writes_a_local_page_the_facts_then_the_p
     assert command("status", *rec)["stage"]["state"] == "review"
 
 
+@pytest.mark.heavy
 @needs_node
 def test_with_no_face_on_figure_both_review_pages_say_the_face_is_not_checked_against_a_drawing(tmp_path):
     rec = ("--record", tmp_path / "record.json")
@@ -178,6 +180,7 @@ def test_the_checkout_says_when_the_library_already_holds_the_device(tmp_path):
     assert "is already in the library" in named["result"]["say"]
 
 
+@pytest.mark.heavy
 def test_a_proposal_is_drawn_with_its_silkscreen_left_out_only_when_that_is_asked(tmp_path):
     from portrayal import proposal_render
     text = ("format: 1\nkind: device\nname: sw-48\nversion: 0.1.0\nmaturity: draft\nmanufacturer: Example\n"

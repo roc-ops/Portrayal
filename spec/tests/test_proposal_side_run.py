@@ -283,6 +283,7 @@ def test_a_stage_of_the_run_reads_lint_on_the_parts_own_files_and_excuses_only_a
     assert others["passed"] is True
 
 
+@pytest.mark.heavy
 @needs_node
 def test_the_librarys_own_lint_passes_the_contract_and_skin_the_tools_write_and_the_device_that_places_the_part(answer):
     # nothing is scripted: every check of the run's two stages, and of the components stage after it, is the library's lint
@@ -432,6 +433,7 @@ def test_a_review_of_the_run_shows_the_part_alone_at_its_size_and_lists_what_it_
 
 # ---- the same side run from the skill (ADR 0004) ----------------------------------
 
+@pytest.mark.heavy
 @needs_node
 @needs_build
 def test_the_command_builds_a_part_in_its_side_run_by_tool_and_by_hand_and_writes_each_review_page(tmp_path):

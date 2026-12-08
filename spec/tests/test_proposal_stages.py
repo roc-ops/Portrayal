@@ -522,6 +522,7 @@ def test_a_review_opens_when_the_checks_pass_and_an_approval_closes_and_protects
     assert "width: 440\n" in files[0]["text"]       # neither refused call moved the panel
 
 
+@pytest.mark.heavy
 @needs_node
 def test_a_review_does_not_open_while_a_check_fails_and_the_failures_say_which_rule():
     # the library's own lint, on this checkout: a rack device with no `ru` is L125
@@ -680,6 +681,7 @@ def test_a_record_in_an_earlier_format_is_refused_in_words_and_never_replays_int
 GUIDE_DOC = "sw-48-install-guide.pdf"
 
 
+@pytest.mark.heavy
 @needs_node
 def test_the_facts_the_gaps_and_where_each_was_read_are_written_into_the_device_file():
     steps = [call("set_device", **SET_DEVICE),
@@ -882,6 +884,7 @@ def test_saying_a_face_has_no_opening_is_refused_while_it_has_one_and_an_opening
                        "no_cutouts: the front face has 1 opening: sys. Remove them with remove_cutouts first, if the face has none."}
 
 
+@pytest.mark.heavy
 @needs_node
 def test_the_librarys_own_lint_finds_an_overlap_an_opening_off_the_face_and_a_kit_the_library_lacks():
     # no lint is scripted: every check here is the library's lint on this checkout
@@ -972,6 +975,7 @@ def test_the_silkscreen_goes_to_review_only_when_every_mark_has_an_opening_to_be
     assert [s["id"] for s in passed["review"]["shows"]] == ["legends-over-underlay", "legends-list"]
 
 
+@pytest.mark.heavy
 @needs_node
 def test_the_librarys_own_lint_finds_a_legend_printed_on_an_opening_and_passes_one_beside_it():
     # no lint is scripted: every check here is the library's lint on this checkout
@@ -1196,6 +1200,7 @@ def test_reopening_keeps_the_later_stages_checks_them_again_and_returns_only_the
     assert "width: 80\n" in replayed["files"][0]["text"] and "p3" not in replayed["files"][0]["text"]
 
 
+@pytest.mark.heavy
 @needs_node
 def test_a_reopened_stage_may_change_its_output_and_the_stages_kept_after_it_stay_protected():
     *_, files = run([*BUILT, {"do": "files"}], lint=[CLEAN] * 5, outputs=True, host={"known": None})
@@ -1635,6 +1640,7 @@ def started(rec):
     return stage
 
 
+@pytest.mark.heavy
 @needs_node
 def test_the_checkout_command_and_the_module_read_the_same_definition(tmp_path):
     # what the build ships to the page, and what the module makes of it
@@ -1649,6 +1655,7 @@ def test_the_checkout_command_and_the_module_read_the_same_definition(tmp_path):
     assert first["instructions"] == shipped["stages"][0]["instructions"] != ""
 
 
+@pytest.mark.heavy
 @needs_node
 def test_the_checkout_command_runs_both_stages_to_an_approval_and_writes_the_proposal(tmp_path):
     record = tmp_path / "record.json"
@@ -1677,6 +1684,7 @@ def test_the_checkout_command_runs_both_stages_to_an_approval_and_writes_the_pro
     assert kinds == ["call", "submit", "verdict", "call", "submit", "verdict", "call"]
 
 
+@pytest.mark.heavy
 @needs_node
 def test_a_maintainer_replays_the_record_a_proposal_came_with_and_is_told_whether_it_rebuilds_that_proposal(tmp_path):
     # the page's zip, unzipped: the action record beside the proposal's files, laid out as the library lays them out
@@ -1720,6 +1728,7 @@ def test_the_checkout_command_says_what_it_needs():
     assert "no command" in command("approve", "--record", "nowhere.json", ok=False)
 
 
+@pytest.mark.heavy
 @needs_node
 def test_the_skill_edits_the_file_submits_it_waits_for_the_verdict_and_an_approved_panel_is_protected(tmp_path):
     rec = ("--record", tmp_path / "record.json")
@@ -1760,6 +1769,7 @@ def test_the_skill_edits_the_file_submits_it_waits_for_the_verdict_and_an_approv
     assert "no device.yaml" in command("check", *rec, "--from", tmp_path / "nowhere", ok=False)
 
 
+@pytest.mark.heavy
 @needs_node
 def test_the_command_reopens_a_stage_and_the_approved_outputs_are_checked_with_no_record_and_no_node(tmp_path):
     import sys
@@ -1817,6 +1827,7 @@ DIST = ROOT / "library" / "dist"
 needs_build = pytest.mark.skipif(not (DIST / "components.json").is_file(), reason="library/dist not built")
 
 
+@pytest.mark.heavy
 @needs_node
 @needs_build
 def test_the_command_runs_the_silkscreen_and_the_components_with_the_librarys_parts_check_and_lint(tmp_path):
@@ -1895,6 +1906,7 @@ def test_the_command_runs_the_silkscreen_and_the_components_with_the_librarys_pa
     assert command("status", *rec)["stage"]["id"] == "rear-panel"
 
 
+@pytest.mark.heavy
 @needs_node
 @needs_build
 def test_the_command_builds_both_faces_states_the_other_four_and_the_audit_ends_in_a_clean_proposal(tmp_path):
@@ -1989,6 +2001,7 @@ def test_the_command_builds_both_faces_states_the_other_four_and_the_audit_ends_
 
 # ---- the published index says which opening a part composes (#1996) ---------------
 
+@pytest.mark.heavy
 def test_the_published_index_says_which_opening_a_part_composes_so_a_page_centres_it_as_the_checkout_does():
     # a cage under a lamp band is centred by the opening it composes, not by its footprint (L39). The checkout
     # reads that from the contracts; a page reads components.json, so the index has to say it too
@@ -2050,6 +2063,7 @@ def test_the_skill_runs_the_stage_command_stops_at_a_review_and_holds_no_stage_i
         assert rule["says"] not in flat, rule["id"]
 
 
+@pytest.mark.heavy
 @needs_node
 def test_status_gives_the_rules_every_agent_connection_states_and_the_rears_sentence_in_a_rear_stage(tmp_path):
     agent = definitions()["agent"]
