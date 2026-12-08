@@ -2600,7 +2600,7 @@ of the next stage.
 | `set_group` | Declares a group: `term`, `role`, the number it counts from, and what its members share. |
 | `fill_cutouts` | Places one library part in each named opening, centred, under the opening's id, numbered in the order given. |
 | `place_component` | Places one part. With no `x` and `y` a library part is centred in the opening of the same id. |
-| `add_candidate` | Hands in the contract and skin of a shared candidate the parts answer names. |
+| `build_component` | Opens the side run that builds a part the library lacks: a new vendor component or a shared candidate of the parts answer. |
 | `move_components`, `remove_components` | Take a list of ids. |
 
 A part is placed only by a ref the parts answer gives: a settled line's ref,
@@ -2608,17 +2608,78 @@ a port line's form, or one of an unsure line's pick list. Centring uses the
 host's `component` answer, `{size: {w, h}, opening?}`: a part that composes its
 opening is centred by that opening, as L39 compares it.
 
-A shared candidate (ADR 0003) travels with the proposal: once handed in,
+A shared candidate (ADR 0003) travels with the proposal: once built,
 `build.files()` holds its contract box and skin box beside the device.
 `build.candidates()` lists `{ref, for, newStandard, marks, built}`. The answer
-of `check_parts` and of `add_candidate` carries `say`, and the stage's review
+of `check_parts` and of `build_component` carries `say`, and the stage's review
 carries `review.candidates` and a notice with id `shared-candidate`: a
 candidate may be redrawn after the proposal is submitted. A page or a skill
 tells the person once.
 
+**A part the library lacks is built in a side run** (#1997). The parts check
+answers such a part as `new-vendor-component` or `shared-candidate`. Both are
+drawn parts in the vendor's namespace, so both are built the same way: inside
+the components stage, through stages of their own, each with a stage review.
+A shared candidate used to be handed in as two whole files; it goes through
+the run now, and keeps its marks.
+
+- `build_component({ref})` opens the run. From then on `build.stage()` is the
+  run's open stage, with `part` (the ref) and `run` (`component`) on it, and
+  `build.tools()` are that stage's. A tool of the device is refused with a
+  sentence until the run ends. `build.stages()` gives the stage that opened
+  the run the state `paused`.
+- The run's stages are defined beside the device's, under `side-runs` in
+  `build-stages.yaml` and in `stages.json`: `{id, title, opens, stage, stages}`.
+  `submit`, `review`, `verdict` and the attempt limit work on them unchanged.
+  A review carries `part` and `run`. A lint check of a run's stage counts only
+  a finding on the files of the part being built.
+- Approving the run's last stage answers `built: {part, run}` and
+  `next: 'components'`. The part is then placed by its ref. With no `x` and
+  `y` it is centred by its own size, or by the one opening it draws.
+- `build.runs()` lists every run: `{part, run, group, for, marks, state: 'open'
+  | 'left' | 'built', files, stages: [{id, title, state}]}`. `files` is where
+  the part's contract and skin sit.
+- `build.part(ref)` is the part as its tools hold it, for `reviewContent`.
+- An action made inside a run has `part` on it. A verdict that ends a run has
+  `built`.
+
+| Stage | Tool | What it does |
+|---|---|---|
+| `part-body` | `set_part_body` | States the class, the size of the face, the source of the size, and whether the part is placed or seated. Writes the contract. |
+| | `set_part_element`, `remove_part_elements` | An element is a box inside the face with an id. |
+| `part-face` | `draw_part_shape` | A rectangle, an ellipse or a path, drawn in the order first made. |
+| | `print_part_text` | Printed words, kept in the skin's `silkscreen` group. |
+| | `move_part_drawing`, `remove_part_drawing` | Take a list of ids. |
+| | `plain_part_face` | Says the face is a plain plate, with the reason. |
+| both | `drop_component` | Gives the part up. Nothing of it stays in the proposal. |
+
+The skin is written from the first call: the bare plate at the part's size,
+with each element as a plain box under its id. So the body's review already
+has a picture, and lint's L3 and L4 hold from the start. A shape with an
+element's id is that element's drawing, and one with the id `body` replaces
+the plate.
+
+Leaving and going back. The person reopening a stage of the device while a
+run is open leaves the run as it stands (`left`), and `build_component` goes
+back into it. `build.reopen(stage, {part})` reopens an approved stage of a
+built part. It is the person's to do, and it is refused unless the stage that
+opened the run is the open one. The run's later stages are kept and checked
+again, as the device's are.
+
+A file of the part written by hand comes in with `submit({files})`, as the
+device does. It stands in place of what the tools write, and the part's tools
+are refused from then on. An approval pins the text of the files the stage
+owns (`output` in its definition), and `check` and every later `submit` fail
+when one changed without the stage being reopened. The kit writes these files
+itself, so this needs no `outputs` from the caller.
+
+Not built by tool: composing a library part into the new one (`parts:`),
+`mates` with its connection point, relief, fields and power figures. The
+skill writes those in the contract by hand.
+
 The stage's checks, beyond the file's own: the `parts` check (every part
-placed is one the parts check answered, and a placed candidate has its
-files); L39 in full, so a part with no opening and an opening left empty both
+placed is one the parts check answered, and a part the library lacks is built
+before it is placed); L39 in full, so a part with no opening and an opening left empty both
 fail here; L150; L17 and L18; L14 and L21 for the legends; and L26. A lint
 check may say `unless: new-standard-needed`. Then a finding on the files of a
 part the parts check marked "new standard needed" does not fail it. That is
@@ -2642,7 +2703,7 @@ words of the stage of the face being built.
 |---|---|
 | `rear-panel` | The rear has a figure of its own: `choose_figure`, `no_figure` and every `underlay_*` tool work on the rear's underlay. `leave_face_out({face: 'rear', reason, note, wanted})` says no document shows the rear at all. |
 | `rear-cutouts`, `rear-silkscreen` | The front's tools, writing `views.rear`. A rear with no opening says so under `provenance.rear-cutouts`. |
-| `rear-components` | `set_bay({id, x, y, w, h, accepts, default?, group?, number?})`: a slot a supply or a fan tray slides into, filled from the library. Every ref in `accepts` is one the parts check answered, and `default` is one of them. `move_components` and `remove_components` take bay ids too. The front's components stage offers `set_bay` as well. |
+| `rear-components` | `set_bay({id, x, y, w, h, accepts, default?, group?, number?})`: a slot a supply or a fan tray slides into, filled from the library. Every ref in `accepts` is one the parts check answered, and `default` is one of them. `move_components` and `remove_components` take bay ids too. The front's components stage offers `set_bay` as well. A module the library lacks is built in its side run first: the rear's stage offers `build_component` too, the run pauses whichever stage opened it, and the `parts` check holds a bay to it as it holds a placement. |
 
 `build.sources().faces` is `{front, rear}`, each `{figure, noFigure,
 unchecked, leftOut}`; `figure`, `noFigure` and `unchecked` at the top are the
@@ -2866,8 +2927,9 @@ const content = await reviewContent({
   sources: build.sources(),                            // the facts and the figure
   href,                                                // the front's figure as this page can show it, or null
   hrefs,                                               // {front, rear}: each built face's figure, where it has one
+  part: build.part(build.review().part),               // for a review of a side run's stage
 });
-content;   // {stage, face?, passed, failures, attempts, shows: [{id, says, ...}], later?}
+content;   // {stage, face?, passed, failures, attempts, shows: [{id, says, ...}], later?, part?, run?}
 ```
 
 | `shows` id | What the entry gains |
@@ -2879,6 +2941,8 @@ content;   // {stage, face?, passed, failures, attempts, shows: [{id, says, ...}
 | `ears-and-kits` | `figures`: how the ears are made (built into the face, separate, behind, none, or that the device is not racked), the span, each position, each kit and the source. Read from the drawn device, so a file edited by hand shows what it says. |
 | `ears-face`, `cutouts-over-underlay` | As `panel-over-underlay`. |
 | `cutouts-count` | `figures`: the number of openings, then each one's shape, size and place by id. |
+| `part-outline`, `part-drawing` | For a review of a side run's stage. `picture`: one `<svg class="stage-picture part-picture">` as text, the part's skin alone in its own millimetres. `figure` is `'none'`. |
+| `part-figures`, `part-shapes` | `figures`: what the part states (class, size, source, elements), and each shape and text of its face in drawing order. Needs `part: build.part(review.part)`. |
 | `legends-over-underlay`, `components-over-underlay` | As `panel-over-underlay`, with the printing drawn. |
 | `legends-list`, `components-list` | `figures`: each legend and mark; each part, each bay with the module in it, each group and each shared candidate. |
 | `faces-list` | `figures`: the top, bottom, left and right faces, each with its size and its `empty:` sentence, or why it is left out. |

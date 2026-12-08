@@ -69,6 +69,218 @@ format: 1
 # with the failures listed, so a person is never left watching an agent loop.
 attempts: 3
 
+# A SIDE RUN is a short run of stages inside a stage of the device (#1997). A
+# part the library lacks is built in one: its tools are not the device's, it
+# has stage reviews of its own, and when its last stage is approved the work is
+# back in the stage that opened it.
+#   id, title     its name
+#   opens         the tool that starts it. A stage of the device offers that
+#                 tool, and waits while the run is open.
+#   stages        its stages, each defined as a stage of the device is. Two
+#                 things differ. `output` lists the FILES of the part the stage
+#                 owns, under the part's own folder. And a lint check counts
+#                 only a finding on the files of the part being built.
+#                   part:    `stated` fails until the part states its class,
+#                            its size and the source of the size. `drawn`
+#                            fails a face with nothing drawn on it that does
+#                            not say it is plain.
+side-runs:
+  - id: component
+    title: A part the library lacks
+    opens: build_component
+    stages:
+      - id: part-body
+        title: The part's body
+        produces: >-
+          The contract of the part: its class, the size of its face with the
+          source of that size, whether it is placed or seated, and each
+          element a device addresses.
+        output:
+          - contract.yaml
+        instructions:
+          guide: The part's body
+        tools:
+          - name: set_part_body
+            description: >-
+              State what the part is and how large its face is, in
+              millimetres, with where the size was read. Each call replaces
+              the last. The elements already named are kept.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [class, w, h, description, source]
+              properties:
+                class: {type: string, minLength: 1, description: 'What the part is, one word from the closed list: port, psu, fan, led, blank, and the rest.'}
+                w: {type: number, exclusiveMinimum: 0, description: The width of the face in mm.}
+                h: {type: number, exclusiveMinimum: 0, description: The height of the face in mm.}
+                d: {type: number, exclusiveMinimum: 0, description: 'How far the part goes into the chassis, in mm, where a source states it.'}
+                description: {type: string, minLength: 1, description: What the part is, in a sentence.}
+                source: {type: string, minLength: 1, description: 'Where the size was read: the document, its page and the figure or table.'}
+                confidence: {type: string, enum: [datasheet, drawing, measured, photo-measured, estimated], description: 'How the size is known. Left out, it is `datasheet`.'}
+                kind: {type: string, enum: [component, module], description: '`module` for a part that seats in a bay and can be swapped. Left out, it is `component`, a part that is placed.'}
+                interface: {type: string, minLength: 1, description: 'For a receptacle: the interface it presents, such as rj45 or iec-c14.'}
+                attrs: {type: object, description: 'What the part states about itself, such as {media: osfp}.'}
+                color: {type: string, minLength: 1, description: 'The colour of the bare plate, as a hex colour. Left out, it is bare metal.'}
+          - name: set_part_element
+            description: >-
+              Name a box inside the face that a device or a person addresses:
+              the opening of a cage, a lamp, a latch. Calling it again with the
+              same id replaces that element.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [id, x, y, w, h]
+              properties:
+                id: {type: string, minLength: 1, description: 'A name for the element: lower-case letters, digits and hyphens.'}
+                x: {type: number, description: "The element's left edge, in mm from the left of the part."}
+                y: {type: number, description: "The element's top edge, in mm from the top of the part."}
+                w: {type: number, exclusiveMinimum: 0, description: The width in mm.}
+                h: {type: number, exclusiveMinimum: 0, description: The height in mm.}
+                class: {type: string, minLength: 1, description: '`cutout` for an opening a plug goes into. Left out for any other element.'}
+          - name: remove_part_elements
+            description: Take the named elements out of the part.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, description: The ids of the elements to remove.}
+          - name: drop_component
+            description: >-
+              Give up the part being built and go back to the stage that
+              opened the run. Nothing of the part stays in the proposal. Use
+              it for a part that was started by mistake.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: {type: string, minLength: 1, description: Why the part is not built.}
+        checks:
+          - id: part-stated
+            says: The part states its class, the size of its face and where the size was read.
+            part: [stated]
+          - id: part-file
+            says: The contract parses, fits the schema, every name in it is well formed, and it is not a shared part or one the library holds.
+            lint: [L0, L1, L2, shared, library-has, bad-path]
+          - id: part-class
+            says: The class is one of the closed list.
+            lint: [L51]
+          - id: part-sourced
+            says: The size says where it came from.
+            lint: [L92]
+          - id: part-backed
+            says: An opening the part draws is backed by a standard, unless the parts check marked the part "new standard needed".
+            lint: [L26]
+            unless: new-standard-needed
+        review:
+          shows:
+            - id: part-outline
+              says: The bare body of the part at its size, with each element in its place.
+            - id: part-figures
+              says: The class, the size and its source, and each element of the part.
+
+      - id: part-face
+        title: The part's face
+        produces: >-
+          The skin of the part: what it looks like from the front, drawn in
+          millimetres, with every element of the contract drawn under its id.
+        output:
+          - skins/default.svg
+        instructions:
+          guide: The part's face
+        tools:
+          - name: draw_part_shape
+            description: >-
+              Draw one shape on the face of the part. Shapes are drawn in the
+              order they were first made, the first at the back. Calling it
+              again with the same id replaces that shape and keeps its place
+              in the order. A shape with the id of an element is that
+              element's drawing, and one with the id `body` replaces the plain
+              plate.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [id, shape, x, y]
+              properties:
+                id: {type: string, minLength: 1, description: 'A name for the shape: lower-case letters, digits and hyphens.'}
+                shape: {type: string, enum: [rect, ellipse, path], description: 'A rectangle, an ellipse inside its box, or a path.'}
+                x: {type: number, description: 'The left edge of the box, or the point a path is drawn from, in mm from the left of the part.'}
+                y: {type: number, description: 'The top edge of the box, or the point a path is drawn from, in mm from the top of the part.'}
+                w: {type: number, exclusiveMinimum: 0, description: 'The width of the box in mm. Not for a path.'}
+                h: {type: number, exclusiveMinimum: 0, description: 'The height of the box in mm. Not for a path.'}
+                rx: {type: number, minimum: 0, description: 'The corner radius of a rectangle in mm.'}
+                path: {type: string, minLength: 1, description: 'For a path: SVG path data, in mm from the point `x`, `y`.'}
+                fill: {type: string, minLength: 1, description: 'The fill, as a hex colour, or `none`. Left out, it is `none` for a path and a dark grey for a box.'}
+                stroke: {type: string, minLength: 1, description: 'The colour of the outline, as a hex colour. Left out, there is none.'}
+                width: {type: number, exclusiveMinimum: 0, description: The width of the outline in mm.}
+          - name: print_part_text
+            description: >-
+              Print words on the face of the part, spelled as the part prints
+              them. Calling it again with the same id replaces that text.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [id, text, x, y]
+              properties:
+                id: {type: string, minLength: 1, description: 'A name for the text: lower-case letters, digits and hyphens.'}
+                text: {type: string, minLength: 1, description: The words, spelled as the part prints them.}
+                x: {type: number, description: The anchor point, in mm from the left of the part.}
+                y: {type: number, description: The baseline, in mm from the top of the part.}
+                size: {type: number, exclusiveMinimum: 0, description: 'The type size in mm. Left out, it is 2.'}
+                anchor: {type: string, enum: [start, middle, end], description: 'Which point of the words sits at `x`. Left out, it is `middle`.'}
+                rotate: {type: number, description: Degrees clockwise about the anchor.}
+                color: {type: string, minLength: 1, description: 'The colour of the ink, as a hex colour. Left out, it is white.'}
+          - name: move_part_drawing
+            description: >-
+              Move the named shapes and texts together by millimetres, right
+              and down. Use it when the person says something on the part is a
+              little off.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, description: The ids of the shapes and texts to move.}
+                dx: {type: number, description: Millimetres to the right. A negative number moves them left.}
+                dy: {type: number, description: Millimetres down. A negative number moves them up.}
+          - name: remove_part_drawing
+            description: Take the named shapes and texts off the face of the part.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, description: The ids of the shapes and texts to remove.}
+          - name: plain_part_face
+            description: >-
+              Say that the face of the part is a plain plate with nothing on
+              it, and why. It is refused while something is drawn, and drawing
+              something takes it back.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: {type: string, minLength: 1, description: 'How the sources show the face is plain.'}
+          - same: drop_component
+        checks:
+          - id: part-drawn
+            says: Something is drawn on the face, or the part says its face is plain.
+            part: [drawn]
+          - id: part-skin
+            says: The skin is the size the contract states, and draws every element the contract names.
+            lint: [L3, L4]
+          - id: part-print
+            says: Printed text is kept apart from the shapes, and no logo is drawn.
+            lint: [L38, L172]
+        review:
+          shows:
+            - id: part-drawing
+              says: The part as it is drawn, at its size.
+            - id: part-shapes
+              says: Each shape and each text on the face, in drawing order.
+
 stages:
   - id: sources
     title: The sources and the facts
@@ -699,21 +911,22 @@ stages:
                 separated by `|`, such as `- port: sfp | count: 48 | rows: 2 |
                 form: ganged | face: front` or `- part: common/fan-40mm |
                 count: 4 | face: rear`.
-      - name: add_candidate
+      - name: build_component
         description: >-
-          Hand in the contract and the skin of a shared candidate: a part the
-          parts check answered as `shared-candidate`, built for this device in
-          the vendor's namespace and marked for a maintainer. It is held to
-          the vendor component rules. Calling it again with the same ref
-          replaces both files.
+          Start the side run that builds a part the library lacks: a line the
+          parts check answered as `new-vendor-component` or `shared-candidate`.
+          The part is built in the vendor's namespace through stages of its
+          own, its body and then its face, each with a stage review. This
+          stage waits while the run is open. Once the part's last stage is
+          approved the work is back here, and the part is placed like any
+          other. Calling it for a part whose run was left unfinished goes back
+          into that run.
         inputSchema:
           type: object
           additionalProperties: false
-          required: [ref, contract, skin]
+          required: [ref]
           properties:
-            ref: {type: string, minLength: 1, description: 'The candidate, exactly as the parts check wrote it: namespace/name@major.'}
-            contract: {type: string, minLength: 1, description: The whole text of its contract.yaml.}
-            skin: {type: string, minLength: 1, description: The whole text of its default skin, an SVG.}
+            ref: {type: string, minLength: 1, description: 'The part, exactly as the parts check wrote it: namespace/name@major.'}
       - name: set_group
         description: >-
           Declare a group for the parts of one family: the vendor's word for
@@ -814,7 +1027,7 @@ stages:
         says: The files parse and fit the schema, every part placed is one the library or the proposal holds, and no shared part comes with the proposal.
         lint: [L0, L1, L3, L5, shared, library-has, bad-path]
       - id: components-parts-checked
-        says: Every part placed is one the parts check answered, and each shared candidate placed has its contract and skin.
+        says: Every part placed is one the parts check answered, and each part the library lacks is built before it is placed.
         parts: [checked]
       - id: components-in-cutouts
         says: Every part sits centred in an opening of its own, and no opening is left with nothing in it.
@@ -992,7 +1205,7 @@ stages:
       guide: 'Stage 4: the components'
     tools:
       - same: check_parts
-      - same: add_candidate
+      - same: build_component
       - same: set_group
       - same: place_component
       - same: fill_cutouts
