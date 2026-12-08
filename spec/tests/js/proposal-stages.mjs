@@ -17,6 +17,7 @@
 //   {do: 'candidates'}         the shared candidates of the parts answer
 //   {do: 'ports'}              every port by name, with the source it is cited from
 //   {do: 'finished'}           how the proposal is finished, and whether it is clean
+//   {do: 'lint'}               everything the library's own lint says of the proposal's files, whatever the open stage checks
 //   {do: 'shown'}              what the open stage review shows (reviewContent), drawing no device
 //   {do: 'runs'}               the side runs: each part the library lacks, with its stages
 //   {do: 'reopen', stage, part}   the person reopens an approved stage of a built part
@@ -67,6 +68,7 @@ async function step(build, s) {
     case 'candidates': return build.candidates();
     case 'ports': return build.ports();
     case 'finished': return build.finished();
+    case 'lint': return real(build.files());
     case 'replay': {
       // no host and no lint: a replay asks nobody anything
       const again = await kit.replayRecord(s.record ?? build.record(), { stages: input.stages });

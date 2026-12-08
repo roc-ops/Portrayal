@@ -1024,12 +1024,13 @@ function portSources(draft) {
 // `provenance:`, the provenance entries, the attrs, the chassis keys and the gaps.
 function factLines(draft) {
   const facts = draft.facts;
-  const top = [];
+  const top = [], end = [];
   const numbers = partNumbers(facts['part-numbers']);
   if (numbers.length) top.push('part-numbers:', ...numbers.map(n => `  ${q(n)}: ${q(`${facts['part-numbers'].document}, page ${facts['part-numbers'].page}`)}`));
+  // the documents are the last keys of a device, as lint's L90 orders them
   const { datasheet, references } = documentsOf(draft);
-  if (datasheet) top.push(`datasheet: ${flow(reference(datasheet))}`);
-  if (references.length) top.push('references:', ...references.map(d => `- ${flow(reference(d))}`));
+  if (datasheet) end.push(`datasheet: ${flow(reference(datasheet))}`);
+  if (references.length) end.push('references:', ...references.map(d => `- ${flow(reference(d))}`));
   const provenance = [];
   const stated = Object.keys(FACT_NAMES).filter(k => facts[k]).map(k => `${FACT_NAMES[k]}: ${facts[k].value} (${citedAt(facts[k])}).`);
   if (stated.length) provenance.push('  facts:', '    confidence: datasheet', `    note: ${q(stated.join(' '))}`);
@@ -1048,7 +1049,7 @@ function factLines(draft) {
     [`  ${name}:`, ...Object.entries(keys).map(([k, v]) => `    ${k}: ${q(v)}`)])] : [];
   const chassis = [...(kg !== null ? [`  weight-kg: ${kg}`] : []), ...(air ? [`  airflow: ${air}`] : [])];
   const gaps = Object.values(draft.gaps).map(g => ({ what: g.fact, reason: 'vendor-silent', note: endStop(g.note), wanted: `A document that states the ${GAP_WORDS[g.fact] ?? g.fact}.` }));
-  return { top, provenance, attrs, chassis, gaps };
+  return { top, end, provenance, attrs, chassis, gaps };
 }
 
 // The device file. Before the panel stage it holds the device's name and
@@ -1067,7 +1068,7 @@ function deviceYaml(device, draft) {
     `profile: ${device.profile}`,
     ...said.top,
   ];
-  if (!draft.panel) return `${lines.join('\n')}\n`;
+  if (!draft.panel) return `${[...lines, ...said.end].join('\n')}\n`;
   const { chassis, confidence, source } = draft.panel;
   const gaps = [...['rear', ...SIDES].filter(x => draft.leftOut[x]).map(x => draft.leftOut[x]), ...said.gaps];
   lines.push(
@@ -1080,9 +1081,6 @@ function deviceYaml(device, draft) {
     ...FACES.flatMap(f => (draft.faces[f].noCutouts && !draft.faces[f].cutouts.length
       ? [`  ${f === 'front' ? '' : `${f}-`}cutouts:`, `    note: ${q(`No opening in the ${f} face. ${draft.faces[f].noCutouts}`)}`] : [])),
     ...said.attrs,
-    // a face no document shows is a gap of the device, with what would close it; so is a fact no document states.
-    // The views stay the last thing in the file, where a hand adds to them.
-    ...(gaps.length ? ['gaps:', ...gaps.map(g => `- ${flow(g)}`)] : []),
     'chassis:',
     `  width: ${chassis.width}`,
     `  height: ${chassis.height}`,
@@ -1101,6 +1099,8 @@ function deviceYaml(device, draft) {
     }
   }
   if (draft.kits.length) lines.push('  kits:', ...draft.kits.map(k => `  - ${flow(k)}`));
+  // a face no document shows is a gap of the device, with what would close it; so is a fact no document states
+  if (gaps.length) lines.push('gaps:', ...gaps.map(g => `- ${flow(g)}`));
   const groups = Object.entries(draft.groups);
   if (groups.length) lines.push('groups:', ...groups.map(([id, g]) => `  ${id}: ${flow(g)}`));
   // a face is written in manufacturing order: the metal, the printing, then the parts
@@ -1117,7 +1117,7 @@ function deviceYaml(device, draft) {
   for (const f of SIDES.filter(x => draft.sides[x])) {
     lines.push(`  ${f}:`, `    size: ${flow(sideSize(draft, f))}`, `    empty: ${q(draft.sides[f].empty)}`);
   }
-  return `${lines.join('\n')}\n`;
+  return `${[...lines, ...said.end].join('\n')}\n`;
 }
 
 // ---- a tool's arguments against its inputSchema --------------------------------

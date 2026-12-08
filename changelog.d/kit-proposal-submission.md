@@ -29,5 +29,6 @@
 - The action record is format 3. A record of format 2 does not replay: its
   calls would now write the facts into the device file and build a different
   proposal. A page or a checkout that holds one starts the device again.
-- A fact's gap and a face left out are written to `gaps:` before `chassis:`,
-  so the views are the last thing in the file.
+- A staged build's device file ends with the documents it cites
+  (`datasheet:`, `references:`), after the views, in the order lint's L90
+  asks. A hand that adds to the last view adds before them.

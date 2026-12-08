@@ -690,8 +690,10 @@ def test_the_facts_the_gaps_and_where_each_was_read_are_written_into_the_device_
                   link="https://example.com/sw-48-datasheet.pdf"),
              call("cite_document", document=GUIDE_DOC, title="SW-48 Hardware Installation Guide"),
              call("no_figure", reason="the datasheet has only a three-quarter photograph"),
-             {"do": "submit"}, {"do": "verdict", "approved": True}, call(), {"do": "submit"}, {"do": "files"}]
-    *_, cited, guide, _, _, _, _, submitted, files = run(steps, host={"known": None})
+             {"do": "submit"}, {"do": "verdict", "approved": True}, call(), {"do": "submit"}, {"do": "files"}, {"do": "lint"}]
+    *_, cited, guide, _, _, _, _, submitted, files, lint = run(steps, host={"known": None})
+    # nothing the facts added is an error to the library's lint, of any rule: a clean proposal has to carry them
+    assert [(x["rule"], x["message"]) for x in lint["problems"] if x["severity"] == "error"] == []
     assert cited == {"ok": True, "result": {"document": SHEET, "kind": "datasheet", "title": "SW-48 Series Data Sheet",
                                             "link": "https://example.com/sw-48-datasheet.pdf"}}
     assert guide["result"] == {"document": GUIDE_DOC, "kind": "guide", "title": "SW-48 Hardware Installation Guide"}

@@ -117,7 +117,10 @@ def test_at_each_stage_review_the_skill_writes_a_local_page_the_facts_then_the_p
     command("files", *rec, "--out", lib)
     text = device.read_text()
     assert "width: 440\n" in text and "size: {w: 440," in text
-    device.write_text(text.replace("width: 440\n", "width: 438\n").replace("size: {w: 440,", "size: {w: 438,") + LEGEND)
+    # the legend goes under the front view, which is the last view; the documents the device cites come after the views
+    views, cites = re.split(r"(?m)^(?=(?:datasheet|references):)", text, maxsplit=1)
+    assert views.rstrip().endswith("size: {w: 440, h: 43.6}") and cites.startswith("references:")
+    device.write_text(views.replace("width: 440\n", "width: 438\n").replace("size: {w: 440,", "size: {w: 438,") + LEGEND + cites)
     assert command("submit", *rec, "--from", lib)["passed"] is True
 
     out = command("review", *rec, "--out", page)
