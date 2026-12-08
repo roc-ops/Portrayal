@@ -11,6 +11,8 @@
 //   {do: 'sources'}            the device, the facts, the gaps and the figure
 //   {do: 'call', tool, args}   {do: 'submit'}   {do: 'verdict', approved, notes}
 //   {do: 'submit', files}      the stage submitted with files edited by hand
+//   {do: 'reopen', stage}      the person reopens an approved stage
+//   {do: 'stages'}             every stage with its state, in order
 //   {do: 'check', files}       whether an approved stage's output changed, in
 //                              the build's files or in the ones given
 //   {do: 'replay'}             the record so far, replayed with no lint at all:
@@ -49,6 +51,8 @@ async function step(build, s) {
     case 'submit': return build.submit(s.files ? { files: s.files } : undefined);
     case 'verdict': return build.verdict({ approved: s.approved, notes: s.notes });
     case 'check': return build.check(s.files ? { files: s.files } : undefined);
+    case 'reopen': return build.reopen(s.stage);
+    case 'stages': return build.stages();
     case 'replay': {
       // no host and no lint: a replay asks nobody anything
       const again = await kit.replayRecord(s.record ?? build.record(), { stages: input.stages });

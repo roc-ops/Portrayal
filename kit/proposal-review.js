@@ -145,7 +145,59 @@ function figureAlignment({ sources, href }) {
   };
 }
 
+// The device as the renderer read it: a file edited by hand shows what it says.
+const deviceOf = async ctx => {
+  const r = await ctx.drawn({ without: ['silkscreen'] });
+  return JSON.parse(r.dist[`${r.device}.source.json`]);
+};
+
+// ---- the ears and the kits --------------------------------------------------------
+const EAR_WIDE = 480;   // a face this wide has its ears in it (the library's ears.EAR_WIDE)
+
+function positionWords(p) {
+  return [
+    `${p.name}${p.label ? ` (${p.label})` : ''}`,
+    p.at !== undefined ? `${p.at} mm behind the faceplate` : null,
+    p.racks ? `${p.racks.join(' and ')} racks only` : null,
+    p.part ? `needs ${p.part.part} of ${p.part.kit}` : null,
+    p.default ? 'the position it ships in' : null,
+  ].filter(Boolean).join(', ');
+}
+
+async function earsAndKits(ctx) {
+  const device = await deviceOf(ctx);
+  const c = device.chassis || {};
+  const mount = c.mount ?? 'rack';
+  if (mount !== 'rack') return { figures: [{ name: 'Ears', value: `none: the device mounts as ${mount}, and only a rack device has ears and kits` }] };
+  const ears = c.ears === 'behind' ? { behind: true } : c.ears || {};
+  const made = ears.none ? 'none: the part is not bolted to the posts'
+    : ears.behind ? 'folded back behind a body as wide as the rack'
+      : c.width >= EAR_WIDE ? 'built into the face, which is drawn whole' : 'separate from the face, and not drawn on it';
+  const note = device.provenance?.ears?.note;
+  return { figures: [
+    { name: 'Ears', value: made },
+    ...(ears.h !== undefined ? [{ name: 'Span', value: `${ears.h} mm high, from ${ears.y ?? 0} mm above the bottom of the chassis` }] : []),
+    ...(ears.color ? [{ name: 'Colour', value: ears.color }] : []),
+    ...(ears.positions?.length ? ears.positions.map(p => ({ name: 'Position', value: positionWords(p) })) : [{ name: 'Positions', value: 'none named' }]),
+    ...(c.kits?.length ? c.kits.map(k => ({ name: 'Kit', value: [k.ref, k.supply, k.variant].filter(Boolean).join(', ') })) : [{ name: 'Kits', value: 'none listed' }]),
+    ...(note ? [{ name: 'Source', value: note }] : []),
+  ] };
+}
+
+async function cutoutsCount(ctx) {
+  const cuts = (await deviceOf(ctx)).views?.front?.panel?.cutouts ?? [];
+  if (!cuts.length) return { figures: [{ name: 'Openings', value: 'none: the face has no opening in it' }] };
+  return { figures: [
+    { name: 'Openings', value: String(cuts.length) },
+    ...cuts.map(c => ({ name: c.id, value: `${c.shape ?? 'rect'}, ${c.size[0]} x ${c.size[1]} mm, at ${c.at[0]}, ${c.at[1]} mm` })),
+  ] };
+}
+
 const SHOWS = {
+  'cutouts-over-underlay': ctx => over('front', ctx, { without: ['silkscreen'] }),
+  'cutouts-count': cutoutsCount,
+  'ears-and-kits': earsAndKits,
+  'ears-face': ctx => over('front', ctx, { without: ['silkscreen'] }),
   'facts-table': factsTable,
   'figure-alignment': figureAlignment,
   'panel-over-underlay': ctx => over('front', ctx, { without: ['silkscreen'] }),

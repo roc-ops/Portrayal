@@ -664,17 +664,23 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       : 'No figure is chosen for the front face. Choose one with choose_figure, or say there is none with no_figure.')];
   }
 
-  async function failuresOf(stage) {
+  // What lint says of the proposal as it stands, asked once for one submission
+  // however many stages are read from it.
+  function linting() {
+    let asked = null;
+    const run = lint ?? (async f => (await import('./proposal.js')).lintProposal(f, lintOptions ?? {}));
+    return () => (asked ??= run(files()));
+  }
+
+  async function failuresOf(stage, asked = linting()) {
     const out = stage.checks.filter(c => !c.lint).flatMap(held);
     const linted = stage.checks.filter(c => c.lint);
     if (!linted.length) return out;
-    const set = files();
-    if (!set.length) {
+    if (!files().length) {
       return [...out, ...linted.map(c => failure(c,
         `Nothing has been built in ${named(stage)} yet. Its tools are: ${stage.tools.map(t => t.name).join(', ')}.`))];
     }
-    const run = lint ?? (async f => (await import('./proposal.js')).lintProposal(f, lintOptions ?? {}));
-    const { problems } = await run(set);
+    const { problems } = await asked();
     const fails = (c, p) => c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error');
     return [...out, ...linted.flatMap(c => problems.filter(p => fails(c, p)).map(p => ({
       check: c.id, says: c.says, rule: p.rule, severity: p.severity, line: p.line ?? null, message: p.message, hint: p.hint ?? null,
@@ -684,7 +690,9 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   // One submission's outcome, from the checks or from a record being replayed.
   // `output` is the stage's output as the submitted files state it, where the
   // caller can read one (`outputs`): an approval pins it.
-  function settle(stage, failures, output) {
+  // `later` is what the approved stages after this one answered when their
+  // checks were run again on the same files: [{stage, passed, failures}].
+  function settle(stage, failures, output, later) {
     const passed = failures.length === 0;
     if (!passed) attempts += 1;
     if (passed || attempts >= limit) {
@@ -693,9 +701,11 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       // what the person chooses by approving: told in the review of the stage that names the device
       const notices = stage.tools.some(t => t.name === 'set_device') ? noticesOf(draft) : [];
       if (notices.length) review.notices = notices;
+      if (passed && later?.length) review.later = copy(later);
     }
     actions.push({ stage: stage.id, type: 'submit', passed, failures: copy(failures), review: !!review });
     if (review?.output !== undefined) actions.at(-1).output = copy(review.output);
+    if (review?.later) actions.at(-1).later = copy(review.later);
     const out = { ok: true, passed, failures: copy(failures), review: copy(review) };
     if (!review) out.attemptsLeft = limit - attempts;
     return out;
@@ -732,11 +742,22 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     if (refused) return { ok: false, refused };
     if (set !== undefined) adopt(set);
     const now = open();
-    const failures = await failuresOf(now);
+    const asked = linting();
+    const failures = await failuresOf(now, asked);
     // a stage is not submitted over a changed output of an approved one
     if (outputs && approved.size) failures.push(...(await check()).failures);
     const output = outputs && !failures.length ? (await outputs(stated()))[now.id] ?? null : undefined;
-    return settle(now, failures, output);
+    // A STAGE THAT WAS REOPENED HAS APPROVED STAGES AFTER IT. They are kept, and
+    // their checks are run again on what this stage now leaves them. The review
+    // shows the answers, and an approval sends back only the ones that fail.
+    const later = [];
+    if (!failures.length) {
+      for (const s of defs.slice(defs.indexOf(now) + 1).filter(x => approved.has(x.id))) {
+        const found = await failuresOf(s, asked);
+        later.push({ stage: s.id, passed: !found.length, failures: found });
+      }
+    }
+    return settle(now, failures, output, later);
   }
 
   // THE PROTECTION OF AN APPROVED STAGE, FOR A FILE ANYONE CAN EDIT. A tool of
@@ -767,7 +788,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         }
       }
     }
-    return { ok: true, passed: !failures.length, failures, approved: [...approved] };
+    return { ok: true, passed: !failures.length, failures, approved: defs.filter(s => approved.has(s.id)).map(s => s.id) };
   }
 
   function verdict({ approved: yes, notes } = {}) {
@@ -779,10 +800,13 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       }
       approved.add(stage.id);
       if (review.output !== undefined) pinned.set(stage.id, review.output);
+      // a later stage whose checks now fail comes back to review; the rest stay approved
+      const returned = (review.later ?? []).filter(l => !l.passed).map(l => l.stage);
+      for (const id of returned) { approved.delete(id); pinned.delete(id); }
       review = null;
       attempts = 0;
-      actions.push({ stage: stage.id, type: 'verdict', approved: true });
-      return { ok: true, approved: true, next: open()?.id ?? null };
+      actions.push({ stage: stage.id, type: 'verdict', approved: true, ...(returned.length ? { returned } : {}) });
+      return { ok: true, approved: true, next: open()?.id ?? null, ...(returned.length ? { returned } : {}) };
     }
     if (typeof notes !== 'string' || !notes.trim()) {
       return { ok: false, refused: 'A verdict is an approval or notes that say what is wrong.' };
@@ -793,7 +817,33 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     return { ok: true, approved: false, notes, stage: stage.id };
   }
 
+  // REOPENING AN APPROVED STAGE. It is the person's to do, as a verdict is: an
+  // agent has no tool for it. The stage opens again with its tools, and its
+  // output is no longer pinned. A review that was waiting on a later stage is
+  // closed, and that stage is submitted again in its turn. The stages after it
+  // that were approved stay approved.
+  function reopen(id) {
+    const stage = defs.find(s => s.id === String(id));
+    if (!stage) return { ok: false, refused: `There is no stage named ${id}. The stages are: ${defs.map(s => s.id).join(', ')}.` };
+    if (!approved.has(stage.id)) return { ok: false, refused: `${Named(stage)} is not approved, so there is nothing to reopen.` };
+    const at = open()?.id ?? null;
+    const closed = review?.stage ?? null;
+    approved.delete(stage.id);
+    pinned.delete(stage.id);
+    review = null;
+    attempts = 0;
+    actions.push({ stage: at, type: 'reopen', reopened: stage.id });
+    const kept = defs.slice(defs.indexOf(stage) + 1).filter(s => approved.has(s.id)).map(s => s.id);
+    return { ok: true, reopened: stage.id, closed, kept };
+  }
+
   const api = {
+    stages() {
+      const now = open();
+      return defs.map(s => ({ id: s.id, title: s.title,
+        state: approved.has(s.id) ? 'approved' : s !== now ? 'waiting' : review ? 'review' : 'open' }));
+    },
+    reopen,
     stage() {
       const now = open();
       return now ? { ...copy(now), state: review ? 'review' : 'open', attempts } : null;
@@ -860,10 +910,13 @@ export async function replayRecord(record, { stages, lint, lintOptions, outputs,
     } else if (a.type === 'submit') {
       const refused = submitRefusal();
       if (refused) stop(i, refused);
-      const r = settle(open(), a.failures ?? [], a.output);
+      const r = settle(open(), a.failures ?? [], a.output, a.later);
       if (r.passed !== a.passed || !!r.review !== !!a.review) stop(i, 'the submission does not end as recorded');
     } else if (a.type === 'verdict') {
       const r = api.verdict({ approved: a.approved, notes: a.notes });
+      if (!r.ok) stop(i, r.refused);
+    } else if (a.type === 'reopen') {
+      const r = api.reopen(a.reopened);
       if (!r.ok) stop(i, r.refused);
     } else {
       stop(i, `there is no action of type ${JSON.stringify(a.type)}`);
