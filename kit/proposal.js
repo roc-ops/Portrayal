@@ -181,7 +181,8 @@ export async function expandLayout(files, options = {}) {
 // THE PARTS CHECK (#1951) is plain JavaScript over the published components
 // index, no Python; it lives in its own module. The parts list format and the
 // parts answer shape are documented there.
-export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary, GROUPS, SHARED_NAMESPACES } from './proposal-parts.js';
+export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary, GROUPS, SHARED_NAMESPACES,
+  MARK_SHARED_CANDIDATE, MARK_NEW_STANDARD } from './proposal-parts.js';
 
 // renderProposal (#1949) lives in its own module; see proposal-render.js.
 export { renderProposal, proposalDist } from './proposal-render.js';

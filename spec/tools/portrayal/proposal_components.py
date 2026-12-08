@@ -8,8 +8,10 @@ each component and skin box:
 
   - in a shared namespace (`std/`, `common/`, `generic/`): refused, an error
     on its box. A shared component arrives through its own pull request,
-    never with a proposal (GLOSSARY.md). The file is not written, so a device
-    ref to it resolves against the library alone, or is L5.
+    never with a proposal (GLOSSARY.md). A proposal that needs a missing one
+    brings a shared candidate, a vendor component (ADR 0003), which is
+    written like any other. The file is not written, so a device ref to it
+    resolves against the library alone, or is L5.
   - a ref the library already has: set aside, a warning on its box, and the
     library's is used (ADR 0002). Not written, so lint and the 3D indexes
     never meet two parts with one ref.
@@ -40,8 +42,8 @@ NO_SKIN = "no skin yet"
 
 RULES = {
     "shared": ("a proposal brings only vendor components, never a shared one",
-               "use the part the library has, or file a part only this vendor makes under the vendor's "
-               "namespace; a new shared part needs its own pull request first"),
+               "use the part the library has; if the library lacks it, file the part under the vendor's "
+               "namespace as a shared candidate, and a maintainer writes the shared one later"),
     "library-has": ("the library wins over a proposal with the same ref",
                     "drop the box, or, if the part really differs, give it a new name or major"),
     "unsafe-svg": ("a proposal's SVG holds only the shapes and text a skin may use",
@@ -118,7 +120,8 @@ def screen(files, lib_roots, overlay_path):
         if ns in SHARED:
             notes.append(_problem("shared", f, (
                 f"{ref} is in the shared namespace {ns}/, so this {f['box']} file was not used: a shared "
-                f"component is never added with a proposal; it needs its own pull request first")))
+                f"component is never added with a proposal. File it under the vendor's namespace as a "
+                f"shared candidate")))
         elif _in_library(ns, name, major, lib_roots):
             notes.append(_problem("library-has", f, (
                 f"the library already has {ref}, so this {f['box']} file was set aside and the library's "

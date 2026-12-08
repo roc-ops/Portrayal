@@ -1,6 +1,11 @@
-// The parts check (#1951, spec #1946): a parts list sorted into four groups
-// against the published library, with no Python. Re-exported from
-// @portrayal/kit/proposal.
+// The parts check (#1951, spec #1946; #1985, spec #1984): a parts list sorted
+// into four groups against the published library, with no Python. Re-exported
+// from @portrayal/kit/proposal.
+//
+// NOTHING IN THE LIST STOPS A PROPOSAL (ADR 0003). A shared part the library
+// lacks, or a port whose standard the registry lacks, is a SHARED CANDIDATE: a
+// vendor component built with the proposal and marked for a maintainer, who
+// later writes the shared component and swaps it in.
 //
 //   import { partsCheck } from '@portrayal/kit/proposal';
 //   const answer = await partsCheck(text, { distUrl: '/dist/' });
@@ -20,22 +25,30 @@
 // `qsfp28`), and says `form: ganged` or `form: single` (a bare `ganged` or
 // `single` field reads the same). A part line names a component, `ns/name`, or
 // `ns/name@major`, or a bare name; `conforms: <standard>` may stand in for or
-// add to the name. Code fences, `#` comments, blank lines, bullets (`-`, `*`,
+// add to the name. `reason: <words>` on a line is carried as its `note` and
+// changes nothing else. Code fences, `#` comments, blank lines, bullets (`-`, `*`,
 // `1.`) and backticks are ignored; any other line is returned in `unread`.
 //
-// THE PARTS ANSWER (`format: 1`) is plain JSON, so the page can show it and
-// prompt 2 (#1952) can carry it:
+// THE PARTS ANSWER (`format: 2`) is plain JSON, so the page can show it and
+// prompt 2 (#1952) can carry it. It is returned frozen, every level of it:
 //
 //   {
-//     format: 1,
+//     format: 2,
 //     vendor: { name, ns, known } | null,   // the `vendor:` header, resolved
 //     model: string | null,
 //     lines: [{
 //       n, text,                    // line number (1-based) and text as pasted
 //       kind: 'port' | 'part',
-//       group: 'in-library' | 'new-vendor-component' | 'new-shared-component' | 'unsure',
-//       blocking: boolean,          // true for a new shared component or new standard
-//       ref: 'ns/name@N' | null,    // the exact reference to write; null until settled
+//       group: 'in-library' | 'new-vendor-component' | 'shared-candidate' | 'unsure',
+//       ref: 'ns/name@N' | null,    // the exact reference to write; null until settled.
+//                                   // A shared candidate's is in the vendor namespace
+//       marks: [],                  // 'shared candidate', then 'new standard needed'
+//                                   // when its standard is not in the registry
+//       candidateFor: string | null,// the shared part ('common/fan-120mm') or the
+//                                   // standard a shared candidate stands in for
+//       type: 'other' | null,       // 'other': the port type of a line whose standard
+//                                   // is not in the registry, until a maintainer adds it
+//       note: string | null,        // the line's own `reason:` field, as written
 //       standard: string | null,    // the standard the line names or its part conforms to
 //       count, rows, face,          // as the line states them, or null
 //       form: 'ganged' | 'single' | null,   // ports: the form stated, or null
@@ -49,14 +62,18 @@
 //       more: number,               // candidates left off the pick list
 //       reason: string,             // one line saying why the line landed here
 //     }],
-//     counts: { 'in-library', 'new-vendor-component', 'new-shared-component', 'unsure' },
+//     counts: { 'in-library', 'new-vendor-component', 'shared-candidate', 'unsure' },
 //     newVendorComponents: ['ns/name', ...],
-//     newSharedComponents: ['ns/name' | standard, ...],
-//     newStandards: [string, ...],  // blocking
-//     unknownVendors: [string, ...],// flagged, not blocking
+//     sharedCandidates: [{ ref, for, newStandard, lines: [n, ...] }],
+//                                   // one per candidate: what a maintainer builds and swaps
+//     newStandards: [string, ...],  // marked 'new standard needed'
+//     unknownVendors: [string, ...],// flagged
 //     unread: [{ n, text }],        // lines that are neither a header, a port nor a part
-//     blocked: boolean,             // any line or standard that blocks
 //   }
+//
+// THE MARKS ARE SET BY RULE, here and nowhere else. No field of a parts list
+// sets or clears one (a line's `reason:` is carried as `note` only), and the
+// answer is frozen, so a caller cannot take a mark off the answer it holds.
 //
 // MATCHING is on standard (`conforms:`), namespace and name only; never on a
 // description or a photo. A line resolves to `in-library` only when exactly one
@@ -64,7 +81,9 @@
 
 import { besidePage, once, readJson } from './proposal-load.js';
 
-export const GROUPS = ['in-library', 'new-vendor-component', 'new-shared-component', 'unsure'];
+export const GROUPS = ['in-library', 'new-vendor-component', 'shared-candidate', 'unsure'];
+export const MARK_SHARED_CANDIDATE = 'shared candidate';
+export const MARK_NEW_STANDARD = 'new standard needed';
 export const SHARED_NAMESPACES = ['std', 'common', 'generic'];
 const SHARED = new Set(SHARED_NAMESPACES);
 const PICK = 8;
@@ -191,7 +210,8 @@ function blank(l) {
   const f = l.fields;
   const form = /^ganged$/i.test(f.form || '') ? 'ganged' : /^single$/i.test(f.form || '') ? 'single' : null;
   return {
-    n: l.n, text: l.text, kind: l.kind, group: 'unsure', blocking: false, ref: null,
+    n: l.n, text: l.text, kind: l.kind, group: 'unsure', ref: null,
+    marks: [], candidateFor: null, type: null, note: f.reason || null,
     standard: null, count: int(f.count ?? f.qty ?? f.quantity), rows: int(f.rows), face: f.face || null,
     form: l.kind === 'port' ? form : null, forms: null, choose: null, candidates: [], more: 0, reason: '',
   };
@@ -207,13 +227,20 @@ function pick(r, refs, reason) {
     candidates: all.slice(0, PICK), more: Math.max(0, all.length - PICK), reason });
 }
 
-function newShared(r, what, reason) {
-  return Object.assign(r, { group: 'new-shared-component', ref: null, blocking: true, _shared: what, reason });
-}
-
-function newStandard(r, standard, reason) {
-  r.standard = standard;
-  return Object.assign(newShared(r, standard, reason), { _standard: standard });
+/** A shared candidate (ADR 0003): the vendor component `key` (`ns/name`), built
+ *  with the proposal in place of `standsFor`, a shared part or a standard the
+ *  library lacks. `newStandard` is the standard when the registry lacks it: the
+ *  line is then typed `other` and marked for one. With no vendor to name it
+ *  under (`key` null) the mark stands and the ref waits for the vendor: line. */
+function candidate(r, key, standsFor, reason, newStandard = null) {
+  if (newStandard) r.standard = newStandard;
+  return Object.assign(r, {
+    group: 'shared-candidate', ref: key ? `${key}@1` : null, candidateFor: standsFor,
+    marks: newStandard ? [MARK_SHARED_CANDIDATE, MARK_NEW_STANDARD] : [MARK_SHARED_CANDIDATE],
+    type: newStandard ? 'other' : null, _standard: newStandard,
+    reason: key ? `${reason}: build it with the proposal as ${key}, a shared candidate a maintainer may redraw`
+      : `${reason}: a shared candidate, but no vendor names it; give the vendor: line`,
+  });
 }
 
 function newVendor(r, key, reason) {
@@ -251,7 +278,7 @@ function formOf(lib, standard) {
   return { ref: refs[0], standard, pitch: s.pitch ?? null, rowPitch: s['row-pitch'] ?? null };
 }
 
-function checkPort(lib, l, r) {
+function checkPort(lib, l, r, vendorNs) {
   const keys = standardsFor(lib, l.subject, { port: true, ganged: r.form === 'ganged' });
   if (keys.length > 1) {
     const refs = keys.flatMap((k) => conforming(lib, r.form === 'ganged' ? `${k}-ganged` : k));
@@ -259,7 +286,9 @@ function checkPort(lib, l, r) {
   }
   if (keys.length === 0) {
     const std = slug(l.subject);
-    return newStandard(r, std, `${std} is not in the standards registry: a new standard needs its own pull request first`);
+    const name = r.form === 'ganged' ? `${std}-ganged` : std;
+    return candidate(r, vendorNs && `${vendorNs}/${name}`, std,
+      `${std} is not in the standards registry, so its port type is other until a maintainer adds it`, std);
   }
   const std = keys[0];
   r.standard = std;
@@ -290,7 +319,7 @@ function checkPort(lib, l, r) {
   const refs = conforming(lib, key);
   if (refs.length > 1) return pick(r, refs, `several parts conform to ${key}`);
   if (isStandard(lib, key)) {
-    return newShared(r, key, `no part in the library conforms to ${key}: a new shared component needs its own pull request first`);
+    return candidate(r, vendorNs && `${vendorNs}/${key}`, key, `no part in the library conforms to ${key}`);
   }
   return Object.assign(r, { reason: `the registry has no ganged form of ${std}: ask a maintainer` });
 }
@@ -299,16 +328,19 @@ function checkPart(lib, l, r, vendorNs) {
   const ref = splitRef(l.subject);
   const conformsTo = l.fields.conforms ? standardsFor(lib, l.fields.conforms) : null;
   if (conformsTo && conformsTo.length === 1) r.standard = conformsTo[0];
-  if (conformsTo && conformsTo.length === 0) {
-    // BLOCKING, SO NEVER A PART TO WRITE (#1975 review): it waits on its
-    // standard, as a port of a new standard does
+  const has = ref && lib.byRef.has(`${ref.ns}/${ref.name}`);
+  if (conformsTo && conformsTo.length === 0 && !has) {
+    // A PART OF A NEW STANDARD IS A SHARED CANDIDATE, as a port of one is: under
+    // the vendor it was named under, else the `vendor:` line's
     const std = slug(l.fields.conforms);
-    return newStandard(r, std, `the part conforms to ${std}, which is not in the standards registry: `
-      + 'a new standard needs its own pull request first');
+    const ns = ref && !SHARED.has(ref.ns) ? ref.ns : vendorNs;
+    if (ns && ns !== vendorNs) r._vendorNs = ns;
+    return candidate(r, ns && `${ns}/${ref ? ref.name : slug(l.subject)}`, std,
+      `the part conforms to ${std}, which is not in the standards registry`, std);
   }
   if (ref) {
     const key = `${ref.ns}/${ref.name}`;
-    if (lib.byRef.has(key)) {
+    if (has) {
       const at = ref.major && lib.byRef.get(key).some((e) => majorNum(e.major) === ref.major)
         ? `${key}@${ref.major}` : null;
       if (ref.major && !at) return pick(r, [current(lib, key)], `${key} has no major ${ref.major}`);
@@ -318,7 +350,7 @@ function checkPart(lib, l, r, vendorNs) {
     if (close.length) return pick(r, close.map((k) => current(lib, k)),
       `${key} is not in the library, but ${close.length === 1 ? 'a part' : 'parts'} with a near name ${close.length === 1 ? 'is' : 'are'}: use one if it is this part`);
     if (SHARED.has(ref.ns)) {
-      return newShared(r, key, `${key} is not in the library: a new shared component needs its own pull request first`);
+      return candidate(r, vendorNs && `${vendorNs}/${ref.name}`, key, `${key} is not in the library`);
     }
     r._vendorNs = ref.ns;
     return newVendor(r, key, `${key} is not in the library: write it with the proposal`);
@@ -356,10 +388,10 @@ export function checkParts(partsList, library) {
   const lib = indexed(library);
   const list = typeof partsList === 'string' ? parsePartsList(partsList) : partsList;
   const answer = {
-    format: 1, vendor: null, model: list.model, lines: [],
+    format: 2, vendor: null, model: list.model, lines: [],
     counts: Object.fromEntries(GROUPS.map((g) => [g, 0])),
-    newVendorComponents: [], newSharedComponents: [], newStandards: [], unknownVendors: [],
-    unread: list.unread, blocked: false,
+    newVendorComponents: [], sharedCandidates: [], newStandards: [], unknownVendors: [],
+    unread: list.unread.map((u) => ({ ...u })),
   };
   const add = (list, v) => { if (v && !list.includes(v)) list.push(v); };
   if (list.vendor) {
@@ -372,14 +404,27 @@ export function checkParts(partsList, library) {
     (l.kind === 'port' ? checkPort : checkPart)(lib, l, r, answer.vendor?.ns);
     if (r._vendorNs && !(r._vendorNs in lib.vendors)) add(answer.unknownVendors, r._vendorNs);
     add(answer.newVendorComponents, r._vendor);
-    add(answer.newSharedComponents, r._shared);
     add(answer.newStandards, r._standard);
-    for (const k of ['_vendor', '_vendorNs', '_shared', '_standard']) delete r[k];
+    if (r.group === 'shared-candidate') {
+      const c = { ref: r.ref, for: r.candidateFor, newStandard: Boolean(r._standard), lines: [r.n] };
+      const same = answer.sharedCandidates.find((x) => x.ref === c.ref && x.for === c.for);
+      if (same) same.lines.push(r.n);
+      else answer.sharedCandidates.push(c);
+    }
+    for (const k of ['_vendor', '_vendorNs', '_standard']) delete r[k];
     answer.lines.push(r);
     answer.counts[r.group] += 1;
   }
-  answer.blocked = answer.lines.some((r) => r.blocking) || answer.newStandards.length > 0;
-  return answer;
+  return frozen(answer);
+}
+
+/** Freeze every level of the answer: its marks are the check's, not the caller's. */
+function frozen(v) {
+  if (v && typeof v === 'object' && !Object.isFrozen(v)) {
+    Object.values(v).forEach(frozen);
+    Object.freeze(v);
+  }
+  return v;
 }
 
 // ---- loading ----------------------------------------------------------------

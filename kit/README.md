@@ -2208,7 +2208,8 @@ finding on no file of the set.
 public contract, held to their documented shapes across minor versions:
 `lintProposal`, `expandLayout`, `warmUp`, `renderProposal`, `proposalDist`,
 `partsCheck`, `checkParts`, `parsePartsList`, `loadPartsLibrary`, `GROUPS`,
-`SHARED_NAMESPACES`, `promptTwo`, `loadPrompts` and `componentBoxes`. Anything
+`SHARED_NAMESPACES`, `MARK_SHARED_CANDIDATE`, `MARK_NEW_STANDARD`, `promptTwo`,
+`loadPrompts` and `componentBoxes`. Anything
 else it exports is internal and may change or go in any release:
 `callTools` (how `proposal-render.js` reaches the tools) and `indexLibrary`
 (the parts check's index of a loaded library). The modules behind it
@@ -2294,23 +2295,48 @@ model: N9K-C93180YC-FX3
 - port: sfp | count: 48 | rows: 2 | form: ganged | face: front
 - port: qsfp28 | count: 6 | rows: 1 | face: front
 - part: cisco/nxa-pac-1100w | count: 2 | face: rear`, { distUrl: '/dist/' });
-// answer.lines   [{n, text, kind, group, blocking, ref, standard, count, rows, face,
-//                  form, forms, choose, candidates, more, reason}]
-// answer.counts  {'in-library', 'new-vendor-component', 'new-shared-component', 'unsure'}
-// answer.newVendorComponents, newSharedComponents, newStandards, unknownVendors, unread
-// answer.blocked true when a new shared component or a new standard stops the device
+// answer.format  2
+// answer.lines   [{n, text, kind, group, ref, marks, candidateFor, type, note, standard,
+//                  count, rows, face, form, forms, choose, candidates, more, reason}]
+// answer.counts  {'in-library', 'new-vendor-component', 'shared-candidate', 'unsure'}
+// answer.sharedCandidates  [{ref, for, newStandard, lines}]
+// answer.newVendorComponents, newStandards, unknownVendors, unread
 ```
 
 Each line lands in one group: `in-library` (its `ref` is the reference to
 write), `new-vendor-component` (written with the proposal, at `ref`),
-`new-shared-component` (blocks: it needs its own pull request first) or
-`unsure` (ask a maintainer, or choose from `candidates`, a pick list of at most
-eight). Matching is on standard (`conforms:`), namespace and name only. A port
+`shared-candidate` (written with the proposal, at `ref`, and marked for a
+maintainer) or `unsure` (ask a maintainer, or choose from `candidates`, a pick
+list of at most eight). Nothing in the answer stops a proposal.
+
+**A shared candidate** (ADR 0003) is what a line gets when it needs a shared
+part the library lacks: a part named in `std/`, `common/` or `generic/` that
+is not there, a port of a registered standard no part conforms to, or a port or
+part of a standard the registry does not hold. Its `ref` is in the vendor
+namespace of the `vendor:` line (`cisco/fan-120mm@1` for `common/fan-120mm`),
+never a shared one, and `candidateFor` names the shared part or standard it
+stands in for. It is written and checked as any vendor component is. With no
+`vendor:` line the mark stands and `ref` is `null` until there is one.
+
+| `marks` holds | when | also |
+|---|---|---|
+| `'shared candidate'` | every shared candidate | `answer.sharedCandidates` lists it once, with the lines that use it |
+| `'new standard needed'` | its standard is not in the registry | `type: 'other'`, the port type until a maintainer adds the standard; the standard is in `answer.newStandards` |
+
+The marks are set by rule in the parts check. No field of a parts list sets or
+clears one: a line may add `reason: <words>`, which comes back as its `note`
+and changes nothing else. The answer is returned frozen at every level, so a
+page cannot take a mark off the answer it holds; copy it
+(`structuredClone(answer)`) to keep working notes beside it.
+
+Format 1 of the answer had a `new-shared-component` group, `blocking` on each
+line, `newSharedComponents` and `blocked`. Format 2 has none of them.
+
+Matching is on standard (`conforms:`), namespace and name only. A port
 line that says `ganged` or `single` gets that form in `forms`, with the
 registry's `pitch` and `rowPitch`; one that says neither gets both forms and
-`choose: 'photo'`. A standard the registry does not hold is listed in
-`newStandards` and blocks; a vendor the vendors registry does not hold is
-listed in `unknownVendors` and does not. The list format and every field are
+`choose: 'photo'`. A vendor the vendors registry does not hold is listed in
+`unknownVendors`. The list format and every field are
 documented at the top of `proposal-parts.js`. `{library: {components, vendors,
 standards}}` in place of `distUrl` checks against data already loaded.
 
@@ -2353,9 +2379,11 @@ list too long even then (tested at 60 distinct lines) loses the port-block
 example, then its last PARTS entries, and the prompt names the lines it cut and
 tells the assistant to list them under `gaps:`.
 
-A part that conforms to a standard the registry lacks blocks: the parts check
-puts it in `new-shared-component` with no ref, as a port of a new standard,
-and prompt 2 marks it STOP rather than asking for its contract.
+A shared candidate is asked for as a vendor component: its PARTS entry gives
+its reference and what it stands in for, it gets a component box and a skin box
+under the vendor, and the prompt says once that a maintainer may redraw it. A
+candidate of a standard the registry lacks is also told to write no `conforms:`
+and that its port type is `other`.
 
 ### Drawing a proposal
 
@@ -2420,7 +2448,7 @@ it. Three cases come back as problems on the box, from
 | rule | severity | when | what happens |
 |---|---|---|---|
 | `bad-path` | error | the path is absolute, has `..`, `.`, an empty part, a backslash or a drive letter, leads out of the proposal, or is not where its box goes: a device or layout box at `<vendor>/<model>/<file>.yaml`, a component box at `<ns>/<name>/v<N>/contract.yaml`, a skin box at `<ns>/<name>/v<N>/skins/<skin>.svg` (each may start with `devices/` or `components/`) | not written, so not linted or drawn; the rest of the set is |
-| `shared` | error | the box's checked path is in `std/`, `common/` or `generic/`, whatever the box | not used: a shared component needs its own pull request first. A device that names it gets L5 from lint, and cannot be drawn |
+| `shared` | error | the box's checked path is in `std/`, `common/` or `generic/`, whatever the box | not used: a proposal never writes into a shared namespace. A missing shared part is brought as a shared candidate under the vendor (ADR 0003). A device that names the refused ref gets L5 from lint, and cannot be drawn |
 | `library-has` | warning | the library already has the ref | set aside, and the library's part is used (ADR 0002), so the 3D indexes never meet two parts with one ref |
 | `unsafe-svg` | error | a skin (any `.svg` of the set) holds markup outside the allowlist | removed before anything is written; one problem per element or attribute, at its line. A DOCTYPE, entity, processing instruction or a skin that does not parse refuses the whole skin, and the part is drawn skinless |
 
@@ -2446,7 +2474,8 @@ escape) or a function that takes a URL other than `url(#id)`. A host that puts
 face SVG into its own page should do the same rather than use `innerHTML`.
 
 `componentBoxes({answer, files, library})` lists the box pairs a page should
-offer: one per ref the parts answer marks `new-vendor-component`, and one per
+offer: one per ref the parts answer marks `new-vendor-component` or
+`shared-candidate`, and one per
 ref a device or layout box names that is neither shared nor in
 `library.components` (the parts check's `components` list). Each entry is
 `{ref, from: ['parts' | 'device'], contract: {box, path}, skin: {box, path}}`.
