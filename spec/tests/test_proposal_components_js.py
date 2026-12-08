@@ -133,12 +133,14 @@ def test_the_contract_is_linted_with_the_component_rules(linted, tmp_path):
     assert l97 and all((p["box"], p["path"]) == ("component", CONTRACT_PATH) for p in l97), r["problems"]
 
 
+@pytest.mark.heavy
 def test_a_new_vendor_psu_is_drawn_from_its_skin(drawn):
     rear = drawn["skin"]["faces"]["rear"]
     assert rear.count(SKIN_LATCH) >= 2, "both supplies drawn from the pasted skin"
     assert NO_SKIN not in rear
 
 
+@pytest.mark.heavy
 def test_a_new_vendor_psu_with_no_skin_is_drawn_as_its_outline_labelled_no_skin_yet(drawn):
     r = drawn["no-skin"]
     rear = r["faces"]["rear"]
@@ -164,6 +166,7 @@ def test_a_file_in_a_shared_namespace_is_refused_with_an_explanation(linted):
     assert any(p["rule"] == "L5" and p["box"] == "device" for p in r["problems"]), r["problems"]
 
 
+@pytest.mark.heavy
 def test_a_refused_file_does_not_stop_the_drawing(drawn):
     r = drawn["shared"]
     assert [(p["rule"], p["path"]) for p in r["problems"]] == [("shared", "common/fan-9/v1/contract.yaml")]
