@@ -2503,7 +2503,9 @@ await build.call('set_device', { vendor: 'acme', name: 'sw-48', manufacturer: 'A
                                  form: 'fixed', document: 'sw-48.pdf', page: 1 });
                     // {ok: true, result}  or  {ok: false, refused: 'a sentence the agent can read'}
 build.sources();    // the device, the facts, the gaps, the figure, what stops the work and what the person is told
-build.stages();     // every stage in order: [{id, title, state: 'approved' | 'open' | 'review' | 'waiting'}]
+build.stages();     // every stage in order: [{id, title, state: 'approved' | 'open' | 'review' | 'waiting' | 'left-out'}]
+build.ports();      // every port by name, with the source the audit cited it from
+build.finished();   // how the proposal is finished: {maturity, missing, unchecked, clean, faces}
 await build.submit();              // runs the stage's checks: {ok, passed, failures, review, attemptsLeft}
 build.review();                    // the open stage review, or null: {stage, passed, failures, shows, attempts}
 build.verdict({ approved: true }); // or build.verdict({ notes: 'about 2 mm too wide' })
@@ -2519,9 +2521,10 @@ its tools, its checks and what its review shows. The instructions are a heading
 of the modelling guide, and the build (`spec/tools/portrayal/proposal_stages.py`)
 writes the section under it into `dist/proposal/stages.json`. The kit
 implements each tool by name and each check, and throws on a definition that
-names a tool it does not have. Six stages are defined so far: the sources and
+names a tool it does not have. Twelve stages are defined: the sources and
 the facts, the panel, the ears and the kits, the cutouts, the silkscreen and
-the components.
+the components for the front face; the rear's figure, cutouts, silkscreen and
+components; the other four faces; and the audit.
 
 **The sources and the facts** (#1992). Nothing about the device is given when
 a build is made. The first stage's tools state it:
@@ -2626,6 +2629,58 @@ for those parts and for no other.
 opening, legend and part as `{kind, id, face, box, says}`, in drawing order.
 `box` is in the face's millimetres, for a page to lay a hit area over, and
 `says` is the name and figures the agent knows the thing by.
+
+**The rear face** (#1996) is built after the front, by the front's stages
+again. A stage says which face it builds (`face: rear` in the definition,
+`stage.face` and `review.face` in the kit), the rear's stages offer the
+front's tools with `same:`, and a tool writes the face of the stage that is
+open. Every answer says which (`face`). Nothing of the front can be changed by
+a rear stage: the front's stages are approved, and a tool is refused in the
+words of the stage of the face being built.
+
+| Stage | What it adds to the front's |
+|---|---|
+| `rear-panel` | The rear has a figure of its own: `choose_figure`, `no_figure` and every `underlay_*` tool work on the rear's underlay. `leave_face_out({face: 'rear', reason, note, wanted})` says no document shows the rear at all. |
+| `rear-cutouts`, `rear-silkscreen` | The front's tools, writing `views.rear`. A rear with no opening says so under `provenance.rear-cutouts`. |
+| `rear-components` | `set_bay({id, x, y, w, h, accepts, default?, group?, number?})`: a slot a supply or a fan tray slides into, filled from the library. Every ref in `accepts` is one the parts check answered, and `default` is one of them. `move_components` and `remove_components` take bay ids too. The front's components stage offers `set_bay` as well. |
+
+`build.sources().faces` is `{front, rear}`, each `{figure, noFigure,
+unchecked, leftOut}`; `figure`, `noFigure` and `unchecked` at the top are the
+front's, as before. The parts check is kept for each face, so a rear parts
+list does not replace the front's answer. `groups` is the device's: the rear
+adds groups of its own, `set_group` refuses to rewrite one the front made, and
+`groups` is the output of the last stage that writes it, `rear-components`.
+
+**A rear no document shows is left out.** After `leave_face_out` for the rear
+the device writes no `views.rear` and lists a gap (`what: rear-face`, with the
+reason, the note and what is wanted). The rear's other three stages are then
+passed over: `build.stages()` gives them `state: 'left-out'`, the next stage
+to open is the four other faces, and a tool of theirs is refused with that
+reason. Reopening `rear-panel` and choosing a figure takes it back.
+
+**The other four faces** (#1996) are one stage, `faces`. `state_face({face,
+empty})` states the top, bottom, left or right face: its size comes from the
+chassis, and `empty` is the sentence, 40 characters or more, that says where
+the face was looked for. `leave_face_out` leaves one out as a gap. The `faces`
+check fails for each of the four that is neither.
+
+**The audit** (#1996) closes the build.
+
+| Tool | What it does |
+|---|---|
+| `cite_ports({face, ids, document, page, where?})` | Names the source of the listed ports. A port is a part placed on a built face in a group whose role is `traffic`, `fabric`, `management` or `stack-control`; its name is the group's `term` and its number. |
+| `finish_proposal({maturity, missing?})` | Says how the proposal is finished and writes `maturity`. `modelled` is refused while a face is left out. A `draft` with no face left out has to say what is `missing`. |
+
+The `ports` check fails while a port has no source. The `proposal` check
+fails until the proposal says how it is finished, and on **every error lint
+finds, of any rule**: a clean proposal lints with no error at maturity
+`modelled`. A warning does not fail it. `build.ports()` is `[{face, id, name,
+group, ref, source}]`. `build.finished()` is `{maturity, missing, unchecked,
+clean, faces}`: `clean` is true once the audit passed at `modelled`, `missing`
+lists each face left out and what the agent said, `unchecked` each built face
+that was not checked against a drawing, and `faces` what became of each of the
+six (`built`, `stated`, `left-out` or `waiting`). The audit's review carries
+both, as `review.ports` and `review.finished`.
 
 **The host** is the page or the checkout. `createStagedBuild({host})` takes
 async functions for what the kit cannot know: `known(device)` (the library's
@@ -2809,9 +2864,10 @@ const content = await reviewContent({
   review: build.review(), files: build.files(),
   render: renderProposal,                              // (files, options) => the renderProposal result
   sources: build.sources(),                            // the facts and the figure
-  href,                                                // the figure as this page can show it, or null
+  href,                                                // the front's figure as this page can show it, or null
+  hrefs,                                               // {front, rear}: each built face's figure, where it has one
 });
-content;   // {stage, passed, failures, attempts, shows: [{id, says, ...}], later?}
+content;   // {stage, face?, passed, failures, attempts, shows: [{id, says, ...}], later?}
 ```
 
 | `shows` id | What the entry gains |
@@ -2823,13 +2879,22 @@ content;   // {stage, passed, failures, attempts, shows: [{id, says, ...}], late
 | `ears-and-kits` | `figures`: how the ears are made (built into the face, separate, behind, none, or that the device is not racked), the span, each position, each kit and the source. Read from the drawn device, so a file edited by hand shows what it says. |
 | `ears-face`, `cutouts-over-underlay` | As `panel-over-underlay`. |
 | `cutouts-count` | `figures`: the number of openings, then each one's shape, size and place by id. |
+| `legends-over-underlay`, `components-over-underlay` | As `panel-over-underlay`, with the printing drawn. |
+| `legends-list`, `components-list` | `figures`: each legend and mark; each part, each bay with the module in it, each group and each shared candidate. |
+| `faces-list` | `figures`: the top, bottom, left and right faces, each with its size and its `empty:` sentence, or why it is left out. |
+| `ports-by-name` | `ports`: `[{face, id, name, part, source}]`, `source` being "document, page N, where" or `null`. |
+| `faces-beside-sources` | `faces`: one entry for each built face that is drawn, `{face, model, figure, source?, beside?, note}`. `model` is the face alone. With `figure: 'matched'`, `source` is the figure cut to the same box, so the two pictures hold the same millimetres. `'beside'` hands the figure back as it is, and `'none'` has only the note. |
+| `device-3d` | `three`: `{device, config, dist}`, what `proposalDist` and the kit's viewer take. `missing`: the faces the proposal does not draw, and `note` saying so. |
+| `proposal-state` | `figures`: how the proposal is finished, what is missing, and each face with the "Not checked against a drawing" sentence where it has one. |
 | any other | `undrawn: true`. Say so on the page; never show an empty box. |
 
 - `reviewContent` asks `render` for the drawing with
   `{without: ['silkscreen']}`, because the panel is compared bare. In a
-  checkout that is `proposal_render.py --without silkscreen`. **`renderProposal`
-  in the browser does not read `without` yet** and draws the silkscreen; for a
-  proposal in the panel stage there is none to draw.
+  checkout that is `proposal_render.py --without silkscreen`, and in the
+  browser `renderProposal` leaves it out the same way.
+- **A review is of one face** (#1996). `review.face` is `'rear'` for a rear
+  stage, and every picture and list is then the rear's, over the rear's own
+  figure (`hrefs.rear`). The audit reads both.
 - The figure goes under the model only when the sources stage settled it for
   measuring (`sources.figure.use` is `'measure'`). A figure that may only be
   counted on comes back `'beside'`, and with no figure `figure` is `'none'`;
