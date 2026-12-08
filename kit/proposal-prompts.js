@@ -11,19 +11,21 @@
 // same text as `one` in `proposal/prompts.json`. It asks the assistant for a
 // parts list in the format `partsCheck` reads.
 //
-// PROMPT 2 is assembled here from the parts answer (`partsCheck`, format 1) and
+// PROMPT 2 is assembled here from the parts answer (`partsCheck`, format 2) and
 // the rules in `prompts.json` (`two`), which the build also takes from the
 // modelling guide. It carries every reference of the answer and no other: each
 // line's ref, both forms of a port line that did not say ganged or single, a
-// pick list, and each new vendor component at major 1. A new shared component
-// is named only to be left out. Then the device-writing rules, the port-block
+// pick list, and each new vendor component and shared candidate at major 1. A
+// shared candidate (ADR 0003) is written as a vendor component, with the shared
+// part or standard it stands in for named beside it; nothing is left out
+// because the library lacks it. Then the device-writing rules, the port-block
 // rule (a run of `blockMin` or more identical ports goes in a layout.yaml), the
 // six-face rule and the reply rule: each file its own code block, after a
 // heading line `### <box> box: <path>`, box one of lintProposal's boxes
 // (device, layout, component, skin) and path where lintProposal reads it.
 //
 // promptTwo is synchronous and plain JavaScript. It throws TypeError on an
-// answer that is not format 1 or prompts with no `two`.
+// answer that is not format 2 or prompts with no `two`.
 
 import { asFolder, besidePage, once, readJson } from './proposal-load.js';
 
@@ -44,8 +46,9 @@ function plural(n, word) {
 
 // UNDER 8,000 CHARACTERS (#1946), however long the parts list (#1975 review):
 // lines that say the same thing are one PARTS entry ("lines 4, 9 (...)"), a
-// STOP line does not repeat what the STOP note says, and past `HEADINGS_MAX`
-// new vendor components their box headings are given once as a pattern.
+// shared candidate's line does not repeat what the note above PARTS says, and
+// past `HEADINGS_MAX` components to write their box headings are given once as
+// a pattern.
 export const PROMPT_MAX = 8000;
 const HEADINGS_MAX = 4;
 
@@ -75,8 +78,11 @@ function pitchOf(f) {
 /** What PARTS says about a line, less its line number. */
 function partLine(l) {
   const head = `${what(l)}: `;
-  if (l.group === 'new-shared-component') {
-    return `${head}STOP. ${l.reason}.`;
+  if (l.group === 'shared-candidate') {
+    if (!l.ref) return `${head}unsure: ${l.reason}. Leave it out and list it under \`gaps:\`.`;
+    const other = l.type === 'other'
+      ? ` Its standard is not in the registry (new standard needed): write no \`conforms:\`, and its port type is \`other\`.` : '';
+    return `${head}shared candidate ${l.ref}, in place of ${l.candidateFor}; write its contract.${other}`;
   }
   if (l.group === 'new-vendor-component') {
     return `${head}new vendor component ${l.ref}; write its contract.`;
@@ -99,8 +105,8 @@ function partLine(l) {
 }
 
 function checkAnswer(answer) {
-  if (!answer || answer.format !== 1 || !Array.isArray(answer.lines)) {
-    throw new TypeError('promptTwo: answer must be a parts answer (format 1) from partsCheck');
+  if (!answer || answer.format !== 2 || !Array.isArray(answer.lines)) {
+    throw new TypeError('promptTwo: answer must be a parts answer (format 2) from partsCheck');
   }
 }
 
@@ -118,9 +124,9 @@ export function promptTwo(answer, prompts) {
   const model = slugOf(answer.model) || null;
   const device = [answer.vendor?.name, answer.model].filter(Boolean).join(' ') || 'the device';
   const blockMin = two.blockMin ?? 8;
-  const runs = answer.lines.filter((l) => l.kind === 'port' && (l.count ?? 0) >= blockMin && l.group !== 'new-shared-component');
+  const runs = answer.lines.filter((l) => l.kind === 'port' && (l.count ?? 0) >= blockMin);
   const deviceBox = runs.length ? 'layout' : 'device';
-  const stops = answer.lines.filter((l) => l.group === 'new-shared-component');
+  const candidates = (answer.sharedCandidates || []).filter((c) => c.ref);
 
   const out = [];
   out.push(`Now write the files for ${device}. A web page checked your parts list against the Portrayal library; `
@@ -128,9 +134,10 @@ export function promptTwo(answer, prompts) {
   if (answer.unknownVendors?.length) {
     out.push(`The vendor (${answer.unknownVendors.join(', ')}) is not in the library yet. Write the files anyway; a maintainer adds the vendor.`);
   }
-  if (answer.blocked || stops.length) {
-    out.push('Some parts cannot come with this proposal (marked STOP): each needs its own pull request first. '
-      + 'Write everything else, leave those parts out, and list each under `gaps:`.');
+  if (candidates.length) {
+    out.push('The library lacks some shared parts this device needs (marked shared candidate). '
+      + 'Write each as a component in the vendor namespace, at the reference given, never in std, common or generic. '
+      + 'A maintainer may redraw it as a shared component after the proposal is submitted.');
   }
   // one entry per distinct statement, at its first line, naming every line
   const said = new Map();
@@ -142,10 +149,11 @@ export function promptTwo(answer, prompts) {
   const entries = [...said].map(([t, ns]) => ({ ns, text: `- ${ns.length > 1 ? 'lines' : 'line'} ${ns.join(', ')} ${t}` }));
   const at = out.length + 2;     // where PARTS entries start, after '' and the heading
   out.push('', 'PARTS', ...entries.map((e) => e.text));
-  const vendorParts = answer.newVendorComponents || [];
+  const vendorParts = [...new Set([...(answer.newVendorComponents || []),
+    ...candidates.map((c) => c.ref.split('@')[0])])];
   if (vendorParts.length) {
     out.push('', 'NEW VENDOR COMPONENTS',
-      `Write each new vendor component above as a contract (format, kind, name, version, class, size, provenance), version 1.0.0, in its own component box. `
+      `Write each new vendor component ${candidates.length ? 'and shared candidate ' : ''}above as a contract (format, kind, name, version, class, size, provenance), version 1.0.0, in its own component box. `
       + 'A skin (an SVG in millimetres, viewBox the contract\'s size) is optional; without one the page draws its outline.');
   }
 

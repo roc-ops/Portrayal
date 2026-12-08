@@ -158,7 +158,7 @@ def test_a_file_in_a_shared_namespace_is_refused_with_an_explanation(linted):
         ("skin", "components/common/psu-650w/v1/skins/default.svg")]
     for p in refused:
         assert p["severity"] == "error"
-        assert "common/" in p["message"] and "pull request" in p["message"]
+        assert "common/" in p["message"] and "shared candidate" in p["message"]
         assert p["meaning"] and p["hint"]
     # refused, so not in the overlay: the device's ref to it does not resolve
     assert any(p["rule"] == "L5" and p["box"] == "device" for p in r["problems"]), r["problems"]
@@ -210,10 +210,9 @@ LIBRARY = {"components": [{"ns": "std", "name": "sfp", "major": "v1"},
 
 
 def test_the_box_pairs_are_one_per_new_vendor_component_and_none_for_the_library():
-    answer = {"format": 1, "lines": [
+    answer = {"format": 2, "lines": [
         {"group": "new-vendor-component", "ref": "example/psu-650w@1"},
-        {"group": "in-library", "ref": "cisco/nxa-pac-1100w@1"},
-        {"group": "new-shared-component", "ref": None}]}
+        {"group": "in-library", "ref": "cisco/nxa-pac-1100w@1"}]}
     device = ("views:\n  rear:\n    components:\n      bays:\n"
               "        - {id: psu-1, accepts: [example/psu-650w@1, cisco/nxa-pac-1100w@1], default: example/psu-650w@1}\n"
               "        - {id: fan-1, default: example/fan-x@2}\n"
@@ -233,9 +232,22 @@ def test_the_box_pairs_are_one_per_new_vendor_component_and_none_for_the_library
 
 
 def test_the_box_pairs_from_the_parts_answer_alone():
-    answer = {"format": 1, "lines": [{"group": "new-vendor-component", "ref": "acme/psu-9@1"}]}
+    answer = {"format": 2, "lines": [{"group": "new-vendor-component", "ref": "acme/psu-9@1"}]}
     r = helper({"answer": answer})
     assert [x["ref"] for x in r] == ["acme/psu-9@1"]
+
+
+def test_a_shared_candidate_gets_a_box_pair_in_the_vendor_namespace_only():
+    """ADR 0003: the candidate is a vendor component, so it has boxes; the
+    shared part it stands in for never does, whatever an answer says."""
+    answer = {"format": 2, "lines": [
+        {"group": "shared-candidate", "ref": "acme/fan-120mm@1", "candidateFor": "common/fan-120mm"},
+        {"group": "shared-candidate", "ref": None, "candidateFor": "osfp-xd"},
+        {"group": "shared-candidate", "ref": "common/fan-120mm@1", "candidateFor": "common/fan-120mm"}]}
+    r = helper({"answer": answer})
+    assert r == [{"ref": "acme/fan-120mm@1", "from": ["parts"],
+                  "contract": {"box": "component", "path": "acme/fan-120mm/v1/contract.yaml"},
+                  "skin": {"box": "skin", "path": "acme/fan-120mm/v1/skins/default.svg"}}]
 
 
 # ---- the presenter's fallback: the same call, pointed at a local server ------
