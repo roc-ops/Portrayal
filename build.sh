@@ -206,6 +206,10 @@ for pid in "${pids[@]}"; do wait "$pid"; done
 # proposal/prompt-1.txt and proposal/prompts.json, from the library and the
 # modelling guide, never kept by hand.
 python3 spec/tools/portrayal/proposal_prompts.py --dist "$OUT"
+# THE BUILD STAGES OF ADD A DEVICE (#1986): proposal/stages.json, from
+# spec/schemas/build-stages.yaml and the modelling guide's stage sections, for
+# the kit's staged build. The checkout command reads the same two files.
+python3 spec/tools/portrayal/proposal_stages.py --out "$OUT"
 # THE RACK CATALOGUE reads devices.json and the compiled faces, so it runs
 # after both exist: rack.json, which the kit's rack/catalog.js loads.
 python3 spec/tools/portrayal/rack_index.py --dist "$OUT"

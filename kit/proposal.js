@@ -193,3 +193,7 @@ export { promptTwo, loadPrompts } from './proposal-prompts.js';
 // The box pairs a proposal's new vendor components need (#1953); see
 // proposal-components.js.
 export { componentBoxes } from './proposal-components.js';
+
+// THE STAGED BUILD (#1986, spec #1984): a proposal built one build stage at a
+// time, with a stage review after each; see proposal-stages.js.
+export { createStagedBuild, replayRecord, loadStages } from './proposal-stages.js';
