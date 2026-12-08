@@ -141,6 +141,7 @@ export function reviewPage(content, { stage, device }) {
     const parts = [];
     if (s.undrawn) parts.push('<p class="note">This page does not draw this yet.</p>');
     for (const stop of s.stops ?? []) parts.push(`<p class="failed">${esc(stop)}</p>`);
+    for (const notice of s.notices ?? []) parts.push(`<p class="note" data-notice>${esc(notice)} Approving this stage is your choice to carry on.</p>`);
     if (s.note) parts.push(`<p class="note">${esc(s.note)}</p>`);
     if (s.picture) {
       parts.push(`<div class="picture">${s.picture}</div>`);

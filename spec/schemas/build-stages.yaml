@@ -28,8 +28,10 @@
 #                            warning, fails the check
 #                   facts:   names of facts; each must be stated with its
 #                            document and page, or listed as a gap
-#                   device:  `new` fails a device the library already holds,
-#                            `fixed` fails a modular chassis
+#                   device:  the device is named; `fixed` fails a modular
+#                            chassis. A device the library already holds does
+#                            not fail: the person is told, and the stage review
+#                            is where they choose to carry on (ADR 0002)
 #                   figure:  the outcomes the stage accepts for the face-on
 #                            figure: `aligned` (scaled, proved, face-on by the
 #                            orthographic check, and placed), `counted` (angled,
@@ -101,8 +103,8 @@ stages:
         description: >-
           Name the device: who makes it, its model, and the folder it takes in
           the library. Say whether it is a fixed device or a modular chassis.
-          The answer says when the library already holds it. Call it again to
-          correct it.
+          The answer says when the library already holds it, which the
+          person is told and may carry on past. Call it again to correct it.
         inputSchema:
           type: object
           additionalProperties: false
@@ -264,9 +266,9 @@ stages:
       - id: facts-stated
         says: Each fact is stated with its document and page, or is listed as a gap.
         facts: [part-numbers, width, height, depth, rack-units, power, airflow]
-      - id: new-fixed-device
-        says: The device is named, the library does not hold it already, and it is not a modular chassis.
-        device: [new, fixed]
+      - id: fixed-device
+        says: The device is named and it is not a modular chassis.
+        device: [fixed]
       - id: figure-settled
         says: The face-on figure is aligned to millimetres, or marked for counting only, or there is none.
         figure: [aligned, counted, none]

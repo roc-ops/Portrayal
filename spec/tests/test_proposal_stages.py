@@ -59,7 +59,7 @@ def test_the_sources_stage_is_the_guides_section_on_sources_and_owns_the_facts_a
     # a fact is never stated without the document and the page it was read on
     for name in ("set_device", "set_fact", "choose_figure"):
         assert {"document", "page"} <= set(tools[name]["required"]), name
-    assert [c["id"] for c in sources["checks"]] == ["facts-stated", "new-fixed-device", "figure-settled"]
+    assert [c["id"] for c in sources["checks"]] == ["facts-stated", "fixed-device", "figure-settled"]
     assert [s["id"] for s in sources["review"]["shows"]] == ["facts-table", "figure-alignment"]
 
 
@@ -249,20 +249,24 @@ def test_a_fact_carries_its_document_and_page_and_what_was_not_found_is_a_gap_ne
 
 
 @needs_node
-def test_a_device_the_library_already_holds_stops_the_work_before_anything_is_drawn():
-    named, asked, held, *_, submitted = run([
+def test_a_device_the_library_already_holds_is_told_to_the_person_who_may_carry_on():
+    # ADR 0002: the library wins over a proposal, so the person is told and chooses
+    named, asked, held, *_, submitted, approved, stage = run([
         call("set_device", **SET_DEVICE), {"do": "asked"}, {"do": "sources"},
-        *(fact(name) for name in FACTS), call("no_figure", reason="none"), {"do": "submit"}],
+        *(fact(name) for name in FACTS), call("no_figure", reason="none"), {"do": "submit"},
+        {"do": "verdict", "approved": True}, {"do": "stage"}],
         host={"known": {"ref": "example/sw-48"}})
     assert asked == [["known", DEVICE]]
     assert named["result"]["inLibrary"] == {"ref": "example/sw-48"}
-    told = "Example SW-48 is already in the library, as example/sw-48. Add a device builds a device the library does not hold."
-    assert named["result"]["say"] == told + " Tell the person now, before anything is drawn, and do not go on."
-    # the page reads the same sentence, to tell the person itself
-    assert held["stops"] == [{"id": "in-library", "says": told}]
-    assert submitted["passed"] is False and submitted["review"] is None
-    assert [(f["check"], f["message"]) for f in submitted["failures"]] == [
-        ("new-fixed-device", told + " Tell the person, and do not go on.")]
+    told = ("Example SW-48 is already in the library, as example/sw-48. The work can carry on, and the library's "
+            "device is then used in place of this one.")
+    assert named["result"]["say"] == told + " Tell the person now, before anything is drawn. They choose at this stage's review."
+    # the page reads the same sentence, to tell the person itself; it is not a stop
+    assert held["notices"] == [{"id": "in-library", "says": told}] and held["stops"] == []
+    # the review opens with the notice in it, and an approval is the person's choice to carry on
+    assert submitted["passed"] is True and submitted["failures"] == []
+    assert submitted["review"]["notices"] == [{"id": "in-library", "says": told}]
+    assert approved["approved"] is True and stage["id"] == "panel"
 
 
 @needs_node
@@ -273,9 +277,9 @@ def test_a_modular_chassis_stops_the_work_and_a_fixed_device_does_not():
         call("set_device", **SET_DEVICE), {"do": "sources"}, {"do": "submit"}],
         host={"known": None})
     told = "Example SW-48 is a modular chassis. Add a device builds fixed devices only for now."
-    assert held["stops"] == [{"id": "modular", "says": told}]
-    assert modular["result"]["say"].startswith(told)
-    assert [f["check"] for f in stopped["failures"]] == ["new-fixed-device"]
+    assert held["stops"] == [{"id": "modular", "says": told}] and held["notices"] == []
+    assert modular["result"]["say"] == told + " Tell the person now, before anything is drawn, and do not go on."
+    assert [f["check"] for f in stopped["failures"]] == ["fixed-device"]
     assert "say" not in fixed["result"] and clear["stops"] == []
     assert passed["passed"] is True and passed["review"]["stage"] == "sources"
 
@@ -284,7 +288,7 @@ def test_a_modular_chassis_stops_the_work_and_a_fixed_device_does_not():
 def test_a_stage_is_not_submitted_before_the_device_is_named():
     (failed,) = run([{"do": "submit"}])
     by_check = {f["check"]: f["message"] for f in failed["failures"]}
-    assert by_check["new-fixed-device"] == "The device is not named yet: call set_device."
+    assert by_check["fixed-device"] == "The device is not named yet: call set_device."
     assert by_check["figure-settled"] == ("No figure is chosen for the front face. Choose one with choose_figure, "
                                           "or say there is none with no_figure.")
 

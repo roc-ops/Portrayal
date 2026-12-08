@@ -103,6 +103,7 @@ function factsTable({ sources }) {
     ],
     gaps: sources.gaps.map(g => ({ name: factName(g.fact), note: g.note })),
     stops: sources.stops.map(s => s.says),
+    notices: (sources.notices ?? []).map(s => s.says),
   };
 }
 

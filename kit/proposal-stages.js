@@ -50,13 +50,18 @@
 //                     renderProposal: [{box, path, text}]
 //   build.sources()   what the sources stage holds (#1992):
 //                     {device, inLibrary, facts, gaps, figure, noFigure,
-//                     unchecked, stops}. `device` is null until set_device
+//                     unchecked, stops, notices}. `device` is null until set_device
 //                     names it. `figure` is the source underlay: where it came
 //                     from, its size, `use` ('measure' | 'count' | 'unsettled'),
 //                     `status` and `state`. `unchecked` is the sentence that
 //                     marks the front face "Not checked against a drawing", or
 //                     null. `stops` is what ends the work before anything is
-//                     drawn, each {id, says}, for a page to tell the person.
+//                     drawn (a modular chassis), each {id, says}, for a page to
+//                     tell the person. `notices` is what the person is told
+//                     and may carry on past: the library already holds the
+//                     device, so the library's is used in place of theirs
+//                     (ADR 0002). The stage's review carries the notices, and
+//                     approving it is the person's choice to carry on.
 //   build.record()    the action record: {format: 2, device, actions}, plain
 //                     JSON. `device` is what set_device last named, or null.
 //                     Each action is {stage, type: 'call', tool, args, ok,
@@ -99,7 +104,7 @@
 // refuses a definition that names a tool it does not have.
 //
 // A CHECK IS OF ONE KIND. `facts`, `device` and `figure` ask what the sources
-// stage holds: each named fact stated or a gap, a device that is new and
+// stage holds: each named fact stated or a gap, a device that is named and
 // fixed, a figure that is aligned, marked for counting, or absent.
 // THE REST ARE THE LIBRARY'S OWN LINT (ADR 0001). A `lint` check lists rule
 // codes; a finding of one of them, error or warning, fails it. `lint` is
@@ -201,8 +206,10 @@ const TOOLS = {
       Object.assign(draft, { device, form: a.form, inLibrary: known,
         deviceSource: { document: a.document, page: a.page, ...(a.where ? { where: a.where } : {}) } });
       const stops = stopsOf(draft);
-      return { device: { ...device }, form: a.form, inLibrary: copy(known),
-        ...(stops.length ? { say: `${stops.map(s => s.says).join(' ')} Tell the person now, before anything is drawn, and do not go on.` } : {}) };
+      const notices = noticesOf(draft);
+      const say = stops.length ? `${stops.map(s => s.says).join(' ')} Tell the person now, before anything is drawn, and do not go on.`
+        : notices.length ? `${notices.map(s => s.says).join(' ')} Tell the person now, before anything is drawn. They choose at this stage's review.` : null;
+      return { device: { ...device }, form: a.form, inLibrary: copy(known), ...(say ? { say } : {}) };
     },
   },
   set_fact: {
@@ -261,14 +268,21 @@ const TOOLS = {
   },
 };
 
-// What stops the work before anything is drawn (spec #1984, stories 13 and 14).
+// What stops the work before anything is drawn (spec #1984, story 14).
 function stopsOf(draft) {
-  const out = [];
-  if (!draft.device) return out;
-  const ref = `${draft.device.vendor}/${draft.device.name}`;
-  if (draft.inLibrary) out.push({ id: 'in-library', says: `${draft.device.manufacturer} ${draft.device.model} is already in the library, as ${draft.inLibrary.ref ?? ref}. Add a device builds a device the library does not hold.` });
-  if (draft.form === 'modular') out.push({ id: 'modular', says: `${draft.device.manufacturer} ${draft.device.model} is a modular chassis. Add a device builds fixed devices only for now.` });
-  return out;
+  if (draft.device && draft.form === 'modular') {
+    return [{ id: 'modular', says: `${draft.device.manufacturer} ${draft.device.model} is a modular chassis. Add a device builds fixed devices only for now.` }];
+  }
+  return [];
+}
+
+// What the person is told before anything is drawn, and may carry on past
+// (story 13). The library wins over a proposal with the same ref (ADR 0002),
+// so a device it already holds is the person's choice, made at the stage review.
+function noticesOf(draft) {
+  if (!draft.device || !draft.inLibrary) return [];
+  const ref = draft.inLibrary.ref ?? `${draft.device.vendor}/${draft.device.name}`;
+  return [{ id: 'in-library', says: `${draft.device.manufacturer} ${draft.device.model} is already in the library, as ${ref}. The work can carry on, and the library's device is then used in place of this one.` }];
 }
 
 // Why the front face is not checked against a drawing, or null when it is
@@ -408,6 +422,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       noFigure: draft.noFigure,
       unchecked: uncheckedOf(draft),
       stops: stopsOf(draft),
+      notices: noticesOf(draft),
     };
   }
 
@@ -472,7 +487,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     }
     if (c.device) {
       if (!draft.device) return [failure(c, 'The device is not named yet: call set_device.')];
-      const wanted = { 'in-library': 'new', modular: 'fixed' };
+      const wanted = { modular: 'fixed' };
       return stopsOf(draft).filter(s => c.device.includes(wanted[s.id])).map(s => failure(c,
         `${s.says} Tell the person, and do not go on.`));
     }
@@ -509,6 +524,9 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     if (passed || attempts >= limit) {
       review = { stage: stage.id, passed, failures: copy(failures), shows: copy(stage.review.shows), attempts };
       if (passed && output !== undefined) review.output = copy(output);
+      // what the person chooses by approving: told in the review of the stage that names the device
+      const notices = stage.tools.some(t => t.name === 'set_device') ? noticesOf(draft) : [];
+      if (notices.length) review.notices = notices;
     }
     actions.push({ stage: stage.id, type: 'submit', passed, failures: copy(failures), review: !!review });
     if (review?.output !== undefined) actions.at(-1).output = copy(review.output);
