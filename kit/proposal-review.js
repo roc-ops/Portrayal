@@ -11,7 +11,8 @@
 //                                    {stage, passed, failures, attempts, shows}
 //                                    and `later` for a stage that was reopened:
 //                                    [{stage, passed, failures}], the stages
-//                                    after it, checked again
+//                                    after it, checked again, and `notices`
+//                                    and `candidates` where the review has them
 //   stagePicture({face, underlay})   the model over the source underlay: one
 //                                    <svg>, as text, in the model's millimetres
 //
@@ -149,8 +150,9 @@ function figureAlignment({ sources, href }) {
 }
 
 // The device as the renderer read it: a file edited by hand shows what it says.
+// It is read from a drawing this review already made, whichever that is.
 const deviceOf = async ctx => {
-  const r = await ctx.drawn({ without: ['silkscreen'] });
+  const r = await (ctx.any() ?? ctx.drawn({ without: ['silkscreen'] }));
   return JSON.parse(r.dist[`${r.device}.source.json`]);
 };
 
@@ -196,7 +198,44 @@ async function cutoutsCount(ctx) {
   ] };
 }
 
+// ---- the silkscreen and the components ---------------------------------------------
+const listed = v => (Array.isArray(v) ? v : [v]).map(o => (o === 'chassis' ? 'the whole unit' : o)).join(' and ');
+const at = p => `at ${p.at[0]}, ${p.at[1]} mm`;
+const turned = p => (p.rotate ? `turned ${p.rotate} degrees` : null);
+
+async function legendsList(ctx) {
+  const marks = (await deviceOf(ctx)).views?.front?.silkscreen ?? [];
+  if (!marks.length) return { figures: [{ name: 'Legends and marks', value: 'none: nothing is printed on the face' }] };
+  return { figures: [
+    { name: 'Legends and marks', value: String(marks.length) },
+    ...marks.map(m => ({ name: m.id ?? m.text ?? 'mark', value: [
+      m.text !== undefined ? JSON.stringify(String(m.text)) : 'a line or symbol',
+      m['font-size'] !== undefined ? `${m['font-size']} mm type` : null, turned(m), at(m),
+      m.for !== undefined ? `for ${listed(m.for)}` : 'for nothing it names',
+    ].filter(Boolean).join(', ') })),
+  ] };
+}
+
+async function componentsList(ctx) {
+  const device = await deviceOf(ctx);
+  const groups = device.groups ?? {};
+  const parts = device.views?.front?.components?.placements ?? [];
+  const numbered = p => (p.group ? `${groups[p.group]?.term ?? 'number'} ${p['rel-pos'] ?? '(no number)'} of ${p.group}` : 'in no group');
+  return { figures: [
+    { name: 'Parts', value: parts.length ? String(parts.length) : 'none: nothing is placed on the face' },
+    ...Object.entries(groups).map(([id, g]) => ({ name: `Group ${id}`, value: `${g.term}, ${g.role}, numbered from ${g['index-origin'] ?? 1}` })),
+    ...parts.map(p => ({ name: p.id, value: [p.ref, numbered(p), turned(p), p.at ? at(p) : null].filter(Boolean).join(', ') })),
+    // a shared candidate is listed with its marks: they are the parts check's, and travel with it
+    ...(ctx.review.candidates ?? []).map(c => ({ name: 'Shared candidate',
+      value: `${c.ref}, in place of ${c.for}: ${c.marks.join(', ')}${c.built ? '' : '; its contract and skin are not handed in yet'}` })),
+  ] };
+}
+
 const SHOWS = {
+  'legends-over-underlay': ctx => over('front', ctx, {}),
+  'legends-list': legendsList,
+  'components-over-underlay': ctx => over('front', ctx, {}),
+  'components-list': componentsList,
   'cutouts-over-underlay': ctx => over('front', ctx, { without: ['silkscreen'] }),
   'cutouts-count': cutoutsCount,
   'ears-and-kits': earsAndKits,
@@ -236,7 +275,7 @@ export async function reviewContent({ review, files, render, sources = null, hre
     return made.get(key);
   };
   if (!underlay && sources?.figure) underlay = { href, status: sources.figure.status };
-  const ctx = { drawn, underlay, sources, href, unchecked: sources?.unchecked ?? null };
+  const ctx = { drawn, any: () => made.values().next().value ?? null, review, underlay, sources, href, unchecked: sources?.unchecked ?? null };
   const shows = [];
   for (const s of review.shows) {
     const draw = Object.hasOwn(SHOWS, s.id) ? SHOWS[s.id] : null;
@@ -244,5 +283,8 @@ export async function reviewContent({ review, files, render, sources = null, hre
   }
   return { stage: review.stage, passed: review.passed, failures: review.failures, attempts: review.attempts, shows,
     // a reopened stage: what the approved stages after it answered when checked again
-    ...(review.later ? { later: review.later } : {}) };
+    ...(review.later ? { later: review.later } : {}),
+    // what the person is told at this review, and the shared candidates the proposal brings
+    ...(review.notices ? { notices: review.notices } : {}),
+    ...(review.candidates ? { candidates: review.candidates } : {}) };
 }

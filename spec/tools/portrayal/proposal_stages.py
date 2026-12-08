@@ -21,6 +21,9 @@ Usage: proposal_stages.py --out library/dist     write proposal/stages.json
        proposal_stages.py --json                 print the document
        proposal_stages.py --outputs              each stage's output in the file set
                                                  read as JSON on stdin
+       proposal_stages.py --component std/sfp@1 [--library library]
+                                                 the size of a library part, and the
+                                                 opening it composes, as JSON
        proposal_stages.py --check pins.json [--library library]
                                                  whether an approved stage's output
                                                  changed, from the pins `stage.mjs pins`
@@ -42,7 +45,9 @@ GUIDE = REPO / "docs" / "modelling-a-device.md"
 PARTS = ("title", "produces", "output", "instructions", "tools", "checks", "review")
 
 
-KINDS = ("lint", "facts", "device", "figure", "ears")
+KINDS = ("lint", "facts", "device", "figure", "ears", "cutouts", "legends", "parts")
+# what a lint check may be excused by: a mark the parts check gave the part the finding is on
+UNLESS = ("new-standard-needed",)
 
 
 def _stage(raw, guide, defined):
@@ -78,6 +83,8 @@ def _stage(raw, guide, defined):
             raise ValueError(f"build stage {sid}: a check needs id, says and one of {', '.join(KINDS)}, got {c.get('id')!r}")
         if "severity" in c and not (kinds == ["lint"] and c["severity"] == "error"):
             raise ValueError(f"build stage {sid}: check {c['id']}: `severity: error` goes on a lint check, and is the only severity")
+        if "unless" in c and not (kinds == ["lint"] and c["unless"] in UNLESS):
+            raise ValueError(f"build stage {sid}: check {c['id']}: `unless` goes on a lint check, and is one of {', '.join(UNLESS)}")
     shows = raw["review"].get("shows") if isinstance(raw["review"], dict) else None
     if not shows or any(not (s.get("id") and s.get("says")) for s in shows):
         raise ValueError(f"build stage {sid}: review needs `shows`, each with id and says")
@@ -176,6 +183,37 @@ def check(pins, library):
     return {"ok": True, "passed": not failures, "failures": failures, "approved": list(pins["approved"])}
 
 
+def component(ref, library):
+    """What a library part is, for a tool that centres it in an opening:
+    `{ref, class, conforms, size: {w, h}, opening?}`, or None when `library`
+    holds no such part. `opening` is `{at: [x, y], size: [w, h]}` in the part's
+    own frame for a part that composes its opening (a cage under a lamp band):
+    the library's lint centres THAT on the hole (L39), so the tool does too."""
+    from portrayal import lint
+
+    roots = [Path(library)]
+    at = lint.resolve_component(ref, roots)
+    if at is None:
+        return None
+    try:
+        doc = yaml.safe_load(Path(at).read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    size = doc.get("size") or {}
+    if size.get("w") is None or size.get("h") is None:
+        return None
+    out = {"ref": ref, "class": doc.get("class"), "conforms": doc.get("conforms"),
+           "size": {"w": size["w"], "h": size["h"]}}
+    # lint reads the registry of standards when it runs as a command; here it is read the same way
+    if not lint.STANDARDS:
+        lint.STANDARDS.update(yaml.safe_load((REPO / "spec" / "schemas" / "standards.yaml").read_text())["standards"])
+    ap = lint._composed_aperture(ref, roots)
+    if ap:
+        (aw, ah), (ax, ay) = ap
+        out["opening"] = {"at": [ax, ay], "size": [aw, ah]}
+    return out
+
+
 def read(source=SOURCE, guide=GUIDE):
     return stages(Path(source).read_text(), Path(guide).read_text())
 
@@ -199,7 +237,12 @@ def main():
     ap.add_argument("--check", metavar="PINS",
                     help="compare the device under --library with the pins `stage.mjs pins` wrote; exit 1 on a change")
     ap.add_argument("--library", default=str(REPO / "library"), help="with --check: the folder the device is under")
+    ap.add_argument("--component", metavar="REF",
+                    help="print what the library part is (its size, and the opening it composes), or null")
     a = ap.parse_args()
+    if a.component:
+        json.dump(component(a.component, a.library), sys.stdout)
+        return
     if a.check:
         out = check(json.loads(Path(a.check).read_text()), a.library)
         json.dump(out, sys.stdout, indent=1)

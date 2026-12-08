@@ -85,8 +85,10 @@ def results():
                 "no-such": (device(TWO_CONFIGS), {"config": "no-such"}),
                 "draft": (device(front_and_rear_only()), {}),
                 "layout": ([{"box": "layout", "path": LAYOUT_PATH, "text": LAYOUT_TEXT}], {}),
-                "broken-yaml": (device(BROKEN), {})},
-               errors=("no-such", "broken-yaml"))
+                "broken-yaml": (device(BROKEN), {}),
+                "bare": (device(), {"without": ["silkscreen"]}),
+                "no-such-layer": (device(), {"without": ["paint"]})},
+               errors=("no-such", "broken-yaml", "no-such-layer"))
 
 
 @pytest.mark.heavy
@@ -96,6 +98,19 @@ def test_every_face_of_the_configuration_is_drawn_and_banded(results):
     for face, svg in r["faces"].items():
         assert svg.lstrip().startswith(("<?xml", "<svg")), face
         assert BAND in svg, face
+
+
+@pytest.mark.heavy
+def test_silkscreen_is_left_out_when_asked_and_a_layer_there_is_not_is_an_error(results):
+    # a stage review compares the bare panel with the figure (#1993, #1995)
+    printed = 'data-class="silkscreen"'
+    assert printed in results["default"]["faces"]["front"]
+    bare = results["bare"]
+    assert printed not in bare["faces"]["front"] and BAND in bare["faces"]["front"]
+    # the viewer's files are drawn the same way, and nothing else of the answer moves
+    assert not [rel for rel, text in bare["dist"].items() if rel.endswith(".svg") and printed in text]
+    assert bare["configs"] == results["default"]["configs"] and bare["missing"] == results["default"]["missing"]
+    assert "no layer 'paint' to leave out; the layers are silkscreen" in results["no-such-layer"]["error"]
 
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -212,8 +227,9 @@ def test_the_viewer_reads_the_proposal_build_over_the_library(tmp_path):
 def test_the_same_call_against_a_local_server_draws_the_same_faces(results, server):
     via = run({"two": (device(TWO_CONFIGS), {}),
                "one-psu": (device(TWO_CONFIGS), {"config": "one-psu"}),
-               "draft": (device(front_and_rear_only()), {})}, tools={"server": server})
-    for name in ("two", "one-psu", "draft"):
+               "draft": (device(front_and_rear_only()), {}),
+               "bare": (device(), {"without": ["silkscreen"]})}, tools={"server": server})
+    for name in ("two", "one-psu", "draft", "bare"):
         assert via[name]["faces"] == results[name]["faces"], name
         for key in ("device", "config", "configs", "missing"):
             assert via[name][key] == results[name][key], (name, key)

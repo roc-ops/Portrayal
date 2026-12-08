@@ -63,7 +63,10 @@
 // device.yaml under library/devices), and the size of the figure in pixels,
 // read from the PNG or JPEG named with `--figure` on the `choose_figure` call.
 // The documents themselves are not held here: the skill reads them with its
-// own tools, and the reading tools of the sources stage say so.
+// own tools, and the reading tools of the sources stage say so. For the
+// components stage it answers the parts check (the kit's own, over the index
+// in library/dist, so that stage needs a build) and the size of a library
+// part with the opening it composes (`proposal_stages.py --component`).
 //
 // THE SOURCE UNDERLAY is part of the build: `choose_figure` starts it and the
 // `underlay_*` tools of the sources stage scale, prove, check and place it, so
@@ -76,6 +79,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStagedBuild, replayRecord } from '../../kit/proposal-stages.js';
 import { reviewContent } from '../../kit/proposal-review.js';
+import { checkParts } from '../../kit/proposal-parts.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -140,6 +144,17 @@ export function checkoutHost({ figure } = {}) {
   const host = {
     known: async ({ vendor, name }) => (existsSync(join(ROOT, 'library', 'devices', vendor, name, 'device.yaml'))
       ? { ref: `${vendor}/${name}` } : null),
+    // a library part's size and the opening it composes, read from its contract
+    component: async ({ ref }) => python(['-m', 'portrayal.proposal_stages', '--component', ref]),
+    // the kit's parts check, over the index this checkout's build published
+    parts: async ({ list }) => {
+      const dist = join(ROOT, 'library', 'dist');
+      const read = name => {
+        if (!existsSync(join(dist, name))) throw new Error('the parts check reads the library\'s published index, and this checkout has no build. Run ./build.sh, then call it again');
+        return JSON.parse(readFileSync(join(dist, name), 'utf8'));
+      };
+      return checkParts(list, { components: read('components.json').components, vendors: read('vendors.json'), standards: read('standards.json') });
+    },
   };
   if (figure) host.figure = async () => ({ ...pixelSize(figure), dpi: null, file: resolve(figure) });
   return host;
@@ -211,6 +226,7 @@ th { font-weight: 600; white-space: nowrap; }
 <p class="device">${device ? `${esc(device.manufacturer)} ${esc(device.model)} (${esc(device.vendor)}/${esc(device.name)})` : 'The device is not named yet.'}</p>
 ${checks}
 ${again}
+${(content.notices ?? []).filter(n => n.id === 'shared-candidate').map(n => `<p class="note" data-notice="${esc(n.id)}">${esc(n.says)}</p>`).join('\n')}
 ${shows}
 <h2>Your answer</h2>
 <p class="answer">Answer in the chat: approve this stage, or say what is wrong in plain words, with rough sizes
@@ -265,7 +281,12 @@ async function main(argv) {
     const path = `${vendor}/${name}/device.yaml`;
     const at = join(o.from, 'devices', path);
     if (!existsSync(at)) throw new Error(`there is no device.yaml at ${at}; \`files --out\` writes it there`);
-    return [{ box: 'device', path, text: readFileSync(at, 'utf8') }];
+    // a shared candidate's contract and skin travel with the device, and may be edited there too
+    const own = build.files().filter(f => f.box !== 'device').map(f => {
+      const there = join(o.from, 'components', f.path);
+      return existsSync(there) ? { ...f, text: readFileSync(there, 'utf8') } : f;
+    });
+    return [{ box: 'device', path, text: readFileSync(at, 'utf8') }, ...own];
   };
   const save = () => writeFileSync(o.record, `${JSON.stringify(build.record(), null, 1)}\n`);
   switch (verb) {

@@ -35,7 +35,8 @@ not be able to send one:
 
     POST /lint   {"files": [{box, path, text}, ...]}  ->  the lintProposal result
     POST /expand {"files": [...]}                      ->  the expandLayout result (#1950)
-    POST /render {"files": [...], "config": name|null} ->  the renderProposal result (#1949)
+    POST /render {"files": [...], "config": name|null, "without": [layer, ...]}
+                                                       ->  the renderProposal result (#1949)
     GET  /       {"library": {date, commit}}           a liveness check
 """
 import argparse
@@ -91,10 +92,10 @@ class Checker:
         _placed, ex = self._prepare(root, files)
         return {**proposal_layout.public(ex), "library": self.stamp}
 
-    def render(self, root, files, config=None):
+    def render(self, root, files, config=None, without=()):
         # the drawing the browser makes, proposal_render over the set (a
         # layout expanded first, as for lint)
-        out = proposal_render.render_files(files, [self.library], root, config, self.schemas)
+        out = proposal_render.render_files(files, [self.library], root, config, self.schemas, without)
         return {**out, "library": self.stamp}
 
 
@@ -182,12 +183,14 @@ def handler(checker, allowed=(), max_bytes=MAX_BYTES):
                 assert isinstance(files, list)
                 config = body.get("config")
                 assert config is None or isinstance(config, str)
+                without = body.get("without") or []
+                assert isinstance(without, list) and all(isinstance(w, str) for w in without)
             except Exception:
                 return self._send(400, {"error": "send {\"files\": [{box, path, text}, ...]}"})
             root = checker._folder()
             try:
                 if route == checker.render:
-                    return self._send(200, route(root, files, config))
+                    return self._send(200, route(root, files, config, without))
                 self._send(200, route(root, files))
             except Exception as e:     # a crash is reported, never a clean result
                 self._send(500, {"error": f"{type(e).__name__}: {e}"})
