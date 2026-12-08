@@ -1,5 +1,5 @@
 name: Device request
-description: Ask for a device to be modelled, or say you are modelling one
+description: Ask for a device to be modelled, say you are modelling one, or send a proposal built on portrayal.dev
 title: "<vendor> <model>: "
 labels: [device-request]
 body:
@@ -28,7 +28,7 @@ body:
     id: intent
     attributes:
       label: Are you modelling it yourself?
-      options: ["I am modelling it, this issue claims it", "Requesting only"]
+      options: ["I am modelling it, this issue claims it", "Requesting only", "I built a proposal on portrayal.dev and attach its zip"]
     validations:
       required: true
   - type: checkboxes
@@ -50,4 +50,9 @@ body:
     id: notes
     attributes:
       label: Anything unusual about the device
-      description: Modular chassis, AC/DC variants, odd faceplate, components that do not exist in the library yet.
+      description: >-
+        Modular chassis, AC/DC variants, odd faceplate, components that do not
+        exist in the library yet. A proposal built on portrayal.dev's Add a
+        device page fills this in: drag its zip into this box. The zip holds
+        the proposal, the action record, the stage reviews and the citations,
+        and no vendor document.
