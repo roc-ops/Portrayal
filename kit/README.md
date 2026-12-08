@@ -2519,8 +2519,9 @@ its tools, its checks and what its review shows. The instructions are a heading
 of the modelling guide, and the build (`spec/tools/portrayal/proposal_stages.py`)
 writes the section under it into `dist/proposal/stages.json`. The kit
 implements each tool by name and each check, and throws on a definition that
-names a tool it does not have. Four stages are defined so far: the sources and
-the facts, the panel, the ears and the kits, and the cutouts.
+names a tool it does not have. Six stages are defined so far: the sources and
+the facts, the panel, the ears and the kits, the cutouts, the silkscreen and
+the components.
 
 **The sources and the facts** (#1992). Nothing about the device is given when
 a build is made. The first stage's tools state it:
@@ -2572,15 +2573,70 @@ places. Each answer has `face` and `box: {x, y, w, h}`, what a page outlines.
 The checks are lint's: no two openings overlap (L39, errors only, because its
 warning about an opening nothing fills is the components stage's work), and
 each lies on the face (L150). A lint check with `severity: error` counts only
-errors of its rules.
+errors of its rules. A stage with no opening at all does not pass (#1995): the
+`cutouts` check fails it until the face has an opening or `no_cutouts` says,
+with the reason, that it has none. That statement is written to
+`provenance.cutouts`, and adding an opening takes it back.
+
+**The silkscreen** (#1995) follows. `set_legend` prints one legend, anchored
+on its baseline; `add_legend_row` prints numbers on a pitch, each for the
+opening of the same number; `set_mark` prints a line or symbol as path data
+drawn from a point; `move_legends` and `remove_legends` take a list of ids.
+Every legend and mark says what it is `for`: the id of an opening, a list of
+ids, or `chassis`. The `legends` check fails one whose owner is no opening of
+the face. Lint adds that nothing is printed inside an opening (L39, errors
+only) and that each mark says what it annotates (L42). Lint's own test that a
+legend sits beside the part it names (L14) needs the part, so it is a check
+of the next stage.
+
+**The components** (#1995) close the front face.
+
+| Tool | What it does |
+|---|---|
+| `check_parts` | Runs the parts check on a parts list through the host and keeps the parts answer. Each call replaces the last. |
+| `set_group` | Declares a group: `term`, `role`, the number it counts from, and what its members share. |
+| `fill_cutouts` | Places one library part in each named opening, centred, under the opening's id, numbered in the order given. |
+| `place_component` | Places one part. With no `x` and `y` a library part is centred in the opening of the same id. |
+| `add_candidate` | Hands in the contract and skin of a shared candidate the parts answer names. |
+| `move_components`, `remove_components` | Take a list of ids. |
+
+A part is placed only by a ref the parts answer gives: a settled line's ref,
+a port line's form, or one of an unsure line's pick list. Centring uses the
+host's `component` answer, `{size: {w, h}, opening?}`: a part that composes its
+opening is centred by that opening, as L39 compares it.
+
+A shared candidate (ADR 0003) travels with the proposal: once handed in,
+`build.files()` holds its contract box and skin box beside the device.
+`build.candidates()` lists `{ref, for, newStandard, marks, built}`. The answer
+of `check_parts` and of `add_candidate` carries `say`, and the stage's review
+carries `review.candidates` and a notice with id `shared-candidate`: a
+candidate may be redrawn after the proposal is submitted. A page or a skill
+tells the person once.
+
+The stage's checks, beyond the file's own: the `parts` check (every part
+placed is one the parts check answered, and a placed candidate has its
+files); L39 in full, so a part with no opening and an opening left empty both
+fail here; L150; L17 and L18; L14 and L21 for the legends; and L26. A lint
+check may say `unless: new-standard-needed`. Then a finding on the files of a
+part the parts check marked "new standard needed" does not fail it. That is
+how L26, which lint raises on an opening backed by no standard, is allowed
+for those parts and for no other.
+
+`build.pointable()` lists what on the face a person can point at: each
+opening, legend and part as `{kind, id, face, box, says}`, in drawing order.
+`box` is in the face's millimetres, for a page to lay a hit area over, and
+`says` is the name and figures the agent knows the thing by.
 
 **The host** is the page or the checkout. `createStagedBuild({host})` takes
 async functions for what the kit cannot know: `known(device)` (the library's
 `{ref}` or `null`), `figure({document, page})` (`{width, height, dpi}` of the
-rendered page), `list()`, `text({document, page})` and
-`look({document, page, box})`. A tool whose function is missing is refused
+rendered page), `list()`, `text({document, page})`,
+`look({document, page, box})`, `parts({list})` (the parts answer, from
+`partsCheck`) and `component({ref})` (a library part's
+`{size: {w, h}, opening?}`, or `null`). A tool whose function is missing is refused
 with a sentence, and one that throws refuses with its message. The answers of
-`known` and `figure` are kept on the action as `host`, so a replay asks nobody.
+`known`, `figure`, `parts` and `component` are kept on the action as `host`,
+so a replay asks nobody.
 
 **A tool is defined in one stage.** A later stage offers it again with
 `same: <name>`: the panel stage has `underlay_measure` and `underlay_status`,

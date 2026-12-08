@@ -1019,7 +1019,9 @@ paths.
   explains the printing.
 
 **Gate 3.** Render with silkscreen, compare to the reference. Every legend is
-present, spelled as printed, next to its cutout. Make L14 pass before moving on.
+present, spelled as printed, next to its cutout. L14 tests each `for:` against
+the parts placed on the face, so it can pass only once stage 4 has placed
+them: make it pass there, before Gate 4.
 
 ## Stage 4: the components
 
