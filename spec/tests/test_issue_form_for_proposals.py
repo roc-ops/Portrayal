@@ -43,6 +43,8 @@ def test_the_form_says_what_the_zip_holds_and_that_no_vendor_document_is_attache
     notes = " ".join(fields()["notes"]["attributes"]["description"].split())
     assert "portrayal.dev" in notes and "zip" in notes
     assert "no vendor document" in notes
+    # an issue is public: the form says the chat is in the zip only when the sender chose to put it there
+    assert "typed in the chat" in notes and "only when" in notes
     # a field the page does not fill must not be required, or the visitor is stopped at a form they cannot finish
     required = [i for i, f in fields().items() if (f.get("validations") or {}).get("required")]
     assert [i for i in required if i not in FILLED and i != "hardware"] == []

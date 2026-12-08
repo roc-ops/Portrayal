@@ -1292,12 +1292,12 @@ element's or bay's id. L105 checks both. The worked example in the library is
 the FELT-B, which numbers the ports of its 18 cages 1 to 36: a CSFP takes both
 ports of a cage and an SFP only the odd one, and the module type exports 36.
 
-### A part the library lacks: the side run
+### A component the library lacks: the side run
 
-The parts check sorts a part the library does not hold into one of two groups.
-A `new-vendor-component` is a part only this vendor makes, such as its own power
-supply. A `shared-candidate` stands in for a shared part or a standard the
-library lacks (ADR 0003). Both are drawn parts in the vendor's namespace, held
+The parts check sorts a component the library does not hold into one of two
+groups. A `new-vendor-component` is one only this vendor makes, such as its own
+power supply. A `shared-candidate` stands in for a shared component or a
+standard the library lacks (ADR 0003). Both are drawn in the vendor's namespace, held
 to the vendor component rules, and both are built the same way: in a **side
 run**, a short run of stages inside the components stage.
 
@@ -1474,6 +1474,10 @@ modules.
 The rear face is built once the front is finished, in the same order and to
 the same gates: its outline, its cutouts, its silkscreen, then its components.
 Nothing of the front is changed while the rear is built.
+
+The rear has no ears step. The ears and the kits belong to the chassis, not to
+a face, and were stated once after the front's panel. The rear's size is the
+chassis's too, so its first step proves the rear's figure and sets no size.
 
 - **The rear has a figure of its own.** Find the face-on rear view, scale it on
   features of known size and prove it on one more, exactly as the front's was.

@@ -961,7 +961,11 @@ const FACT_NAMES = { 'part-numbers': 'Part numbers', width: 'Width', height: 'He
   power: 'Power', weight: 'Weight', airflow: 'Airflow' };
 const GAP_WORDS = { 'part-numbers': 'part numbers', width: 'width', height: 'height', depth: 'depth', 'rack-units': 'height in rack units',
   power: 'power', weight: 'weight', airflow: 'airflow' };
-const citedAt = x => `${x.document}, page ${x.page}${x.where ? `, ${x.where}` : ''}`;
+/** A citation in words: the document, the page, then the place on the page.
+ *  The one wording of it: the device file, a stage review and the page's
+ *  submission all call this. `name` marks the document's file name up for a
+ *  reader that wants it marked (Markdown's backticks, say). */
+export const citedAt = (x, name = String) => `${name(x.document)}, page ${x.page}${x.where ? `, ${x.where}` : ''}`;
 const endStop = s => (/[.!?]$/.test(s) ? s : `${s}.`);
 
 // The part numbers a document lists, one key each: a part number is one run of
@@ -1879,6 +1883,35 @@ function unkept(result) {
  *  same files back, so one from another version is refused, in words, and is
  *  never replayed into something else. 3 is #1998: the facts, the gaps and the
  *  citations are written into the device file. */
+// ---- facts a page and a checkout both ask of the kit --------------------------------
+const folded = v => String(v ?? '').trim().toLowerCase();
+
+/** The library's entry for a device, `{ref}`, or null. `devices` is every
+ *  device the library holds, `[{ns, name, manufacturer, model}]`: the build's
+ *  devices.json on a page, the device files in a checkout. A device is held
+ *  when its folder is, or when one of the same maker and model is under any
+ *  folder, whatever case it is written in. A host's `known` answers with
+ *  this, so the page and a checkout stop at the same devices (ADR 0002). */
+export function knownDevice(devices, { vendor, name, manufacturer, model } = {}) {
+  const same = d => folded(manufacturer) && folded(model) && folded(d.manufacturer) === folded(manufacturer) && folded(d.model) === folded(model);
+  const d = devices.find(x => x.ns === vendor && x.name === name) ?? devices.find(same);
+  return d ? { ref: `${d.ns}/${d.name}` } : null;
+}
+
+/** What every agent connection tells its AI (ADR 0004), from the stages
+ *  document: `{rules: [{id, says}], rear}`. `rear` is the sentence a stage
+ *  that builds the rear adds, and '' for any other stage or none. The rules
+ *  are stated once, beside the stage definitions; a connection adds only how
+ *  its own AI loops and answers. */
+export function agentRules(stages, stage = null) {
+  const agent = stages?.agent;
+  if (!Array.isArray(agent?.rules) || typeof agent.rear !== 'string') {
+    throw new TypeError('agentRules: this stages document has no `agent` rules; it was written by an earlier build. Build it again');
+  }
+  return { rules: agent.rules.map(r => ({ ...r })), rear: stage?.face === 'rear' ? agent.rear : '' };
+}
+
+
 export const RECORD_FORMAT = 3;
 
 /** Why `record` is not replayed here, as a sentence, or null when it is one

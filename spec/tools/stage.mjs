@@ -104,7 +104,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createStagedBuild, replayRecord } from '../../kit/proposal-stages.js';
+import { agentRules, createStagedBuild, knownDevice, replayRecord } from '../../kit/proposal-stages.js';
 import { reviewContent } from '../../kit/proposal-review.js';
 import { checkParts } from '../../kit/proposal-parts.js';
 
@@ -164,13 +164,38 @@ function pixelSize(path) {
   throw new Error(`${path} is not a PNG or a JPEG; render the page to one first (pdftoppm -r 600 -png)`);
 }
 
+/** Every device this checkout's library holds, `[{ns, name, manufacturer,
+ *  model}]`, as the build's devices.json lists them for a page. Read from the
+ *  device files, so it needs no build: `manufacturer:` and `model:` are plain
+ *  top-level lines of a device.yaml. */
+export function libraryDevices(root = join(ROOT, 'library', 'devices')) {
+  const line = (text, key) => {
+    const m = text.match(new RegExp(`^${key}:[ \\t]*(.*?)[ \\t]*$`, 'm'));
+    if (!m) return undefined;
+    const v = m[1].replace(/\s+#.*$/, '');
+    const q = v.match(/^(['"])(.*)\1$/);
+    return q ? (q[1] === "'" ? q[2].replace(/''/g, "'") : q[2]) : v;
+  };
+  const out = [];
+  const folders = at => (existsSync(at) ? readdirSync(at, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name) : []);
+  for (const ns of folders(root)) {
+    for (const name of folders(join(root, ns))) {
+      const at = join(root, ns, name, 'device.yaml');
+      if (!existsSync(at)) continue;
+      const text = readFileSync(at, 'utf8');
+      out.push({ ns, name, manufacturer: line(text, 'manufacturer'), model: line(text, 'model') });
+    }
+  }
+  return out;
+}
+
 /** `host` for createStagedBuild: what this checkout answers the tools.
  *  `figure` is the path of the rendered page or image the next
  *  `choose_figure` is about. */
 export function checkoutHost({ figure } = {}) {
   const host = {
-    known: async ({ vendor, name }) => (existsSync(join(ROOT, 'library', 'devices', vendor, name, 'device.yaml'))
-      ? { ref: `${vendor}/${name}` } : null),
+    // the kit's own match, as the page asks it: the folder, or the same maker and model under any folder
+    known: async device => knownDevice(libraryDevices(), device),
     // a library part's size and the opening it composes, read from its contract
     component: async ({ ref }) => python(['-m', 'portrayal.proposal_stages', '--component', ref]),
     // the kit's parts check, over the index this checkout's build published
@@ -352,7 +377,12 @@ async function main(argv) {
   };
   switch (verb) {
     case 'start': save(); return { stage: build.stage() };
-    case 'status': return { stage: build.stage(), review: build.review(), stages: build.stages(), runs: build.runs(), finished: build.finished() };
+    case 'status': {
+      // the rules every connection gives its AI, and the rear's sentence in a rear stage: the page's AI is told the same
+      const { rules, rear } = agentRules(stages, build.stage());
+      return { stage: build.stage(), review: build.review(), stages: build.stages(), runs: build.runs(), finished: build.finished(),
+        rules: [...rules.map(r => r.says), ...(rear ? [rear] : [])] };
+    }
     case 'call': {
       const r = await build.call(o._[0], JSON.parse(o._[1] ?? '{}'));
       save();

@@ -2039,6 +2039,31 @@ def test_the_skill_runs_the_stage_command_stops_at_a_review_and_holds_no_stage_i
                   if line.startswith("|") and line.split("|")[2].strip() == stage["title"].lower()]
         assert "stage.mjs status" in row, row
         assert [rule for c in stage["checks"] for rule in c.get("lint", []) if re.search(rf"\b{rule}\b", row)] == [], row
+        # and the row asks no question of its own: what a stage asks is the definition's to say
+        assert "?" not in row, row
+    # Gate 4a is the audit stage's checks, so its row sends the reader to the command and lists none of them
+    (whole,) = [line for line in skill.splitlines() if line.startswith("| 4a |")]
+    assert "stage.mjs status" in whole and "L15" not in whole and "silkscreen" not in whole, whole
+    # the rules every connection gives its AI are read from the command too
+    assert "`rules`" in skill
+    for rule in definitions()["agent"]["rules"]:
+        assert rule["says"] not in flat, rule["id"]
+
+
+@needs_node
+def test_status_gives_the_rules_every_agent_connection_states_and_the_rears_sentence_in_a_rear_stage(tmp_path):
+    agent = definitions()["agent"]
+    rec = ("--record", tmp_path / "record.json")
+    started(rec)
+    assert command("status", *rec)["rules"] == [r["says"] for r in agent["rules"]]
+    # the kit says which sentence a rear stage adds; the command prints the rules with it
+    from_kit = subprocess.run(
+        ["node", "--input-type=module", "-e",
+         "import {agentRules} from './kit/proposal.js'; import {checkoutStages} from './spec/tools/stage.mjs';"
+         "const s = checkoutStages(); const r = agentRules(s, s.stages.find(x => x.id === 'rear-panel'));"
+         "console.log(JSON.stringify(r.rear));"], capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+    assert from_kit.returncode == 0, from_kit.stderr
+    assert json.loads(from_kit.stdout) == agent["rear"]
 
 
 def test_the_skill_says_how_a_proposal_zip_from_the_page_is_taken_into_a_checkout():

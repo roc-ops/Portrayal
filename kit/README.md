@@ -2600,7 +2600,7 @@ of the next stage.
 | `set_group` | Declares a group: `term`, `role`, the number it counts from, and what its members share. |
 | `fill_cutouts` | Places one library part in each named opening, centred, under the opening's id, numbered in the order given. |
 | `place_component` | Places one part. With no `x` and `y` a library part is centred in the opening of the same id. |
-| `build_component` | Opens the side run that builds a part the library lacks: a new vendor component or a shared candidate of the parts answer. |
+| `build_component` | Opens the side run that builds a component the library lacks: a new vendor component or a shared candidate of the parts answer. |
 | `move_components`, `remove_components` | Take a list of ids. |
 
 A part is placed only by a ref the parts answer gives: a settled line's ref,
@@ -2616,7 +2616,7 @@ carries `review.candidates` and a notice with id `shared-candidate`: a
 candidate may be redrawn after the proposal is submitted. A page or a skill
 tells the person once.
 
-**A part the library lacks is built in a side run** (#1997). The parts check
+**A component the library lacks is built in a side run** (#1997). The parts check
 answers such a part as `new-vendor-component` or `shared-candidate`. Both are
 drawn parts in the vendor's namespace, so both are built the same way: inside
 the components stage, through stages of their own, each with a stage review.
@@ -2889,7 +2889,25 @@ folder>]` takes in a proposal the Add a device page zipped: it replays the
 record with no model and no document, compares what it builds with the zip's
 files, and exits 1 naming each file that differs.
 
-`createStagedBuild`, `replayRecord`, `recordRefusal`, `RECORD_FORMAT` and `loadStages` are part of the contract
+**Facts a page and a checkout both ask of the kit.** Each is stated once here,
+so a host does not retype it:
+
+| Export | What it is |
+|---|---|
+| `knownDevice(devices, {vendor, name, manufacturer, model})` | The library's entry for a device, `{ref}` or `null`. `devices` is `[{ns, name, manufacturer, model}]`: the build's `devices.json` on a page, the device files in a checkout (`libraryDevices()` in `stage.mjs`). A device is held when its folder is, or when one of the same maker and model is under any folder. A host answers `known` with it, so both stop at the same devices. |
+| `citedAt({document, page, where?}, name?)` | A citation in words: `sheet.pdf, page 3, table 2`. `name` marks the file name up for a reader that wants it marked. The device file, a stage review and the page's `SUBMISSION.md` all word a citation with it. |
+| `agentRules(stages, stage?)` | What every agent connection tells its AI: `{rules: [{id, says}], rear}`. It reads `agent` of `stages.json`, which `build-stages.yaml` states beside the stages (ADR 0004). `rear` is the sentence a stage with `face: rear` adds, and `''` otherwise. A connection adds only how its own AI loops and answers. `stage.mjs status` prints the same sentences as `rules`. |
+| `RECORD_FORMAT` | The format of the action record. A page that saves a record keeps this number, not a copy of it. |
+
+**The rear has no ears stage.** The spec runs the panel to the components again
+for the rear, and the definitions run four of those five. The ears and the kits
+belong to the chassis, are written under `chassis`, and are stated once by the
+front's `ears` stage. The rear's size is the chassis's too, so `rear-panel`
+proves the rear's own figure and writes no size. `build-stages.yaml` records
+this in its own comment.
+
+`createStagedBuild`, `replayRecord`, `recordRefusal`, `RECORD_FORMAT`, `loadStages`, `knownDevice`, `citedAt`
+and `agentRules` are part of the contract
 of `@portrayal/kit/proposal`, with the shapes above. `proposal-stages.js`, the
 module behind them, is not exported on its own.
 

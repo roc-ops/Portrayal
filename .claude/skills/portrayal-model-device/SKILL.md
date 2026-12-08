@@ -77,27 +77,35 @@ each face a gap names, `maturity` is `draft`.
 
 ## The gates, and what each one proves
 
-You do not start a stage until the gate before it has passed. The guide has
-the detail; this is the order and the question each gate answers.
+You do not start a stage until the gate before it has passed.
 
-| gate | after | the question | how you answer it |
-|---|---|---|---|
-| 0 | the sources and the facts | Is this a new, fixed device, does each fact name its document and page, and can the figure be measured? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 1 | the panel | Can this figure be measured at all, and is the panel the right shape? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 1b | the ears and the kits | For a `rack` device: are its ears built into the face or separate, does it ship in the position marked `default`, and is every kit it takes listed with the newest range? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 1b | a kit you wrote | Does the kit's contract hold together? | Lint: L155 to L159 clean. Put each kit range beside the newest source that gives it. |
-| 2 | the cutouts | Is every hole there, on the right pitch? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 3 | the silkscreen | Is every printed legend present, spelled as printed, beside what it names? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 4 | the components | Is every opening filled with the right library part, in its group and numbered? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 4r | the rear face and its figure | Does a document show the rear face-on, and is that figure scaled and proved on its own? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 4r | the rear cutouts | Is every hole in the rear there, measured on the rear's own figure? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 4r | the rear silkscreen | Is every legend printed on the rear present and beside what it names? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 4r | the rear components | Is every rear opening filled, and is every supply and fan slot a bay with its module in it? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 4f | the other four faces | Is each of the top, the bottom and the two sides stated from the sources, or left out with what is missing? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
-| 4a | the whole file | Does the whole file hold together? | Lint clean (below) with `./build.sh --device <model>`; render with and without silkscreen; open the viewer and read the tree; set the `maturity` the sources earn and lint again; read the capability level and its `blocked:` reason. |
-| 4b | the build | Does every connector the change adds have a mate, or a sentence saying none can exist? | `part_conformance.py --scan --refs <model>` finds nothing without a record (a mate, an `unmated:` sentence, or a row in `library/conformance-exceptions.yaml`), and `spec/tests/test_port_usable_records.py` passes. Only C19 to C22 and their records; state the scan's counts in the pull request. |
-| 5 | the audit | Is it the device, is every port named beside its source, and is it finished as `modelled` or as a `draft` that says what is missing? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). Its review page puts each face beside its source at matched scale. |
-| Submit | the branch | Can a maintainer merge it on green? | The eight steps below, each with its check. |
+**A gate that is a build stage is not described here.** What the stage asks,
+its checks and what its stage review shows are the stage's definition, and
+`stage.mjs status` prints them (the next section). The stage review is the
+gate. For those gates this table gives only the order. The other gates are not
+build stages, and each states its own question.
+
+| gate | after | where its question and its checks are |
+|---|---|---|
+| 0 | the sources and the facts | `stage.mjs status` in that stage. |
+| 1 | the panel | `stage.mjs status` in that stage. |
+| 1b | the ears and the kits | `stage.mjs status` in that stage. |
+| 1b | a kit you wrote | Does the kit's contract hold together? Lint: L155 to L159 clean. Put each kit range beside the newest source that gives it. |
+| 2 | the cutouts | `stage.mjs status` in that stage. |
+| 3 | the silkscreen | `stage.mjs status` in that stage. |
+| 4 | the components | `stage.mjs status` in that stage. |
+| 4r | the rear face and its figure | `stage.mjs status` in that stage. |
+| 4r | the rear cutouts | `stage.mjs status` in that stage. |
+| 4r | the rear silkscreen | `stage.mjs status` in that stage. |
+| 4r | the rear components | `stage.mjs status` in that stage. |
+| 4f | the other four faces | `stage.mjs status` in that stage. |
+| 4a | the whole file | Does the whole file hold together? The audit stage's checks answer it for a device built in stages: `stage.mjs status` in that stage lists them. For a file revised outside the stages, `./build.sh --device <model>` lints and renders it: read what lint says (below), then the capability level and its `blocked:` reason. |
+| 4b | the build | Does every connector the change adds have a mate, or a sentence saying none can exist? `part_conformance.py --scan --refs <model>` finds nothing without a record (a mate, an `unmated:` sentence, or a row in `library/conformance-exceptions.yaml`), and `spec/tests/test_port_usable_records.py` passes. Only C19 to C22 and their records; state the scan's counts in the pull request. |
+| 5 | the audit | `stage.mjs status` in that stage. |
+| Submit | the branch | Can a maintainer merge it on green? The eight steps below, each with its check. |
+
+`status` also prints `rules`: what every agent connection is told, the page's
+AI included. Follow them as you follow the stage.
 
 ## Build in stages, and stop at each stage review
 
@@ -173,7 +181,7 @@ answer carries a `say` about a shared candidate, tell the person once, in the
 chat, that a shared candidate may be redrawn after the proposal is submitted.
 The review page of that stage says it too.
 
-**A part the library lacks is built in a side run.** The parts check answers
+**A component the library lacks is built in a side run.** The parts check answers
 such a part as `new-vendor-component` or `shared-candidate`. Do not write it
 outside the stages. In the components stage, call the tool `status` lists for
 starting a part's run, with the ref the parts check wrote. `status` then shows
@@ -265,7 +273,8 @@ submitted like any other device. Only a maintainer does this.
 The zip holds the proposal's files laid out as the library lays them out
 (`devices/`, `components/`), `record.json` (the action record they were built
 by), `submission.json` and `SUBMISSION.md` (what the page says about the
-proposal) and `chat.json` (what was said on the page). It holds no vendor
+proposal). It holds `chat.json` (what was said on the page) only when the
+sender chose to include it, and `SUBMISSION.md` says which. It holds no vendor
 document: each source is cited by title, page and figure.
 
 1. **Unzip it outside the checkout**, in the session's scratch directory. It
@@ -285,7 +294,7 @@ document: each source is cited by title, page and figure.
 3. **Read `SUBMISSION.md` before the files.** It lists what a maintainer owes
    the proposal:
    - each **shared candidate**: a part built in the vendor's namespace in place
-     of a shared one the library lacks. Write the shared part, swap it in and
+     of a shared component the library lacks. Write the shared part, swap it in and
      delete the candidate;
    - each **new standard needed**: a port whose standard the library does not
      list. Add the standard first;

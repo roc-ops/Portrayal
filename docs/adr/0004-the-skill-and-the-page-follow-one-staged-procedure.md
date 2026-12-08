@@ -17,3 +17,5 @@ A device is modelled in build stages, each ending in a stage review, and that pr
 - An approved stage is protected on the page by refusing the tool, and in a checkout by a check that fails when an earlier stage's output changes without being reopened.
 - The shared procedure runs from sources to the final audit and ends at a clean proposal. How sources arrive differs between the two. The submit steps follow the procedure in the skill only.
 - A change to a stage is made for the skill and the page in the same change.
+- What every agent connection tells its AI is part of the definition too: the rules are stated beside the stages and packaged with them, and a connection adds only how its own AI loops and answers.
+- The rear runs four of the front's five stages. It has no ears stage: the ears and the kits belong to the chassis and are stated once, with the front.
