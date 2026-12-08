@@ -9,6 +9,10 @@
 # A stage states:
 #   id, title     its name in a tool message and on the page
 #   produces      what the proposal holds once the stage is approved
+#   output        the keys of device.yaml the stage owns, as dotted paths. Once
+#                 the stage is approved they are protected: a check fails when
+#                 one of them changes and the stage was not reopened. A key a
+#                 later stage writes belongs in that stage's list, not here.
 #   instructions  `guide:` a heading of docs/modelling-a-device.md. The section
 #                 under it is the instructions, so the guide stays the one copy
 #                 of the method. Never write the text here.
@@ -35,6 +39,13 @@ stages:
     produces: >-
       The chassis width, height and depth in millimetres, the rack units, how
       the device mounts, and the size of the front face.
+    output:
+      - chassis.width
+      - chassis.height
+      - chassis.depth
+      - chassis.ru
+      - chassis.mount
+      - views.front.size
     instructions:
       guide: 'Stage 1: the panel'
     tools:

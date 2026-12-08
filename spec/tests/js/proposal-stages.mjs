@@ -9,6 +9,9 @@
 // A step is one of:
 //   {do: 'stage'} {do: 'tools'} {do: 'review'} {do: 'files'} {do: 'record'}
 //   {do: 'call', tool, args}   {do: 'submit'}   {do: 'verdict', approved, notes}
+//   {do: 'submit', files}      the stage submitted with files edited by hand
+//   {do: 'check', files}       whether an approved stage's output changed, in
+//                              the build's files or in the ones given
 //   {do: 'replay'}             the record so far, replayed with no lint at all:
 //                              {files, record, stage} of the build it gives
 //   {do: 'replay', record}     the same for a record the test wrote
@@ -16,10 +19,13 @@
 // checkout command's adapter, unless the case scripts lint's answers:
 // `lint: [[problem, ...], ...]` is what each successive check is told, and one
 // check more than the script holds throws.
+// `outputs: true` on a case gives the build the checkout's reader of a stage's
+// output (Python, `proposal_stages.py --outputs`), which is what an approval
+// pins; without it a build pins nothing, as on a page that only calls tools.
 import { describeError } from './describe-error.mjs';
 import { readFileSync } from 'node:fs';
 import * as kit from '../../../kit/proposal.js';
-import { checkoutLint } from '../../tools/stage.mjs';
+import { checkoutLint, checkoutOutputs } from '../../tools/stage.mjs';
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
 const real = checkoutLint();
@@ -34,8 +40,9 @@ async function step(build, s) {
     case 'files': return build.files();
     case 'record': return build.record();
     case 'call': return build.call(s.tool, s.args);
-    case 'submit': return build.submit();
+    case 'submit': return build.submit(s.files ? { files: s.files } : undefined);
     case 'verdict': return build.verdict({ approved: s.approved, notes: s.notes });
+    case 'check': return build.check(s.files ? { files: s.files } : undefined);
     case 'replay': {
       const again = await kit.replayRecord(s.record ?? build.record(), { stages: input.stages });
       return { files: again.files(), record: again.record(), stage: again.stage() };
@@ -54,7 +61,7 @@ for (const [name, c] of Object.entries(input.cases)) {
     }
     : real;
   try {
-    const build = kit.createStagedBuild({ stages: input.stages, device: c.device, lint });
+    const build = kit.createStagedBuild({ stages: input.stages, device: c.device, lint, outputs: c.outputs ? checkoutOutputs() : undefined });
     for (const s of c.steps) {
       try {
         out.push(await step(build, s) ?? null);

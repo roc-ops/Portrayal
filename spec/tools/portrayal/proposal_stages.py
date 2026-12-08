@@ -11,7 +11,7 @@ one copy of the method. A guide that loses a section stops the build here.
 It writes, next to the rest of the proposal bundle:
 
   proposal/stages.json   {format: 1, attempts, stages: [{id, title, produces,
-                          instructions, tools, checks, review}]}
+                          output, instructions, tools, checks, review}]}
 
 The kit's staged build (`createStagedBuild` in `@portrayal/kit/proposal`) reads
 that file on a page. The checkout command (`spec/tools/stage.mjs`) asks this
@@ -19,6 +19,8 @@ module for the same document with `--json`, so a checkout needs no build.
 
 Usage: proposal_stages.py --out library/dist     write proposal/stages.json
        proposal_stages.py --json                 print the document
+       proposal_stages.py --outputs              each stage's output in the file set
+                                                 read as JSON on stdin
 """
 import argparse
 import json
@@ -32,7 +34,7 @@ from portrayal.proposal_prompts import section
 REPO = Path(__file__).resolve().parents[3]
 SOURCE = REPO / "spec" / "schemas" / "build-stages.yaml"
 GUIDE = REPO / "docs" / "modelling-a-device.md"
-PARTS = ("title", "produces", "instructions", "tools", "checks", "review")
+PARTS = ("title", "produces", "output", "instructions", "tools", "checks", "review")
 
 
 def _stage(raw, guide):
@@ -45,6 +47,8 @@ def _stage(raw, guide):
     heading = raw["instructions"].get("guide") if isinstance(raw["instructions"], dict) else None
     if not heading:
         raise ValueError(f"build stage {sid}: instructions names no `guide:` heading")
+    if not isinstance(raw["output"], list) or any(not isinstance(p, str) or not p for p in raw["output"]):
+        raise ValueError(f"build stage {sid}: output is a list of dotted paths into device.yaml")
     for t in raw["tools"]:
         if not (t.get("name") and t.get("description") and isinstance(t.get("inputSchema"), dict)):
             raise ValueError(f"build stage {sid}: a tool needs name, description and inputSchema, got {t.get('name')!r}")
@@ -58,6 +62,7 @@ def _stage(raw, guide):
         "id": sid,
         "title": raw["title"],
         "produces": raw["produces"],
+        "output": raw["output"],
         "guide": heading,
         "instructions": section(guide, heading).strip(),
         "tools": raw["tools"],
@@ -86,6 +91,33 @@ def stages(source, guide):
     return {"format": 1, "attempts": attempts, "stages": out}
 
 
+def _at(doc, path):
+    for key in path.split("."):
+        if not isinstance(doc, dict) or key not in doc:
+            return None
+        doc = doc[key]
+    return doc
+
+
+def outputs(files, doc):
+    """Each stage's output as a file set states it: `{stage id: {path: value}}`,
+    a key the device does not write as None. A stage's value is None when the
+    set holds no device box or the box does not parse; lint's L0 says why.
+
+    This is what an approval pins and what the protection of an approved stage
+    compares (`createStagedBuild({outputs})` in the kit)."""
+    device = None
+    boxes = [f for f in files if f.get("box") == "device"]
+    if len(boxes) == 1:
+        try:
+            device = yaml.safe_load(boxes[0]["text"])
+        except yaml.YAMLError:
+            device = None
+    if not isinstance(device, dict):
+        return {s["id"]: None for s in doc["stages"]}
+    return {s["id"]: {p: _at(device, p) for p in s["output"]} for s in doc["stages"]}
+
+
 def read(source=SOURCE, guide=GUIDE):
     return stages(Path(source).read_text(), Path(guide).read_text())
 
@@ -104,7 +136,12 @@ def main():
     ap.add_argument("--json", action="store_true", help="print the document instead")
     ap.add_argument("--source", default=str(SOURCE))
     ap.add_argument("--guide", default=str(GUIDE))
+    ap.add_argument("--outputs", action="store_true",
+                    help="print each stage's output in the file set on stdin")
     a = ap.parse_args()
+    if a.outputs:
+        json.dump(outputs(json.load(sys.stdin), read(a.source, a.guide)), sys.stdout)
+        return
     if a.json:
         json.dump(read(a.source, a.guide), sys.stdout)
         return
