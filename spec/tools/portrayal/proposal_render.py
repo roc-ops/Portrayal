@@ -142,14 +142,15 @@ def write(files, root, lib_roots=()):
     return placed
 
 
-def render_files(files, lib_roots, root, config=None, schemas="spec/schemas"):
+def render_files(files, lib_roots, root, config=None, schemas="spec/schemas", without=()):
     """Write the set under `root`, expand a layout box (#1950), and draw it
-    against `lib_roots`."""
+    against `lib_roots`. `without` names layers to leave out, as render.py's
+    `--without` does: a stage review compares the bare panel (#1993)."""
     from portrayal import proposal_layout
 
     placed = write(files, root, lib_roots)
     ex = proposal_layout.expand_written(placed, lib_roots, schemas, root)
-    return render_written(placed, lib_roots, root, config, ex)
+    return render_written(placed, lib_roots, root, config, ex, without)
 
 
 def expanded_or_raise(ex):
@@ -181,7 +182,10 @@ def refuse_unsafe(faces, dist):
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z")
 
 
-def render_written(placed, lib_roots, root, config=None, ex=None):
+LAYERS = ("silkscreen",)
+
+
+def render_written(placed, lib_roots, root, config=None, ex=None, without=()):
     """Build the set `write()` put under `root` (with `ex`, what
     `proposal_layout.expand_written` made of its layout) against `lib_roots`
     and return what `renderProposal` hands back, less `library`."""
@@ -219,7 +223,12 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
     libs = []
     for r in [str(r) for r in lib_roots] + [str(root)]:
         libs += ["--library", r]
-    _run(render, ["render.py", str(dev_yaml), *libs, "--out", str(out)])
+    for layer in without:
+        if layer not in LAYERS:
+            raise ValueError(f"renderProposal: there is no layer {str(layer)[:40]!r} to leave out; "
+                             f"the layers are {', '.join(LAYERS)}")
+    left_out = [a for layer in without for a in ("--without", layer)]
+    _run(render, ["render.py", str(dev_yaml), *libs, "--out", str(out), *left_out])
     _run(devices_index, ["devices_index.py", *libs, "--only-root", str(root), "--out", str(out)])
     # THE PROPOSAL'S OWN PARTS, indexed only when it has some: the index walks
     # the library for its seat counts, ten seconds on a checkout, for an empty
@@ -261,3 +270,27 @@ def render_written(placed, lib_roots, root, config=None, ex=None):
         # with rules `shared` and `library-has`
         "problems": list(getattr(placed, "notes", ())),
     }
+
+
+def main():
+    """A checkout's own renderProposal: the file set as JSON on stdin, the
+    result as JSON on stdout. `spec/tools/stage.mjs` draws a stage review's
+    local page with it (#1993)."""
+    import argparse
+    import tempfile
+
+    ap = argparse.ArgumentParser(description="draw a proposal, read as JSON on stdin")
+    ap.add_argument("--library", action="append", default=[])
+    ap.add_argument("--schemas", default="spec/schemas")
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--without", action="append", default=[], choices=LAYERS)
+    a = ap.parse_args()
+    files = json.load(sys.stdin)
+    with tempfile.TemporaryDirectory(prefix="proposal-") as tmp:
+        result = render_files(files, a.library or ["library"], Path(tmp) / "proposal", a.config, a.schemas, a.without)
+    json.dump(result, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()
+
