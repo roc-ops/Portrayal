@@ -59,14 +59,18 @@
 //                     `later: [{stage, passed, failures}]`; an approval then
 //                     answers `returned`, the ones that failed, and only they
 //                     come back to review.
-//   build.stages()    every stage in order: [{id, title, state: 'approved' |
-//                     'open' | 'review' | 'waiting'}]
+//   build.stages()    every stage of the device in order: [{id, title, state:
+//                     'approved' | 'open' | 'review' | 'waiting' | 'paused'}].
+//                     `paused` is the stage that waits for an open side run.
+//   build.runs()      the side runs (below): [{part, run, group, for, marks,
+//                     state: 'open' | 'left' | 'built', files, stages}]
+//   build.part(ref)   a part built here, as its tools hold it, for reviewContent
 //   build.pins()      {format: 1, device, approved: {<stage id>: output}}:
 //                     what each approved stage's review showed, for a check
 //                     that has no record
 //   build.files()     the proposal so far, a file set for lintProposal and
 //                     renderProposal: [{box, path, text}]. The device, and
-//                     the contract and skin of each shared candidate handed in.
+//                     the contract and skin of each part built in a side run.
 //   build.candidates()
 //                     the shared candidates of the parts answer (ADR 0003):
 //                     [{ref, for, newStandard, marks, built}]
@@ -91,10 +95,10 @@
 //                     Each action is {stage, type: 'call', tool, args, ok,
 //                     result | refused, host?}, {stage, type: 'submit', passed,
 //                     failures, review, later?}, {stage, type: 'verdict',
-//                     approved, notes?, returned?}, {stage, type: 'edit',
-//                     files} or {stage, type: 'reopen', reopened}, in the
-//                     order they happened. `host` is what the host answered
-//                     during the call.
+//                     approved, notes?, returned?, built?}, {stage, type:
+//                     'edit', files} or {stage, type: 'reopen', reopened}, in
+//                     the order they happened. `host` is what the host answered
+//                     during the call. An action made in a side run has `part`.
 //   await replayRecord(record, {stages})
 //                     a build rebuilt from a record with no model, no lint and
 //                     no host: calls are made again with the host's recorded
@@ -102,6 +106,19 @@
 //                     It throws when a call no longer answers as the record
 //                     says, so a record never replays into a different
 //                     proposal quietly.
+//
+// A SIDE RUN (#1997) is a short run of stages inside a stage of the device. A
+// part the library lacks, a new vendor component or a shared candidate of the
+// parts answer, is built in one: `build_component({ref})` in the components
+// stage opens it. While it is open, `stage()`, `tools()`, `call`, `submit`,
+// `review()` and `verdict` work on the run's own stages (`stage().part` is the
+// ref, `review().part` too), and a tool of the device is refused. Approving
+// its last stage answers `built: {part, run}`, and the device's stage is open
+// again with the part to place. The run's stages are `stages['side-runs']`.
+// `reopen(id, {part})` reopens an approved stage of a built part; reopening a
+// stage of the device while a run is open leaves the run as it stands, and
+// `build_component` goes back into it. The part itself, its tools and the two
+// files it becomes are in proposal-part.js.
 //
 // NOTHING ABOUT THE DEVICE IS GIVEN AT THE START (#1992). The first stage's
 // tools name it and state each fact with the document and page it was read
@@ -137,7 +154,9 @@
 // fixed, a figure that is aligned, marked for counting, or absent.
 // `ears`, `cutouts`, `legends` and `parts` ask what the tools built: ears that
 // are stated, a face that has its openings or says it has none, legends that
-// belong to an opening, parts the parts check answered.
+// belong to an opening, parts the parts check answered and built. `part` asks
+// the same of the part a side run builds: a body that is stated, a face that
+// is drawn or says it is plain.
 // THE REST ARE THE LIBRARY'S OWN LINT (ADR 0001). A `lint` check lists rule
 // codes; a finding of one of them, error or warning, fails it (only an error,
 // for a check that says `severity: error`). `lint` is

@@ -72,6 +72,9 @@ _Avoid_: step, phase, layer (a layer is what a stage draws)
 The stop at the end of a build stage, where the person building approves it or says what is wrong. An approved stage is not changed by a later one.
 _Avoid_: gate (a gate is a check a tool runs), approval step
 
+**Side run**:
+A short run of build stages inside a stage of the device, with stage reviews of its own. A part the library lacks, a new vendor component or a shared candidate, is built in one from the components stage, and the work returns there to place it.
+
 **Source underlay**:
 A face-on figure from the sources, scaled to millimetres and shown beneath the proposal while it is built.
 _Avoid_: overlay (a proposal overlay is something else), trace, background image

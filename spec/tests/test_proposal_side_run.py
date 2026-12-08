@@ -9,11 +9,14 @@ The tests drive the kit's staged build from outside, as
 test_proposal_stages.py does, with the same scripted steps. No model is
 involved.
 """
+import json
+import re
+
 import pytest
 
 from portrayal import proposal_prompts, proposal_stages
 
-from test_proposal_stages import CLEAN, EARS, GUIDE, SILKED, SOURCE, SOURCES, call, definitions, needs_node, run
+from test_proposal_stages import CANDIDATE_AT, CLEAN, EARS, PANEL, SKILL, command, needs_build, started, GUIDE, SILKED, SOURCE, SOURCES, call, definitions, needs_node, run
 
 
 # ---- the definitions ----------------------------------------------------------
@@ -286,3 +289,213 @@ def test_the_librarys_own_lint_passes_the_contract_and_skin_the_tools_write_and_
     assert face["passed"] is True and face["failures"] == []
     assert placed["result"]["component"]["at"] == [78, 12]
     assert whole["passed"] is True and whole["failures"] == [], whole["failures"]
+
+
+@needs_node
+def test_a_part_started_by_mistake_is_dropped_and_nothing_of_it_stays(answer):
+    dropped, stage, files, runs, placed = side_run([
+        *BODIED, call("drop_component", reason="the supply is in the library under another name"),
+        {"do": "stage"}, {"do": "files"}, {"do": "runs"}, call("set_group", id="psu", term="PSU", role="service")],
+        answer, lint=[])[-5:]
+    assert dropped == {"ok": True, "result": {
+        "dropped": PSU, "reason": "the supply is in the library under another name", "stage": "components",
+        "say": "Nothing of example/psu-9@1 stays in the proposal, and the components stage is open again. A part placed "
+               "under that ref has to be removed, or built after all."}}
+    assert stage["id"] == "components" and [f["box"] for f in files] == ["device"] and runs == []
+    assert placed["ok"] is True
+
+
+@needs_node
+def test_reopening_a_stage_of_the_device_leaves_a_part_half_built_and_the_run_is_gone_back_into(answer):
+    steps = side_run([
+        *BODIED, {"do": "reopen", "stage": "silkscreen"}, {"do": "stage"}, {"do": "runs"},
+        *APPROVE, call("build_component", ref=PSU), {"do": "files"}, {"do": "replay"}], answer, lint=[CLEAN])
+    reopened, stage, runs, back, resumed, files, replayed = steps[2], steps[3], steps[4], steps[6], steps[7], steps[8], steps[9]
+    # the person reopened the silkscreen while the supply was being built: the run is left as it stands
+    assert reopened == {"ok": True, "reopened": "silkscreen", "closed": None, "kept": [], "left": PSU}
+    assert stage["id"] == "silkscreen" and [(r["part"], r["state"]) for r in runs] == [(PSU, "left")]
+    assert back["next"] == "components"
+    # and the same tool goes back into it, with what was stated kept
+    assert resumed["result"]["stage"] == "part-body" and "Example 150 W AC power supply." in files[1]["text"]
+    assert replayed["files"] == files and replayed["stage"]["id"] == "part-body"
+
+
+@needs_node
+def test_only_the_person_reopens_a_stage_of_a_built_part_and_the_stage_after_it_is_checked_again(answer):
+    l3 = problem("L3", "error", "skin lacks contracted element ids: ['lamp']", "example/psu-9/v1/skins/default.svg")
+    steps = side_run([
+        *PSU_BUILT, {"do": "reopen", "stage": "part-body", "part": "example/psu-8@1"},
+        {"do": "reopen", "stage": "part-body", "part": PSU}, {"do": "stage"},
+        call("set_part_body", **{**BODY, "w": 16}), {"do": "submit"}, {"do": "verdict", "approved": True},
+        {"do": "stage"}, *APPROVE, {"do": "stages"}, {"do": "replay"}], answer,
+        # the body, the face, then the reopened body with the face after it, then the face again
+        lint=[CLEAN, CLEAN, [l3], CLEAN])[len(PSU_BUILT):]
+    stranger, reopened, stage, _, again, verdict, face, _, done, stages, replayed = steps
+    assert stranger == {"ok": False, "refused": "The part-body stage of example/psu-8@1 is not approved, so there is nothing to reopen."}
+    assert reopened == {"ok": True, "reopened": "part-body", "part": PSU, "closed": None, "kept": ["part-face"]}
+    assert (stage["id"], stage["part"]) == ("part-body", PSU)
+    # the face was kept, and its checks ran again on the wider body: here they fail, so the face comes back
+    assert again["passed"] is True and [(l["stage"], l["passed"]) for l in again["review"]["later"]] == [("part-face", False)]
+    assert verdict == {"ok": True, "approved": True, "next": "part-face", "returned": ["part-face"]}
+    assert face["id"] == "part-face"
+    assert done["built"] == {"part": PSU, "run": "component"} and stages[-1] == {"id": "components", "title": "The components", "state": "open"}
+    assert replayed["stage"]["id"] == "components" and 'viewBox="0 0 16 10"' in replayed["files"][2]["text"]
+
+
+@needs_node
+def test_a_stage_of_a_part_is_reopened_only_while_the_stage_that_places_parts_is_open(answer):
+    closed, first, opened = side_run([
+        *PSU_BUILT, *APPROVE, {"do": "reopen", "stage": "part-face", "part": PSU},
+        {"do": "reopen", "stage": "components"}, {"do": "reopen", "stage": "part-face"}], answer,
+        lint=[CLEAN, CLEAN, CLEAN])[-3:]
+    assert closed == {"ok": False, "refused": "A part is changed while the components stage is open, and it is not. "
+                                              "Reopen the components stage first."}
+    assert first["ok"] is True
+    # with one part built, the stage's id is enough to say which
+    assert opened == {"ok": True, "reopened": "part-face", "part": PSU, "closed": None, "kept": []}
+
+
+@needs_node
+def test_a_parts_files_written_by_hand_are_submitted_in_place_of_the_tools_and_an_approved_one_is_protected(answer):
+    contract, skin = (CANDIDATE_AT / "contract.yaml").read_text(), (CANDIDATE_AT / "skins" / "default.svg").read_text()
+    start = side_run([call("build_component", ref=CANDIDATE), {"do": "files"}], answer, lint=[])
+    device = start[1][0]
+
+    def hand(contract=contract, skin=skin):
+        return [device, {"box": "component", "path": "components/example/osfp-xd/v1/contract.yaml", "text": contract},
+                {"box": "skin", "path": "components/example/osfp-xd/v1/skins/default.svg", "text": skin}]
+    body, _, tool, changed, face, done, files, placed = side_run([
+        call("build_component", ref=CANDIDATE), {"do": "submit", "files": hand()},
+        {"do": "verdict", "approved": True}, call("draw_part_shape", **COLLAR), {"do": "submit", "files": hand(contract=contract.replace("14.5", "15.5"))},
+        {"do": "submit", "files": hand()}, {"do": "verdict", "approved": True}, {"do": "files"},
+        call("place_component", id="p3", ref=CANDIDATE, x=74.5, y=12.2)], answer, lint=[CLEAN, CLEAN, CLEAN])[1:]
+    # the skill wrote both files: the body's checks read them, and the review opens
+    assert body["passed"] is True and body["review"]["part"] == CANDIDATE
+    assert tool == {"ok": False, "refused":
+                    "draw_part_shape: example/osfp-xd/v1/contract.yaml was edited by hand, and this tool would write the part's "
+                    "files again from the tools' own figures and lose that edit. Make this change in the file, and submit the file."}
+    # the approved body is protected in the file too: a later stage is not submitted over a changed contract
+    assert [(f["check"], f["stage"], f["part"], f["message"]) for f in changed["failures"]] == [
+        ("approved-output", "part-body", CANDIDATE, "The part-body stage of example/osfp-xd@1 is approved and its contract.yaml "
+                                                    "changed. The person reopens the part-body stage of the part to change it.")]
+    assert face["passed"] is True and done["built"] == {"part": CANDIDATE, "run": "component"}
+    # the device was handed in as the tools wrote it, so it is still theirs to write
+    assert [(f["box"], f["path"]) for f in files] == [
+        ("device", "example/sw-48/device.yaml"), ("component", "example/osfp-xd/v1/contract.yaml"),
+        ("skin", "example/osfp-xd/v1/skins/default.svg")]
+    assert files[1]["text"] == contract and files[2]["text"] == skin
+    assert placed["ok"] is True
+
+
+@needs_node
+def test_a_review_of_the_run_shows_the_part_alone_at_its_size_and_lists_what_it_states(answer):
+    body, face = side_run([
+        *BODIED, call("set_part_element", **OPENING), {"do": "submit"}, {"do": "shown"}, {"do": "verdict", "approved": True},
+        *FACED, {"do": "submit"}, {"do": "shown"}], answer, lint=[CLEAN, CLEAN])[4::5]
+    assert (body["stage"], body["part"]) == ("part-body", PSU)
+    outline, figures = body["shows"]
+    # the bare body: the plate and each element, in the part's own millimetres
+    assert outline["id"] == "part-outline" and outline["figure"] == "none"
+    assert outline["picture"].startswith('<svg xmlns="http://www.w3.org/2000/svg" class="stage-picture part-picture" data-frame="mm" viewBox="0 0 14 10">')
+    assert 'id="body"' in outline["picture"] and 'id="opening"' in outline["picture"] and "grille" not in outline["picture"]
+    assert figures["figures"] == [
+        {"name": "Part", "value": "example/psu-9@1, a module that seats in a bay"},
+        {"name": "Class", "value": "psu"},
+        {"name": "Size", "value": "14 x 10 mm, 180 mm deep"},
+        {"name": "Source", "value": "datasheet page 7, figure 4: the supply is 14 x 10 mm on its face (drawing)"},
+        {"name": "Element opening", "value": "cutout, 12 x 8 mm, at 1, 1 mm"}]
+    drawing, shapes = face["shows"]
+    assert drawing["id"] == "part-drawing" and 'id="grille"' in drawing["picture"] and ">AC OK</text>" in drawing["picture"]
+    assert shapes["figures"] == [
+        {"name": "Shapes and texts", "value": "2"},
+        {"name": "grille", "value": "rect, 6 x 7 mm, at 1.5, 1.5 mm, filled #2a2d31"},
+        {"name": "ok", "value": '"AC OK", 1.2 mm type, at 11, 4 mm'}]
+
+
+# ---- the same side run from the skill (ADR 0004) ----------------------------------
+
+@needs_node
+@needs_build
+def test_the_command_builds_a_part_in_its_side_run_by_tool_and_by_hand_and_writes_each_review_page(tmp_path):
+    # nothing is scripted: the parts check reads this checkout's published index, and every check is the library's lint
+    rec = ("--record", tmp_path / "record.json")
+    library = tmp_path / "library"
+    started(rec)
+
+    def tool(name, **args):
+        return command("call", *rec, name, json.dumps(args))
+
+    def approve(**more):
+        assert command("submit", *rec, *more.get("args", ()))["passed"] is True
+        return command("verdict", *rec, "approve")
+    for name, args in [("set_panel", PANEL), ("set_ears", EARS)]:
+        assert tool(name, **args)["ok"] is True
+        approve()
+    assert tool("add_cutout_row", prefix="p", count=2, x=46, y=12, w=14.5, h=10, pitch=16)["ok"] is True
+    approve()
+    assert tool("add_legend_row", prefix="n", owner="p", count=2, x=53.25, y=26, pitch=16, size=2)["ok"] is True
+    assert approve()["next"] == "components"
+    parts = tool("check_parts", list="vendor: Example\nmodel: SW-48\n- part: example/psu-9 | count: 1 | face: front\n"
+                                     "- port: osfp-xd | count: 1 | form: single | face: front\n")["result"]
+    assert [(l["group"], l["ref"]) for l in parts["lines"]] == [("new-vendor-component", PSU), ("shared-candidate", CANDIDATE)]
+
+    # the supply, by the run's tools: each stage ends in a review page of the part alone
+    assert tool("build_component", ref=PSU)["result"]["stage"] == "part-body"
+    status = command("status", *rec)
+    assert status["stage"]["id"] == "part-body" and status["stages"][-1]["state"] == "paused"
+    assert [(r["part"], r["state"]) for r in status["runs"]] == [(PSU, "open")]
+    assert tool("set_part_body", **{**BODY, "w": 14.5})["ok"] is True
+    assert command("submit", *rec)["passed"] is True
+    page = tmp_path / "review.html"
+    shown = command("review", *rec, "--out", page)
+    assert shown["part"] == PSU and [s["id"] for s in shown["shows"]] == ["part-outline", "part-figures"]
+    html = page.read_text()
+    assert "<h1>Stage review: The part&#39;s body</h1>" in html or "<h1>Stage review: The part's body</h1>" in html
+    assert f'data-part="{PSU}"' in html and 'class="stage-picture part-picture"' in html
+    assert "<th>Size</th><td>14.5 x 10 mm, 180 mm deep</td>" in html
+    assert command("verdict", *rec, "approve")["next"] == "part-face"
+    assert tool("draw_part_shape", **GRILLE)["ok"] is True
+    assert approve() == {"ok": True, "approved": True, "next": "components", "built": {"part": PSU, "run": "component"}}
+
+    # the candidate, by hand: the skill writes the two files where `status` lists them, and submits the folder
+    assert tool("build_component", ref=CANDIDATE)["result"]["marks"] == ["shared candidate", "new standard needed"]
+    command("files", *rec, "--out", library)
+    (run,) = [r for r in command("status", *rec)["runs"] if r["part"] == CANDIDATE]
+    for path, source in zip(run["files"], [CANDIDATE_AT / "contract.yaml", CANDIDATE_AT / "skins" / "default.svg"]):
+        (library / "components" / path).parent.mkdir(parents=True, exist_ok=True)
+        (library / "components" / path).write_text(source.read_text())
+    assert approve(args=("--from", library))["next"] == "part-face"
+    assert approve(args=("--from", library))["built"] == {"part": CANDIDATE, "run": "component"}
+
+    # back in the components stage both parts are placed, and the proposal passes the parts check and lint
+    assert tool("set_group", id="psu", term="PSU", role="service")["ok"] is True
+    assert tool("place_component", id="p1", ref=PSU, group="psu", number=1)["result"]["component"]["at"] == [46, 12]
+    assert tool("set_group", id="osfp-xd", term="Port", role="traffic", attrs={"media": "osfp-xd", "speed": "100g"})["ok"] is True
+    assert tool("place_component", id="p2", ref=CANDIDATE, x=62, y=12, group="osfp-xd", number=1)["ok"] is True
+    passed = command("submit", *rec)
+    assert passed["passed"] is True and passed["failures"] == [], passed["failures"]
+    files = command("files", *rec)["files"]
+    assert sorted(f["path"] for f in files) == [
+        "example/osfp-xd/v1/contract.yaml", "example/osfp-xd/v1/skins/default.svg",
+        "example/psu-9/v1/contract.yaml", "example/psu-9/v1/skins/default.svg", "example/sw-48/device.yaml"]
+    # a stage of a built part is reopened by its id and the part's ref
+    assert command("verdict", *rec, "notes", "the supply is too narrow")["approved"] is False
+    assert command("reopen", *rec, "part-body", "--part", PSU) == {
+        "ok": True, "reopened": "part-body", "part": PSU, "closed": None, "kept": ["part-face"]}
+
+
+def test_the_skill_sends_a_part_the_library_lacks_through_its_side_run_and_holds_none_of_its_instructions():
+    skill = SKILL.read_text()
+    flat = " ".join(skill.split())
+    assert "A part the library lacks is built in a side run" in flat
+    assert "--part <ref>" in skill and "on the person's word only" in flat
+    # what a stage of the run asks is read from the definitions, never written into the skill
+    (side,) = definitions()["side-runs"]
+    for stage in side["stages"]:
+        lines = [line.strip() for line in stage["instructions"].splitlines() if len(line.strip()) >= 40]
+        assert len(lines) > 8, stage["id"]
+        assert [line for line in lines if line in skill] == [], stage["id"]
+        for told in [stage["produces"], *(c["says"] for c in stage["checks"]), *(t["description"] for t in stage["tools"])]:
+            assert " ".join(told.split()) not in flat, told
+        for name in (t["name"] for t in stage["tools"]):
+            assert not re.search(rf"\b{name}\b", skill), name

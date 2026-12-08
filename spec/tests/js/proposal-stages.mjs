@@ -15,6 +15,7 @@
 //   {do: 'stages'}             every stage with its state, in order
 //   {do: 'pointable'}          what on the face a person can point at
 //   {do: 'candidates'}         the shared candidates of the parts answer
+//   {do: 'shown'}              what the open stage review shows (reviewContent), drawing no device
 //   {do: 'runs'}               the side runs: each part the library lacks, with its stages
 //   {do: 'reopen', stage, part}   the person reopens an approved stage of a built part
 //   {do: 'check', files}       whether an approved stage's output changed, in
@@ -57,6 +58,8 @@ async function step(build, s) {
     case 'check': return build.check(s.files ? { files: s.files } : undefined);
     case 'reopen': return build.reopen(s.stage, s.part ? { part: s.part } : undefined);
     case 'runs': return build.runs();
+    case 'shown': return kit.reviewContent({ review: build.review(), files: build.files(), part: build.part(build.review()?.part),
+      render: async () => { throw new Error('this review draws no device'); } });
     case 'stages': return build.stages();
     case 'pointable': return build.pointable();
     case 'candidates': return build.candidates();
@@ -96,5 +99,5 @@ for (const [name, c] of Object.entries(input.cases)) {
 }
 // `ran` is read first: a script that never got here prints nothing, and a test
 // that only looked for refusals would see none and pass.
-console.log(JSON.stringify({ ran: true, results }));
-process.exit(0);
+// the exit waits for the pipe: a long answer was cut short when it did not
+process.stdout.write(`${JSON.stringify({ ran: true, results })}\n`, () => process.exit(0));
