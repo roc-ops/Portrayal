@@ -90,10 +90,10 @@ test('with no figure at all the model is shown alone and marked not checked agai
 
 test('a review whose checks failed lists the failures, and a thing no one draws yet says so', async () => {
   const failures = [{check: 'panel-lint', says: 'x', rule: 'L125', severity: 'warning', line: null, message: 'a rack device states `ru`.'}];
-  const review = {...REVIEW, passed: false, failures, shows: [{id: 'cutouts-count', says: 'Every cutout, counted.'}], attempts: 3};
+  const review = {...REVIEW, passed: false, failures, shows: [{id: 'audit-ports', says: 'Every port, by name.'}], attempts: 3};
   const got = await reviewContent({review, files: FILES, render: renderer().render});
   assert.deepEqual(got, {stage: 'panel', passed: false, failures, attempts: 3,
-    shows: [{id: 'cutouts-count', says: 'Every cutout, counted.', undrawn: true}]});
+    shows: [{id: 'audit-ports', says: 'Every port, by name.', undrawn: true}]});
 });
 
 // ---- the sources and facts stage (#1992) -----------------------------------------
@@ -126,7 +126,14 @@ test('a sources review shows each fact with its document and page, and the gaps 
       {name: 'Part numbers', value: 'SW-48-AC', source: 'sw-48.pdf, page 5'},
     ],
     gaps: [{name: 'Airflow', note: 'no document states a direction'}],
-    stops: []});
+    stops: [], notices: []});
+});
+
+test('a sources review carries what the person is told and may carry on past', async () => {
+  const notices = [{id: 'in-library', says: 'Example SW-48 is already in the library, as example/sw-48. The work can carry on, and the library\'s device is then used in place of this one.'}];
+  const got = await reviewContent({review: SOURCES_REVIEW, files: [], render: never, sources: held({notices})});
+  assert.deepEqual(got.shows[0].notices, [notices[0].says]);
+  assert.deepEqual(got.shows[0].stops, []);
 });
 
 test('a sources review says first what stops the work', async () => {
@@ -183,4 +190,50 @@ test('a panel review takes the figure and its mark from the sources stage', asyn
   const under = await reviewContent({review: REVIEW, files: FILES, render: renderer().render, sources: held({figure: fig}), href: 'fig.png'});
   assert.equal(under.shows[0].figure, 'under');
   assert.ok(under.shows[0].picture.includes('<image href="fig.png" x="-10" y="-5"'));
+});
+
+// ---- the ears and kits stage, and the cutouts stage (#1994) -------------------------
+const drawn = source => async () => ({device: 'sw-48', faces: {front: FACE}, dist: {'sw-48.source.json': JSON.stringify(source)}});
+
+test('an ears review says how the ears are made, each position with the shipped one marked, and the kits', async () => {
+  const shows = [{id: 'ears-and-kits', says: 'How the ears are made.'}, {id: 'ears-face', says: 'The front face as the ears leave it.'}];
+  const source = {...SOURCE,
+    chassis: {...SOURCE.chassis, ears: {h: 40, y: 1.8, positions: [{name: 'flush', at: 0, default: true},
+      {name: 'mid', label: 'mid-mount', racks: ['2-post']}]}, kits: [{ref: 'cisco/nxk-acc-kit-1ru@1', supply: 'optional'}]},
+    provenance: {...SOURCE.provenance, ears: {note: 'Separate ears. install guide page 12, Figure 4'}}};
+  const got = await reviewContent({review: {...REVIEW, stage: 'ears', shows}, files: FILES, render: drawn(source)});
+  assert.deepEqual(got.shows[0].figures, [
+    {name: 'Ears', value: 'separate from the face, and not drawn on it'},
+    {name: 'Span', value: '40 mm high, from 1.8 mm above the bottom of the chassis'},
+    {name: 'Position', value: 'flush, 0 mm behind the faceplate, the position it ships in'},
+    {name: 'Position', value: 'mid (mid-mount), 2-post racks only'},
+    {name: 'Kit', value: 'cisco/nxk-acc-kit-1ru@1, optional'},
+    {name: 'Source', value: 'Separate ears. install guide page 12, Figure 4'},
+  ]);
+  assert.equal(got.shows[1].picture, stagePicture({face: FACE}));
+  // a plate as wide as the rack has its ears in the face; a device that is not racked has none to state
+  const wide = await reviewContent({review: {...REVIEW, stage: 'ears', shows}, files: FILES,
+    render: drawn({...SOURCE, chassis: {...SOURCE.chassis, width: 482.6}})});
+  assert.deepEqual(wide.shows[0].figures, [{name: 'Ears', value: 'built into the face, which is drawn whole'},
+    {name: 'Positions', value: 'none named'}, {name: 'Kits', value: 'none listed'}]);
+  const wall = await reviewContent({review: {...REVIEW, stage: 'ears', shows}, files: FILES,
+    render: drawn({...SOURCE, chassis: {width: 200, height: 100, depth: 50, mount: 'wall'}})});
+  assert.deepEqual(wall.shows[0].figures, [{name: 'Ears', value: 'none: the device mounts as wall, and only a rack device has ears and kits'}]);
+});
+
+test('a cutouts review shows every opening over the underlay, counted and named with its place and size', async () => {
+  const shows = [{id: 'cutouts-over-underlay', says: 'Every opening over the source underlay.'}, {id: 'cutouts-count', says: 'How many openings there are.'}];
+  const source = {...SOURCE, views: {front: {size: {w: 440, h: 43.6}, panel: {cutouts: [
+    {id: 'sys', at: [9.5, 31.5], size: [3, 3], shape: 'circle'}, {id: 'p1', at: [46, 12], size: [14.25, 10.4]}]}}}};
+  const got = await reviewContent({review: {...REVIEW, stage: 'cutouts', shows}, files: FILES, render: drawn(source),
+    underlay: {href: 'fig.png', status: figure().status()}});
+  assert.equal(got.shows[0].figure, 'under');
+  assert.equal(got.shows[0].picture, stagePicture({face: FACE, underlay: {href: 'fig.png', placement: PLACED}}));
+  assert.deepEqual(got.shows[1].figures, [
+    {name: 'Openings', value: '2'},
+    {name: 'sys', value: 'circle, 3 x 3 mm, at 9.5, 31.5 mm'},
+    {name: 'p1', value: 'rect, 14.25 x 10.4 mm, at 46, 12 mm'},
+  ]);
+  const none = await reviewContent({review: {...REVIEW, stage: 'cutouts', shows}, files: FILES, render: drawn(SOURCE)});
+  assert.deepEqual(none.shows[1].figures, [{name: 'Openings', value: 'none: the face has no opening in it'}]);
 });

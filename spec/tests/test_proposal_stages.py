@@ -745,6 +745,97 @@ def test_the_librarys_own_lint_finds_an_overlap_an_opening_off_the_face_and_a_ki
     assert clean["passed"] is True and clean["failures"] == []
 
 
+# ---- reopening an approved stage (#1994) ----------------------------------------
+# Only the person reopens a stage: it is theirs to give, as a verdict is.
+
+@needs_node
+def test_an_approved_stage_can_be_reopened_and_its_tools_work_again():
+    # at the panel review the person sees that the figure lies 2 mm too far right under the model
+    *_, later, unknown, reopened, stage, review, shifted, panel, stages, record = run([
+        *STATED, *ALIGN, {"do": "submit"}, {"do": "verdict", "approved": True}, call(), {"do": "submit"},
+        {"do": "reopen", "stage": "cutouts"}, {"do": "reopen", "stage": "bezel"}, {"do": "reopen", "stage": "sources"},
+        {"do": "stage"}, {"do": "review"}, call("underlay_shift", dx=-2), call(), {"do": "stages"}, {"do": "record"}],
+        lint=[CLEAN], host={"known": None, "figure": FIGURE})
+    assert later == {"ok": False, "refused": "The cutouts stage is not approved, so there is nothing to reopen."}
+    assert unknown == {"ok": False, "refused":
+                       "There is no stage named bezel. The stages are: sources, panel, ears, cutouts."}
+    # the panel's review was waiting: it is closed, and the panel is submitted again later
+    assert reopened == {"ok": True, "reopened": "sources", "closed": "panel", "kept": []}
+    assert stage["id"] == "sources" and stage["state"] == "open" and review is None
+    assert shifted["result"]["placement"]["x"] == -32          # the alignment can be corrected after its approval
+    assert panel == {"ok": False, "refused":
+                     "set_panel belongs to the panel stage, which is not open yet. "
+                     "It opens once the sources stage is approved."}
+    assert [(s["id"], s["state"]) for s in stages] == [
+        ("sources", "open"), ("panel", "waiting"), ("ears", "waiting"), ("cutouts", "waiting")]
+    assert stages[0]["title"] == "The sources and the facts"
+    assert {"stage": "panel", "type": "reopen", "reopened": "sources"} in record["actions"]
+
+
+# every stage approved, with a row of three openings whose last ends at x = 88.75
+BUILT = EARED + [call("add_cutout_row", **ROW), {"do": "submit"}, {"do": "verdict", "approved": True}]
+
+
+@needs_node
+def test_reopening_keeps_the_later_stages_checks_them_again_and_returns_only_the_ones_that_fail():
+    off = problem("L150", "error", "front: cutout p3 lies outside the face (74.5 to 88.75 on a 80 wide face)")
+    done, reopened, kept, narrow, submitted, approved, stages, early, fixed, again, last, end, record, replayed = run([
+        *BUILT, {"do": "stage"}, {"do": "reopen", "stage": "panel"}, {"do": "stages"},
+        call(**{**PANEL, "width": 80}), {"do": "submit"}, {"do": "verdict", "approved": True}, {"do": "stages"},
+        call("add_kit", **KIT), call("remove_cutouts", ids=["p3"]), {"do": "submit"},
+        {"do": "verdict", "approved": True}, {"do": "stage"}, {"do": "record"}, {"do": "replay"}],
+        # one lint for each submission, however many stages it is read for
+        lint=[CLEAN, CLEAN, CLEAN, [off], CLEAN], host={"known": None})[len(BUILT):]
+    assert done is None
+    assert reopened == {"ok": True, "reopened": "panel", "closed": None, "kept": ["ears", "cutouts"]}
+    assert [(s["id"], s["state"]) for s in kept] == [
+        ("sources", "approved"), ("panel", "open"), ("ears", "approved"), ("cutouts", "approved")]
+    assert narrow["ok"] is True
+    # the panel passes its own checks; the review says what approving it will send back
+    assert submitted["passed"] is True and submitted["failures"] == []
+    later = submitted["review"]["later"]
+    assert [(x["stage"], x["passed"]) for x in later] == [("ears", True), ("cutouts", False)]
+    assert [(f["check"], f["rule"], f["message"]) for f in later[1]["failures"]] == [
+        ("cutouts-on-face", "L150", off["message"])]
+    assert approved == {"ok": True, "approved": True, "next": "cutouts", "returned": ["cutouts"]}
+    assert [(s["id"], s["state"]) for s in stages] == [
+        ("sources", "approved"), ("panel", "approved"), ("ears", "approved"), ("cutouts", "open")]
+    # the ears were kept and passed, so they stay protected; the cutouts are open with what they held
+    assert early["ok"] is False and "approved and protected" in early["refused"]
+    assert fixed["result"] == {"ids": ["p3"], "face": "front", "count": 2}
+    assert again["passed"] is True and "later" not in again["review"]
+    assert last == {"ok": True, "approved": True, "next": None} and end is None
+    # the record holds the reopening and what the later stages answered, so it replays with no lint
+    kinds = [(a["stage"], a["type"]) for a in record["actions"][len(BUILT):]]
+    assert kinds == [(None, "reopen"), ("panel", "call"), ("panel", "submit"), ("panel", "verdict"),
+                     ("cutouts", "call"), ("cutouts", "call"), ("cutouts", "submit"), ("cutouts", "verdict")]
+    assert record["actions"][len(BUILT) + 2]["later"] == later
+    assert record["actions"][len(BUILT) + 3] == {"stage": "panel", "type": "verdict", "approved": True, "returned": ["cutouts"]}
+    assert replayed == {"files": replayed["files"], "record": record, "stage": None}
+    assert "width: 80\n" in replayed["files"][0]["text"] and "p3" not in replayed["files"][0]["text"]
+
+
+@needs_node
+def test_a_reopened_stage_may_change_its_output_and_the_stages_kept_after_it_stay_protected():
+    *_, files = run([*BUILT, {"do": "files"}], lint=[CLEAN] * 3, outputs=True, host={"known": None})
+    text = files[0]["text"]
+    *_, open_again, moved, submitted, _, pinned, back = run([
+        *BUILT, {"do": "reopen", "stage": "panel"}, call(**{**PANEL, "depth": 310}),
+        {"do": "check"}, {"do": "check", "files": edited(text, "at: [46, 12]", "at: [47, 12]")},
+        {"do": "submit"}, {"do": "verdict", "approved": True}, {"do": "check"},
+        {"do": "check", "files": edited(text, "depth: 300\n", "depth: 300.5\n")}],
+        lint=[CLEAN] * 4, outputs=True, host={"known": None})
+    # the panel is open, so its depth may move; the cutouts after it are still pinned
+    assert open_again == {"ok": True, "passed": True, "failures": [], "approved": ["sources", "ears", "cutouts"]}
+    assert [(f["stage"], f["message"][:60]) for f in moved["failures"]] == [
+        ("cutouts", "The cutouts stage is approved and its views.front.panel.cuto")]
+    assert submitted["review"]["output"]["chassis.depth"] == 310
+    # approved again, it is pinned at what its new review showed
+    assert pinned["passed"] is True and pinned["approved"] == ["sources", "panel", "ears", "cutouts"]
+    assert [f["message"] for f in back["failures"]] == [
+        "The panel stage is approved and its chassis.depth changed from 310 to 300.5. Reopen the panel stage to change it."]
+
+
 # ---- a file edited by hand (#1993) ---------------------------------------------
 # The procedure does not fix how an edit is made (ADR 0004): the page calls
 # tools, the skill may edit device.yaml. The edited file goes in with `submit`.
