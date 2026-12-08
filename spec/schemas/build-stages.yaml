@@ -674,7 +674,6 @@ stages:
       group and numbered, with a shared candidate built for any shared part
       the library lacks.
     output:
-      - groups
       - views.front.components
     instructions:
       guide: 'Stage 4: the components'
@@ -983,7 +982,11 @@ stages:
       The part in each opening of the rear face and the module in each bay,
       taken from the library through the parts check, each in its group and
       numbered.
+    # `groups` is the device's, and the rear adds its own (the supplies, the
+    # fans), so it is this stage's: the last one that writes it. A group the
+    # front made is not the rear's to change: the tool refuses it.
     output:
+      - groups
       - views.rear.components
     instructions:
       guide: 'Stage 4: the components'

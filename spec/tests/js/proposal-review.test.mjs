@@ -300,3 +300,108 @@ test('a components review lists each part with its group and number, and each sh
   assert.deepEqual(got.notices, notices);
   assert.deepEqual(got.candidates, candidates);
 });
+
+// ---- the rear face, the other four faces and the audit (#1996) -----------------------
+const REAR_FACE = FACE.replace('data-view="front"', 'data-view="rear"');
+const both = source => {
+  const asked = [];
+  return {asked, render: async (files, options) => {
+    asked.push(options);
+    return {device: 'sw-48', config: 'base', missing: [], faces: {front: FACE, rear: REAR_FACE},
+      dist: {'sw-48.source.json': JSON.stringify(source)}};
+  }};
+};
+const measured = more => {
+  const u = figure();
+  u.orthographic({box: [100, 50, 4500, 486], width: 440, height: 43.6});
+  return {document: 'sw-48.pdf', page: 4, view: 'face-on', width: 4700, height: 700, use: 'measure', status: u.status(), state: u.state(), ...more};
+};
+const REAR_SOURCE = {...SOURCE, groups: {psus: {term: 'PSU', role: 'service', 'index-origin': 1}},
+  views: {front: {size: {w: 440, h: 43.6}, panel: {cutouts: [{id: 'p1', at: [46, 12], size: [14.25, 10.4]}]}},
+    rear: {size: {w: 440, h: 43.6}, panel: {cutouts: [{id: 'gnd', at: [3, 30], size: [7, 7]}]},
+      components: {bays: [{id: 'psu-1', at: [366.6, 2], size: {w: 54, h: 40}, accepts: ['common/psu-ac-650@3'], group: 'psus', 'rel-pos': 1, default: 'common/psu-ac-650@3'}]}},
+    top: {size: {w: 440, h: 300}, empty: 'No top view in the datasheet; pages 1 to 12 were read.'}},
+  gaps: [{what: 'bottom-face', scope: ['bottom'], reason: 'vendor-silent', note: 'No document shows the underside.', wanted: 'A photograph of the underside.'}]};
+
+test('a review of a rear stage shows the rear face over the rear\'s own figure, and lists what the rear holds', async () => {
+  const sources = held({noFigure: 'none', unchecked: 'Not checked against a drawing: there is no face-on figure (none).',
+    faces: {front: {figure: null, noFigure: 'none', unchecked: 'Not checked against a drawing: there is no face-on figure (none).'},
+      rear: {figure: measured(), noFigure: null, unchecked: null}}});
+  const shows = [{id: 'cutouts-over-underlay', says: 'Every opening of the rear.'}, {id: 'cutouts-count', says: 'How many.'},
+    {id: 'components-list', says: 'Each part and bay.'}, {id: 'figure-alignment', says: 'The rear figure.'}];
+  const got = await reviewContent({review: {...REVIEW, stage: 'rear-cutouts', face: 'rear', shows}, files: FILES,
+    render: both(REAR_SOURCE).render, sources, hrefs: {rear: 'rear.png'}});
+  assert.equal(got.face, 'rear');
+  assert.equal(got.shows[0].figure, 'under');
+  assert.equal(got.shows[0].picture, stagePicture({face: REAR_FACE, underlay: {href: 'rear.png', placement: PLACED}}));
+  assert.deepEqual(got.shows[1].figures, [{name: 'Openings', value: '1'}, {name: 'gnd', value: 'rect, 7 x 7 mm, at 3, 30 mm'}]);
+  assert.deepEqual(got.shows[2].figures, [
+    {name: 'Parts', value: 'none: nothing is placed on the face'},
+    {name: 'Bays', value: '1'},
+    {name: 'Group psus', value: 'PSU, service, numbered from 1'},
+    {name: 'psu-1', value: 'a bay 54 x 40 mm, PSU 1 of psus, with common/psu-ac-650@3 in it, at 366.6, 2 mm'}]);
+  assert.equal(got.shows[3].figure, 'under');
+  assert.equal(got.shows[3].figures[0].value, 'sw-48.pdf, page 4');
+  // the front's stages still show the front, which has no figure here
+  const front = await reviewContent({review: {...REVIEW, stage: 'cutouts', shows}, files: FILES, render: both(REAR_SOURCE).render, sources, hrefs: {rear: 'rear.png'}});
+  assert.equal(front.shows[0].figure, 'none');
+  assert.deepEqual(front.shows[1].figures[1], {name: 'p1', value: 'rect, 14.25 x 10.4 mm, at 46, 12 mm'});
+});
+
+test('the review of the other four faces lists each with its size and where it was looked for, or why it is left out', async () => {
+  const got = await reviewContent({review: {...REVIEW, stage: 'faces', face: 'all', shows: [{id: 'faces-list', says: 'Each of the four faces.'}]},
+    files: FILES, render: both(REAR_SOURCE).render});
+  assert.deepEqual(got.shows[0].figures, [
+    {name: 'Top', value: '440 x 300 mm. No top view in the datasheet; pages 1 to 12 were read.'},
+    {name: 'Bottom', value: 'left out (vendor-silent): No document shows the underside. Wanted: A photograph of the underside.'},
+    {name: 'Left', value: 'not stated yet'},
+    {name: 'Right', value: 'not stated yet'}]);
+});
+
+test('the audit shows every port by name beside its source, each face beside its source at matched scale, the device for 3D, and how it is finished', async () => {
+  const ports = [
+    {face: 'front', id: 'p1', name: 'Port 1', group: 'sfp', ref: 'std/sfp@1', source: {document: 'sw-48.pdf', page: 2, where: 'Figure 1, callout 1'}},
+    {face: 'front', id: 'p2', name: 'Port 2', group: 'sfp', ref: 'std/sfp@1', source: null}];
+  const finished = {maturity: 'modelled', missing: [], clean: true,
+    unchecked: [{face: 'front', says: 'Not checked against a drawing: there is no face-on figure (none).'}],
+    faces: {front: 'built', rear: 'built', top: 'stated', bottom: 'stated', left: 'stated', right: 'stated'}};
+  const shows = ['ports-by-name', 'faces-beside-sources', 'device-3d', 'proposal-state'].map(id => ({id, says: id}));
+  const sources = held({faces: {front: {figure: null, noFigure: 'none', unchecked: finished.unchecked[0].says},
+    rear: {figure: measured(), noFigure: null, unchecked: null}}});
+  const r = both(REAR_SOURCE);
+  const got = await reviewContent({review: {...REVIEW, stage: 'audit', face: 'all', shows, ports, finished}, files: FILES, render: r.render,
+    sources, hrefs: {rear: 'rear.png'}});
+  assert.deepEqual(r.asked, [{}]);                       // drawn once, with its printing
+  const [named, beside, three, state] = got.shows;
+  assert.deepEqual(named.ports, [
+    {face: 'front', id: 'p1', name: 'Port 1', part: 'std/sfp@1', source: 'sw-48.pdf, page 2, Figure 1, callout 1'},
+    {face: 'front', id: 'p2', name: 'Port 2', part: 'std/sfp@1', source: null}]);
+  // the front has no figure: the model alone, and the mark; the rear is cut to the same millimetres as its source
+  assert.deepEqual(beside.faces.map(f => [f.face, f.figure, f.note]), [
+    ['front', 'none', 'Not checked against a drawing: there is no face-on figure (none).'], ['rear', 'matched', null]]);
+  assert.equal(beside.faces[0].model, stagePicture({face: FACE}));
+  const rear = beside.faces[1];
+  assert.equal(rear.model, stagePicture({face: REAR_FACE}));
+  assert.ok(rear.source.startsWith('<svg xmlns="http://www.w3.org/2000/svg" class="stage-picture" data-frame="mm" viewBox="0 -8.72 440 52.32">'), rear.source.slice(0, 200));
+  assert.ok(rear.source.includes('<image href="rear.png" x="-10" y="-5" width="470" height="70"'));
+  assert.equal(rear.model.match(/viewBox="([^"]+)"/)[1], rear.source.match(/viewBox="([^"]+)"/)[1]);
+  // the 3D object is built from the same drawing, by the viewer the page already has
+  assert.deepEqual({device: three.three.device, config: three.three.config, missing: three.missing, note: three.note},
+    {device: 'sw-48', config: 'base', missing: [], note: null});
+  assert.equal(typeof three.three.dist['sw-48.source.json'], 'string');
+  assert.deepEqual(state.figures, [
+    {name: 'Finished as', value: 'modelled: a clean proposal'},
+    {name: 'Missing', value: 'nothing'},
+    {name: 'Front', value: 'built. Not checked against a drawing: there is no face-on figure (none).'},
+    {name: 'Rear', value: 'built'},
+    {name: 'Top', value: 'stated'}, {name: 'Bottom', value: 'stated'}, {name: 'Left', value: 'stated'}, {name: 'Right', value: 'stated'}]);
+  // a draft says what is missing, and a device with a face missing has no 3D object to show
+  const draft = await reviewContent({review: {...REVIEW, stage: 'audit', face: 'all', shows, ports,
+    finished: {...finished, maturity: 'draft', clean: false, missing: ['The rear face is left out: no rear view. Wanted: a photograph.'], faces: {...finished.faces, rear: 'left-out'}}},
+    files: FILES, render: async () => ({device: 'sw-48', config: 'base', missing: ['rear'], faces: {front: FACE}, dist: {'sw-48.source.json': JSON.stringify(SOURCE)}}), sources});
+  assert.deepEqual(draft.shows[3].figures.slice(0, 2), [
+    {name: 'Finished as', value: 'draft: not a clean proposal'},
+    {name: 'Missing', value: 'The rear face is left out: no rear view. Wanted: a photograph.'}]);
+  assert.equal(draft.shows[2].note, 'The 3D object needs all six faces, and this proposal has no rear face.');
+  assert.deepEqual(draft.shows[1].faces.map(f => f.face), ['front']);
+});

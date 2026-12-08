@@ -493,6 +493,10 @@ const TOOLS = {
     writes: true,
     run(draft, a) {
       if (!SEGMENT.test(a.id)) return refuse(`a group's id is lower-case letters, digits and hyphens, got ${JSON.stringify(a.id)}`);
+      // a group belongs to the face that made it: the rear adds its own, and never rewrites the front's
+      const made = draft.groupFace[a.id];
+      if (made && made !== draft.face) return refuse(`the group ${a.id} was made for the ${made} face, which is approved. Parts of the ${draft.face} face may join it as it is; a group of their own takes another id`);
+      draft.groupFace[a.id] = draft.face;
       const group = { term: a.term, role: a.role, 'index-origin': a.origin ?? 1,
         ...(a.mixed ? { mixed: a.mixed } : {}), ...(a.attrs ? { attrs: copy(a.attrs) } : {}), ...(a.description ? { description: a.description } : {}) };
       draft.groups[a.id] = group;
@@ -851,7 +855,7 @@ const FACES = ['front', 'rear'];
 const newFace = () => ({ figure: null, noFigure: null, cutouts: [], noCutouts: null, legends: [], parts: null, placements: [], bays: [], sizes: {} });
 function newDraft() {
   const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, panel: null, ears: null, kits: [],
-    groups: {}, candidates: {}, sides: {}, leftOut: {}, cited: {}, finish: null, face: 'front', building: 'front', faces: Object.fromEntries(FACES.map(f => [f, newFace()])) };
+    groups: {}, groupFace: {}, candidates: {}, sides: {}, leftOut: {}, cited: {}, finish: null, face: 'front', building: 'front', faces: Object.fromEntries(FACES.map(f => [f, newFace()])) };
   for (const key of Object.keys(newFace())) {
     Object.defineProperty(draft, key, { get() { return this.faces[this.face][key]; }, set(v) { this.faces[this.face][key] = v; } });
   }

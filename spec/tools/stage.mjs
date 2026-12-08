@@ -68,6 +68,14 @@
 // in library/dist, so that stage needs a build) and the size of a library
 // part with the opening it composes (`proposal_stages.py --component`).
 //
+// THE REAR, THE OTHER FOUR FACES AND THE AUDIT (#1996). The rear is built by
+// the front's stages again, with a figure of its own: name it with `--figure`
+// on the `choose_figure` call of the stage that opens the rear. `status` also
+// answers `finished`: how the proposal is finished, what is missing, and
+// whether it is a clean proposal. The audit's review page lists every port by
+// name beside its source and puts each face beside its source over the same
+// millimetres. It does not draw the 3D object: the page says how to see it.
+//
 // THE SOURCE UNDERLAY is part of the build: `choose_figure` starts it and the
 // `underlay_*` tools of the sources stage scale, prove, check and place it, so
 // every step is in the action record. The figure goes UNDER the model only
@@ -173,7 +181,7 @@ export function reviewPage(content, { stage, device }) {
     if (s.undrawn) parts.push('<p class="note">This page does not draw this yet.</p>');
     for (const stop of s.stops ?? []) parts.push(`<p class="failed">${esc(stop)}</p>`);
     for (const notice of s.notices ?? []) parts.push(`<p class="note" data-notice>${esc(notice)} Approving this stage is your choice to carry on.</p>`);
-    if (s.note) parts.push(`<p class="note">${esc(s.note)}</p>`);
+    if (s.note && !s.three) parts.push(`<p class="note">${esc(s.note)}</p>`);
     if (s.picture) {
       parts.push(`<div class="picture">${s.picture}</div>`);
       if (s.figure === 'under' && s.picture.includes('class="stage-model"')) {
@@ -184,6 +192,22 @@ export function reviewPage(content, { stage, device }) {
     if (s.facts) parts.push(table(s.facts.map(f => [f.name, f.value, f.source])));
     if (s.gaps?.length) parts.push(`<h3>Not found in the documents</h3>${table(s.gaps.map(g => [g.name, g.note]))}`);
     if (s.figures?.length) parts.push(table(s.figures.map(f => [f.name, f.value])));
+    // the audit (#1996): every port by name beside its source, and each face beside its source
+    if (s.ports) {
+      parts.push(s.ports.length
+        ? `<table data-ports="${s.ports.length}"><tr><th>Port</th><th>Id</th><th>Face</th><th>Part</th><th>Source</th></tr>${s.ports.map(p =>
+          `<tr><th>${esc(p.name)}</th><td>${esc(p.id)}</td><td>${esc(p.face)}</td><td>${esc(p.part)}</td><td${p.source ? '' : ' class="failed"'}>${esc(p.source ?? 'no source named')}</td></tr>`).join('')}</table>`
+        : '<p class="note">The built faces hold no port.</p>');
+    }
+    for (const f of s.faces ?? []) {
+      parts.push(`<h3>The ${esc(f.face)} face</h3>${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}
+<div class="pair" data-face="${esc(f.face)}" data-figure="${esc(f.figure)}"><figure><figcaption>The model</figcaption><div class="picture">${f.model}</div></figure>${
+  f.source ? `<figure><figcaption>The source, over the same millimetres</figcaption><div class="picture">${f.source}</div></figure>`
+    : f.beside?.href ? `<figure><figcaption>The source, not to scale</figcaption><img class="beside" alt="the source figure" src="${esc(f.beside.href)}"></figure>` : ''}</div>`);
+    }
+    if (s.three) {
+      parts.push(`<p class="note" data-three>${s.note ? `${esc(s.note)} ` : ''}This page does not draw the 3D object. Write the proposal out with <code>stage.mjs files --out library</code>, build it with <code>./build.sh --device ${esc(s.three.device)}</code>, and open it in the viewer.</p>`);
+    }
     return `<section data-shows="${esc(s.id)}"><h2>${esc(s.says)}</h2>\n${parts.join('\n')}</section>`;
   }).join('\n');
   const checks = content.passed
@@ -216,6 +240,9 @@ h1 { font-size: 1.4rem; margin: 0 0 4px; } h2 { font-size: 1rem; margin: 28px 0 
 .face-outline { fill: none; stroke: #c2410c; stroke-width: 0.3; }
 h3 { font-size: 0.95rem; margin: 16px 0 6px; }
 img.beside { max-width: 100%; border: 1px solid var(--line); }
+.pair { display: grid; gap: 12px; } .pair figure { margin: 0; } .pair figcaption { color: var(--soft); margin-bottom: 4px; }
+.pair .stage-model { opacity: 1; }
+code { font: 13px ui-monospace, monospace; }
 table { border-collapse: collapse; } th, td { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-weight: 600; white-space: nowrap; }
 </style>
@@ -291,7 +318,7 @@ async function main(argv) {
   const save = () => writeFileSync(o.record, `${JSON.stringify(build.record(), null, 1)}\n`);
   switch (verb) {
     case 'start': save(); return { stage: build.stage() };
-    case 'status': return { stage: build.stage(), review: build.review(), stages: build.stages() };
+    case 'status': return { stage: build.stage(), review: build.review(), stages: build.stages(), finished: build.finished() };
     case 'call': {
       const r = await build.call(o._[0], JSON.parse(o._[1] ?? '{}'));
       save();
@@ -307,8 +334,9 @@ async function main(argv) {
       if (!review) throw new Error('no stage review is open; `submit` opens one when the stage\'s checks pass');
       if (!o.out) throw new Error('give --out <file>, the page to write');
       const sources = build.sources();
-      const href = sources.figure?.file ? pathToFileURL(sources.figure.file).href : null;
-      const content = await reviewContent({ review, files: build.files(), render: checkoutRender(), sources, href });
+      // each built face has a figure of its own: the page links the file the call named
+      const hrefs = Object.fromEntries(Object.entries(sources.faces).filter(([, f]) => f.figure?.file).map(([face, f]) => [face, pathToFileURL(f.figure.file).href]));
+      const content = await reviewContent({ review, files: build.files(), render: checkoutRender(), sources, hrefs });
       mkdirSync(dirname(resolve(o.out)), { recursive: true });
       writeFileSync(o.out, reviewPage(content, { stage: build.stage(), device: build.record().device }));
       return {

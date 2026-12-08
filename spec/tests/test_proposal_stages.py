@@ -63,7 +63,7 @@ def test_the_silkscreen_and_components_stages_are_the_guides_sections_and_each_o
         "check_parts", "add_candidate", "set_group", "place_component", "fill_cutouts", "set_bay", "move_components",
         "remove_components", "underlay_measure", "underlay_status"]
     assert silk["output"] == ["views.front.silkscreen"]
-    assert parts["output"] == ["groups", "views.front.components"]
+    assert parts["output"] == ["views.front.components"]
     assert [s["id"] for s in silk["review"]["shows"]] == ["legends-over-underlay", "legends-list"]
     assert [s["id"] for s in parts["review"]["shows"]] == ["components-over-underlay", "components-list"]
 
@@ -155,9 +155,11 @@ def test_a_stage_says_which_keys_of_the_device_are_its_output_and_they_are_read_
         "ears": {"chassis.ears": None, "chassis.kits": None},
         "cutouts": {"views.front.panel.cutouts": None},
         "silkscreen": {"views.front.silkscreen": []},
-        "components": {"groups": None, "views.front.components": None},
+        "components": {"views.front.components": None},
         "rear-panel": {"views.rear.size": None}, "rear-cutouts": {"views.rear.panel.cutouts": None},
-        "rear-silkscreen": {"views.rear.silkscreen": None}, "rear-components": {"views.rear.components": None},
+        "rear-silkscreen": {"views.rear.silkscreen": None},
+        # the groups are the device's, and the rear adds its own: the last stage that writes them owns them
+        "rear-components": {"groups": None, "views.rear.components": None},
         "faces": {"views.top": None, "views.bottom": None, "views.left": None, "views.right": None},
         "audit": {"maturity": None, "gaps": None}}
     # a file that does not parse has no output to protect or compare; lint's L0 says why
@@ -1286,6 +1288,20 @@ def test_a_supply_or_fan_slot_is_a_bay_filled_from_the_library_with_the_module_i
     assert gone["result"] == {"ids": ["fan-1"], "face": "rear", "count": 1}
 
 
+@needs_node
+def test_the_rear_adds_groups_of_its_own_and_never_rewrites_one_the_front_made():
+    host = {"known": None, "parts": ANSWER, "component": SFP_SIZE}
+    steps = FRONT_PORTS + REAR_METAL + [call("set_group", id="psus", term="PSU", role="service"),
+                                        call("set_group", **{**GROUP, "term": "Slot"}), {"do": "files"}]
+    own, front, files = run(steps, lint=[CLEAN] * 8, host=host)[-3:]
+    assert own["ok"] is True
+    assert front == {"ok": False, "refused":
+                     "set_group: the group sfp was made for the front face, which is approved. Parts of the rear face "
+                     "may join it as it is; a group of their own takes another id."}
+    import yaml
+    assert list(yaml.safe_load(files[0]["text"])["groups"]) == ["sfp", "psus"]
+
+
 
 # ---- the other four faces, and a face no document shows (#1996) ------------------
 REAR_DONE = REAR_METAL + APPROVE
@@ -1786,9 +1802,122 @@ def test_the_command_runs_the_silkscreen_and_the_components_with_the_librarys_pa
     assert "<th>Shared candidate</th><td>example/osfp-xd@1, in place of osfp-xd: shared candidate, new standard needed</td>" in html
     assert 'data-notice="shared-candidate">A shared candidate is a part the library does not hold yet' in html
     assert 'data-class="silkscreen"' in html            # the printing is drawn in this review
+    assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": "rear-panel"}
+    # and the record replays: the next call starts from it, with the front finished and the rear opening
+    assert command("status", *rec)["stage"]["id"] == "rear-panel"
+
+
+@needs_node
+@needs_build
+def test_the_command_builds_both_faces_states_the_other_four_and_the_audit_ends_in_a_clean_proposal(tmp_path):
+    # nothing is scripted: every check is the library's lint, the parts check reads this checkout's index, and
+    # the audit's review is drawn by the library's renderer. A build that passes the audit is a clean proposal:
+    # it lints with no error at maturity modelled, has all six faces, and its drawing builds the 3D object's source
+    rec = ("--record", tmp_path / "record.json")
+    started(rec)
+
+    def call(tool, **args):
+        r = command("call", *rec, tool, json.dumps(args))
+        assert r["ok"] is True, r
+        return r["result"]
+
+    def approve():
+        r = command("submit", *rec)
+        assert r["passed"] is True, [(f["check"], f["rule"], f["message"]) for f in r["failures"]]
+        return command("verdict", *rec, "approve")["next"]
+    call("set_panel", **PANEL)
+    approve()
+    call("set_ears", **EARS)
+    approve()
+    call("add_cutout_row", prefix="p", count=3, x=46, y=12, w=14.5, h=10, pitch=16)
+    approve()
+    call("add_legend_row", prefix="n", owner="p", count=3, x=53.25, y=26, pitch=16, size=2)
+    approve()
+    call("check_parts", list="vendor: Example\nmodel: SW-48\n- port: sfp | count: 3 | form: single | face: front\n")
+    call("set_group", id="sfp-plus", term="Port", role="traffic", attrs={"media": "sfp-plus", "speed": "10g"})
+    call("fill_cutouts", ids=["p1", "p2", "p3"], ref="std/sfp@1", group="sfp-plus")
+    assert approve() == "rear-panel"
+
+    # the rear: no figure of it, no opening in its metal, a legend for its one supply slot, and the slot as a bay
+    figure = tmp_path / "rear.png"
+    __import__("test_proposal_review").png(figure, 4700, 700)
+    chosen = command("call", *rec, "--figure", figure, "choose_figure", json.dumps(REAR))["result"]
+    assert chosen["face"] == "rear" and chosen["figure"]["file"] == str(figure)
+    call("underlay_set_scale", fit=[{"a": {"x": 100, "y": 50}, "b": {"x": 4500, "y": 50}, "mm": 440}],
+         proof={"a": {"x": 100, "y": 50}, "b": {"x": 100, "y": 486}, "mm": 43.6})
+    call("underlay_orthographic", box=[100, 50, 4500, 486], width=440, height=43.6)
+    call("underlay_set_origin", x=100, y=50)
+    assert approve() == "rear-cutouts"
+    call("no_cutouts", reason="The rear is one supply slot and a blank plate, install guide figure 6.")
+    assert approve() == "rear-silkscreen"
+    call("set_legend", id="psu-label", text="PSU 1", x=393.6, y=1.8, size=1.6, **{"for": "psu-1"})
+    assert approve() == "rear-components"
+    parts = call("check_parts", list="vendor: Example\nmodel: SW-48\n- part: common/psu-ac-650 | count: 1 | face: rear\n")
+    assert [(l["group"], l["ref"]) for l in parts["lines"]] == [("in-library", PSU)]
+    call("set_group", id="psus", term="PSU", role="service")
+    call("set_bay", **{**PSU_BAY, "y": 2.6})
+    assert approve() == "faces"
+    for face in ("top", "bottom", "left", "right"):
+        call("state_face", face=face, empty=SEARCHED.replace("top", face))
+    assert approve() == "audit"
+
+    assert call("cite_ports", face="front", ids=["p1", "p2", "p3"], document=SHEET, page=2, where="Figure 1")["left"] == 0
+    assert call("finish_proposal", maturity="modelled")["maturity"] == "modelled"
+    passed = command("submit", *rec)
+    assert passed["passed"] is True, [(f["check"], f["rule"], f["message"]) for f in passed["failures"]]
+    status = command("status", *rec)
+    assert status["finished"]["clean"] is True and set(status["finished"]["faces"].values()) == {"built", "stated"}
+    assert status["finished"]["unchecked"] == [{"face": "front", "says": "Not checked against a drawing: there is no "
+                                                "face-on figure (the datasheet has only a three-quarter photograph)."}]
+
+    # the proposal the audit passed: lint finds no error in it at maturity modelled, and it says modelled itself
+    files = command("files", *rec, "--out", tmp_path / "library")["files"]
+    import yaml
+    dev = yaml.safe_load(files[0]["text"])
+    assert dev["maturity"] == "modelled" and list(dev["views"]) == ["front", "rear", "top", "bottom", "left", "right"]
+    lint = subprocess.run([__import__("sys").executable, "-m", "portrayal.proposal", "--library", "library", "--schemas", "spec/schemas"],
+                          input=json.dumps(files), capture_output=True, text=True, cwd=ROOT,
+                          env={**__import__("os").environ, "PYTHONPATH": str(ROOT / "spec" / "tools")})
+    assert [x for x in json.loads(lint.stdout)["problems"] if x["severity"] == "error"] == []
+
+    # the audit's review page: every port by name beside its source, each face beside its source, and the 3D
+    page = tmp_path / "audit.html"
+    shown = command("review", *rec, "--out", page)
+    assert [s["id"] for s in shown["shows"]] == ["ports-by-name", "faces-beside-sources", "device-3d", "proposal-state"]
+    assert not any(s.get("undrawn") for s in shown["shows"])
+    html = page.read_text()
+    assert '<table data-ports="3">' in html
+    assert f"<tr><th>Port 1</th><td>p1</td><td>front</td><td>std/sfp@1</td><td>{SHEET}, page 2, Figure 1</td></tr>" in html
+    # the rear is beside its figure over the same millimetres; the front has none and says so
+    assert '<div class="pair" data-face="rear" data-figure="matched">' in html and figure.as_uri() in html
+    assert '<div class="pair" data-face="front" data-figure="none">' in html
+    assert "<th>Finished as</th><td>modelled: a clean proposal</td>" in html
+    # all six faces are drawn, which is what the 3D object is built from
+    assert "The 3D object needs all six faces" not in html and "data-three" in html
     assert command("verdict", *rec, "approve") == {"ok": True, "approved": True, "next": None}
-    # and the record replays: the next call starts from it
     assert command("status", *rec)["stage"] is None
+
+
+
+# ---- the published index says which opening a part composes (#1996) ---------------
+
+def test_the_published_index_says_which_opening_a_part_composes_so_a_page_centres_it_as_the_checkout_does():
+    # a cage under a lamp band is centred by the opening it composes, not by its footprint (L39). The checkout
+    # reads that from the contracts; a page reads components.json, so the index has to say it too
+    import onebuild
+    index = json.loads((onebuild.components_index() / "components.json").read_text())["components"]
+    by_ref = {f"{c['ns']}/{c['name']}@{c['major'][1:]}": c for c in index}
+    cage = proposal_stages.component("common/qsfp28-cage@3", ROOT / "library")
+    assert cage["opening"] == {"at": [0.25, 4.2], "size": [18.5, 9.58]}
+    assert by_ref["common/qsfp28-cage@3"]["opening"] == cage["opening"]
+    # a part that is its own opening publishes none, and the checkout answers none
+    assert "opening" not in by_ref["std/sfp@1"] and "opening" not in proposal_stages.component("std/sfp@1", ROOT / "library")
+    # every part the index gives an opening is one the checkout gives the same
+    with_opening = [r for r, c in by_ref.items() if "opening" in c]
+    assert len(with_opening) > 5
+    for r in with_opening[:25]:
+        assert proposal_stages.component(r, ROOT / "library")["opening"] == by_ref[r]["opening"], r
+
 
 
 # ---- the modelling skill follows the same procedure (#1993, ADR 0004) -----------

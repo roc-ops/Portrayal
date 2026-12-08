@@ -326,6 +326,11 @@ def kit_entry(ref, ns, major, data):
     return row
 
 
+def _opening(ref, roots):
+    from portrayal.proposal_stages import opening
+    return opening(ref, roots)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--library", action="append", required=True)
@@ -396,6 +401,12 @@ def main():
                 # reverse of `parts` below, which lists what THIS one composes.
                 "composed-by": composers.get(ref, 0),
                 "size": data["size"], "description": data.get("description", ""),
+                # THE OPENING THE PART COMPOSES (#1996), in its own frame, for a
+                # part that is not its own opening: a cage under a lamp band. A
+                # tool that centres the part in a cutout centres THIS, as lint's
+                # L39 measures it, and a page holding only this index could not
+                # know it. Left out of every part that composes none.
+                **({"opening": composed} if (composed := _opening(ref, args.library)) else {}),
                 # WHERE EACH DIMENSION CAME FROM, per dimension, and it is here for the
                 # same reason relief-confidence is: without it a value that is IMPOSSIBLE
                 # is indistinguishable from one nobody has measured. `known-wrong` is the
