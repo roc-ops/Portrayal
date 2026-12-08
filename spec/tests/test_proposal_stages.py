@@ -74,7 +74,7 @@ def test_the_sources_stage_is_the_guides_section_on_sources_and_owns_the_facts_a
         GUIDE.read_text(), "Before you draw anything: sort the sources").strip()
     names = [t["name"] for t in sources["tools"]]
     assert names == ["list_sources", "read_page", "look_at_page", "set_device", "set_fact", "set_gap",
-                     "choose_figure", "no_figure", "underlay_set_scale", "underlay_measure",
+                     "cite_document", "choose_figure", "no_figure", "underlay_set_scale", "underlay_measure",
                      "underlay_orthographic", "underlay_set_origin", "underlay_shift", "underlay_rescale",
                      "underlay_status"]
     tools = {t["name"]: t["inputSchema"] for t in sources["tools"]}
@@ -480,7 +480,8 @@ def test_the_open_stage_gives_its_tools_and_a_call_writes_the_panel_into_the_pro
     assert [(f["box"], f["path"]) for f in files] == [("device", "example/sw-48/device.yaml")]
     import yaml
     dev = yaml.safe_load(files[0]["text"])
-    assert dev["chassis"] == {"width": 440, "height": 43.6, "depth": 300, "ru": 1}
+    # the airflow the sources stage read is the chassis's own word (#1998)
+    assert dev["chassis"] == {"width": 440, "height": 43.6, "depth": 300, "ru": 1, "airflow": "front-to-back"}
     assert dev["views"] == {"front": {"size": {"w": 440, "h": 43.6}}}
     assert (dev["name"], dev["manufacturer"], dev["model"], dev["maturity"]) == ("sw-48", "Example", "SW-48", "draft")
     assert dev["provenance"]["chassis"] == {"confidence": "datasheet", "note": PANEL["source"]}
@@ -583,7 +584,7 @@ def test_the_action_record_lists_calls_and_verdicts_and_replaying_it_gives_the_s
     # three checks are scripted, so the replay is shown to ask lint nothing
     *_, files, record, replayed = panel_run(steps + [{"do": "files"}, {"do": "record"}, {"do": "replay"}],
                                       lint=[L125, CLEAN, CLEAN])
-    assert record["format"] == 2
+    assert record["format"] == 3
     assert record["device"] == {**DEVICE, "profile": "networking"}
     before = record["actions"][:len(SOURCES)]
     assert {a["stage"] for a in before} == {"sources"} and before[-1]["type"] == "verdict"
@@ -645,7 +646,96 @@ def test_a_record_replays_the_device_the_facts_and_the_alignment_and_asks_the_ho
                        input=json.dumps({"stages": definitions(), "cases": {"case": {
                            "steps": [{"do": "replay", "record": old}]}}}))
     (step,) = json.loads(p.stdout.strip().splitlines()[-1])["results"]["case"]["steps"]
-    assert "not an action record of format 2 (it is format 1" in step["threw"]
+    assert "not an action record of format 3 (it is format 1" in step["threw"]
+
+
+@needs_node
+def test_a_record_in_an_earlier_format_is_refused_in_words_and_never_replays_into_another_proposal():
+    # the record's shape changed while the stages were built: a call made then answers differently now, and since
+    # #1998 the same calls write the facts into the file. So a record says its format, and an old one is refused.
+    *_, record = run([*STATED, {"do": "record"}], host={"known": None})
+    assert record["format"] == 3
+    p = subprocess.run(["node", str(SCRIPT)], capture_output=True, text=True, cwd=ROOT, timeout=300,
+                       input=json.dumps({"stages": definitions(), "cases": {"case": {"steps": [
+                           {"do": "replay", "record": {**record, "format": 2}},
+                           {"do": "replay", "record": {**record, "format": 4}},
+                           {"do": "replay", "record": {"actions": []}}]}}}))
+    old, new, none = json.loads(p.stdout.strip().splitlines()[-1])["results"]["case"]["steps"]
+    assert (
+        "replayRecord: not an action record of format 3 (it is format 2, which an earlier version of the staged build "
+        "wrote: replayed now it would not rebuild the same proposal, so it is not replayed. Build the device again, "
+        "or replay it with the version that made it)") in old["threw"]
+    assert (
+        "replayRecord: not an action record of format 3 (it is format 4, which a later version of the staged build "
+        "wrote: update this one to replay it)") in new["threw"]
+    assert "replayRecord: not an action record of format 3\n" in none["threw"]
+
+
+# ---- what the documents said reaches the device file (#1998) ----------------------
+# The facts, the gaps and where each was read are held by the sources stage. A
+# clean proposal carries them in device.yaml, wherever the device format has a
+# place for them, so a maintainer who takes the zip is handed the file and not
+# a record to copy out of.
+
+GUIDE_DOC = "sw-48-install-guide.pdf"
+
+
+@needs_node
+def test_the_facts_the_gaps_and_where_each_was_read_are_written_into_the_device_file():
+    steps = [call("set_device", **SET_DEVICE),
+             *(fact(name) for name in FACTS if name != "airflow"),
+             fact("weight", "6.2 kg (13.7 lb)", page=4, where="Table 3, the Weight row"),
+             call("set_gap", fact="airflow", note="The datasheet and the install guide state no direction."),
+             call("cite_document", document=SHEET, kind="datasheet", title="SW-48 Series Data Sheet",
+                  link="https://example.com/sw-48-datasheet.pdf"),
+             call("cite_document", document=GUIDE_DOC, title="SW-48 Hardware Installation Guide"),
+             call("no_figure", reason="the datasheet has only a three-quarter photograph"),
+             {"do": "submit"}, {"do": "verdict", "approved": True}, call(), {"do": "submit"}, {"do": "files"}]
+    *_, cited, guide, _, _, _, _, submitted, files = run(steps, host={"known": None})
+    assert cited == {"ok": True, "result": {"document": SHEET, "kind": "datasheet", "title": "SW-48 Series Data Sheet",
+                                            "link": "https://example.com/sw-48-datasheet.pdf"}}
+    assert guide["result"] == {"document": GUIDE_DOC, "kind": "guide", "title": "SW-48 Hardware Installation Guide"}
+    # the library's own lint reads the file with the facts in it, and the panel still goes to review
+    assert submitted["passed"] is True, submitted["failures"]
+    import yaml
+    device = yaml.safe_load(files[0]["text"])
+    # each part number is a key, as the format keeps them, and says where it was read
+    assert device["part-numbers"] == {"SW-48-AC": f"{SHEET}, page 3", "SW-48-DC": f"{SHEET}, page 3"}
+    assert device["datasheet"] == {"title": "SW-48 Series Data Sheet", "url": "https://example.com/sw-48-datasheet.pdf"}
+    assert device["references"] == [{"title": "SW-48 Hardware Installation Guide"}]
+    # a weight in kilograms is the chassis's own figure; the power is kept as the document states it
+    assert device["chassis"]["weight-kg"] == 6.2
+    assert device["attrs"] == {"power": {"power-note": "150 W maximum"}}
+    # every fact as stated, with its document and page, is the provenance of the facts
+    assert device["provenance"]["facts"] == {"confidence": "datasheet", "note": (
+        f"Part numbers: SW-48-AC, SW-48-DC ({SHEET}, page 3). Width: 440 mm ({SHEET}, page 3). "
+        f"Height: 43.6 mm ({SHEET}, page 3). Depth: 300 mm ({SHEET}, page 3). Rack units: 1 ({SHEET}, page 3). "
+        f"Power: 150 W maximum ({SHEET}, page 3). Weight: 6.2 kg (13.7 lb) ({SHEET}, page 4, Table 3, the Weight row).")}
+    # a fact no document states is a gap of the device, never a guess
+    assert device["gaps"] == [{"what": "airflow", "reason": "vendor-silent",
+                               "note": "The datasheet and the install guide state no direction.",
+                               "wanted": "A document that states the airflow."}]
+    # and a face built with no figure says so in the file a maintainer reads
+    assert device["provenance"]["front-face"] == {"note": (
+        "Not checked against a drawing: there is no face-on figure (the datasheet has only a three-quarter photograph).")}
+
+
+@needs_node
+def test_every_document_the_build_cites_is_listed_by_its_title_and_a_made_up_link_is_refused():
+    bad, _, _, _, held = run([
+        call("cite_document", document=SHEET, title="SW-48 Series Data Sheet", link="the vendor's site"),
+        call("set_device", **SET_DEVICE), fact("power", page=3),
+        call("cite_document", document=GUIDE_DOC, title="SW-48 Hardware Installation Guide", kind="guide",
+             link="https://example.com/guide.pdf"),
+        {"do": "sources"}], host={"known": None})
+    assert bad == {"ok": False, "refused":
+                   "cite_document: `link` is the web address the document was obtained from, got \"the vendor's site\". "
+                   "Leave it out when the person gave none."}
+    # a document nobody gave a title is cited by the name the person's file has
+    assert held["documents"] == [
+        {"document": SHEET, "kind": "guide", "title": SHEET},
+        {"document": GUIDE_DOC, "kind": "guide", "title": "SW-48 Hardware Installation Guide",
+         "link": "https://example.com/guide.pdf"}]
 
 
 # ---- the ears and the kits (#1994) ----------------------------------------------
@@ -1586,6 +1676,43 @@ def test_the_checkout_command_runs_both_stages_to_an_approval_and_writes_the_pro
 
 
 @needs_node
+def test_a_maintainer_replays_the_record_a_proposal_came_with_and_is_told_whether_it_rebuilds_that_proposal(tmp_path):
+    # the page's zip, unzipped: the action record beside the proposal's files, laid out as the library lays them out
+    record = tmp_path / "work.json"
+    rec = ("--record", record)
+    started(rec)
+    command("call", *rec, "set_panel", json.dumps(PANEL))
+    zipped = tmp_path / "unzipped"
+    command("files", *rec, "--out", zipped)
+    shutil.copy(record, zipped / "record.json")
+    device = zipped / "devices" / "example" / "sw-48" / "device.yaml"
+    was = record.read_text()
+    out = command("replay", "--record", zipped / "record.json", "--proposal", zipped, "--out", tmp_path / "library")
+    assert out["same"] is True and out["differs"] == []
+    assert out["files"] == ["devices/example/sw-48/device.yaml"]
+    assert out["stage"] == "panel" and out["finished"]["maturity"] is None
+    assert "Submit" in out["next"]
+    # the replay writes the proposal where the checkout builds it, and changes nothing in the record
+    assert (tmp_path / "library" / "devices" / "example" / "sw-48" / "device.yaml").read_text() == device.read_text()
+    assert (zipped / "record.json").read_text() == was
+    # a file that is not what the record builds is named, and the command exits 1
+    device.write_text(device.read_text().replace("width: 440\n", "width: 441\n"))
+    (zipped / "components" / "example" / "psu" / "v1").mkdir(parents=True)
+    (zipped / "components" / "example" / "psu" / "v1" / "contract.yaml").write_text("format: 1\n")
+    out = command("replay", "--record", zipped / "record.json", "--proposal", zipped, status=1)
+    assert out["same"] is False
+    assert out["differs"] == [
+        {"path": "devices/example/sw-48/device.yaml", "why": "the record builds a different file"},
+        {"path": "components/example/psu/v1/contract.yaml", "why": "the record does not build this file"}]
+    assert "Do not take" in out["next"]
+    # a record an earlier version wrote is refused in words
+    old = json.loads(was)
+    (zipped / "record.json").write_text(json.dumps({**old, "format": 2}))
+    said = command("replay", "--record", zipped / "record.json", "--proposal", zipped, ok=False)
+    assert "not an action record of format 3 (it is format 2, which an earlier version" in said
+
+
+@needs_node
 def test_the_checkout_command_says_what_it_needs():
     assert "give --record" in command("status", ok=False)
     assert "no command" in command("approve", "--record", "nowhere.json", ok=False)
@@ -1910,6 +2037,23 @@ def test_the_skill_runs_the_stage_command_stops_at_a_review_and_holds_no_stage_i
                   if line.startswith("|") and line.split("|")[2].strip() == stage["title"].lower()]
         assert "stage.mjs status" in row, row
         assert [rule for c in stage["checks"] for rule in c.get("lint", []) if re.search(rf"\b{rule}\b", row)] == [], row
+
+
+def test_the_skill_says_how_a_proposal_zip_from_the_page_is_taken_into_a_checkout():
+    skill = SKILL.read_text()
+    head = "## Taking in a proposal from the Add a device page"
+    assert head in skill
+    section = " ".join(skill.split(head)[1].split("\n## ")[0].split())
+    # the record is replayed first, against the files it came with, and written into the checkout
+    assert "stage.mjs replay --record <unzipped>/record.json --proposal <unzipped> --out library" in section
+    # then the same Submit steps as any other device; the section does not repeat them
+    assert skill.index("## Build in stages") < skill.index(head) < skill.index("## Submit: the steps after Gate 5")
+    assert "Submit steps" in section and "devicelock" not in section and "publish.sh" not in section
+    # what the zip says a maintainer has to look at
+    for said in ("SUBMISSION.md", "shared candidate", "new standard needed", "Not checked against a drawing", "draft"):
+        assert said in section, said
+    # and the sign-off is still the human contributor's
+    assert "Signed-off-by" in section
 
 
 def test_the_submit_steps_stay_in_the_skill_after_the_staged_procedure():

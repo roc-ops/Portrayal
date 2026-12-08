@@ -197,7 +197,7 @@ export { componentBoxes } from './proposal-components.js';
 
 // THE STAGED BUILD (#1986, spec #1984): a proposal built one build stage at a
 // time, with a stage review after each; see proposal-stages.js.
-export { createStagedBuild, replayRecord, loadStages } from './proposal-stages.js';
+export { createStagedBuild, replayRecord, loadStages, recordRefusal, RECORD_FORMAT } from './proposal-stages.js';
 
 // THE SOURCE UNDERLAY (#1987, #1993): a figure scaled to millimetres, proved,
 // and laid under the model; see proposal-underlay.js.

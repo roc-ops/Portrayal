@@ -25,6 +25,7 @@
 //   node spec/tools/stage.mjs reopen  --record r.json panel
 //   node spec/tools/stage.mjs reopen  --record r.json part-body --part acme/psu-150w@1
 //   node spec/tools/stage.mjs pins    --record r.json --out pins.json
+//   node spec/tools/stage.mjs replay  --record zip/record.json --proposal zip [--out library]
 //
 // Every answer is one JSON document on stdout. `status` is the open stage with
 // its instructions, tools, checks and review. `files --out` writes the proposal
@@ -51,6 +52,15 @@
 // write those files by hand under `<folder>/components/` and hand them in with
 // `submit --from <folder>`, as it does the device. `reopen <stage> --part <ref>`
 // opens an approved stage of a built part again, on the person's word only.
+//
+// A PROPOSAL FROM THE ADD A DEVICE PAGE (#1998) arrives as a zip: the
+// proposal's files laid out as the library lays them out, and `record.json`,
+// the action record they were built by. `replay --record <zip>/record.json
+// --proposal <zip>` builds the record again with no model, no lint and no
+// document, and compares what it builds with the files in the zip, file by
+// file. It exits 0 when they are the same and 1 when they are not, naming
+// each file. With `--out <folder>` a proposal that is the same is written
+// there. A record of another format is refused in words, exit 2.
 //
 // THE CHECK WITH NO RECORD (#1994). The record is the session's and is not
 // committed, so `check` cannot run where the record is not. `pins --out` writes
@@ -91,7 +101,7 @@
 // once it may be measured; otherwise the page shows it beside the model and
 // says the face is not checked against a drawing.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createStagedBuild, replayRecord } from '../../kit/proposal-stages.js';
@@ -292,7 +302,7 @@ function options(argv) {
   return o;
 }
 
-const VERBS = ['definition', 'start', 'status', 'call', 'submit', 'verdict', 'reopen', 'files', 'check', 'pins', 'review'];
+const VERBS = ['definition', 'start', 'status', 'call', 'submit', 'verdict', 'reopen', 'files', 'check', 'pins', 'review', 'replay'];
 
 async function main(argv) {
   const [verb, ...rest] = argv;
@@ -331,6 +341,15 @@ async function main(argv) {
     return [{ box: 'device', path, text: readFileSync(at, 'utf8') }, ...own];
   };
   const save = () => writeFileSync(o.record, `${JSON.stringify(build.record(), null, 1)}\n`);
+  // where a file of the proposal lies under a library folder
+  const placed = f => `${f.box === 'device' || f.box === 'layout' ? 'devices' : 'components'}/${f.path}`;
+  const write = (files, out) => {
+    for (const f of files) {
+      const to = join(out, placed(f));
+      mkdirSync(dirname(to), { recursive: true });
+      writeFileSync(to, f.text);
+    }
+  };
   switch (verb) {
     case 'start': save(); return { stage: build.stage() };
     case 'status': return { stage: build.stage(), review: build.review(), stages: build.stages(), runs: build.runs(), finished: build.finished() };
@@ -385,14 +404,36 @@ async function main(argv) {
     }
     case 'files': {
       const files = build.files();
-      if (o.out) {
-        for (const f of files) {
-          const to = join(o.out, f.box === 'device' || f.box === 'layout' ? 'devices' : 'components', f.path);
-          mkdirSync(dirname(to), { recursive: true });
-          writeFileSync(to, f.text);
-        }
-      }
+      if (o.out) write(files, o.out);
       return { files };
+    }
+    case 'replay': {
+      // The record was replayed above, with no model, no lint and no host. What
+      // it builds is compared with the files the proposal came with.
+      if (!o.proposal) throw new Error('give --proposal <folder>, the unzipped proposal the record came with');
+      const built = new Map(build.files().map(f => [placed(f), f.text]));
+      const came = [];
+      const walk = dir => {
+        if (!existsSync(join(o.proposal, dir))) return;
+        for (const e of readdirSync(join(o.proposal, dir), { withFileTypes: true })) {
+          if (e.isDirectory()) walk(`${dir}/${e.name}`); else came.push(`${dir}/${e.name}`);
+        }
+      };
+      walk('devices');
+      walk('components');
+      const differs = [
+        ...[...built].filter(([path, text]) => !came.includes(path) || readFileSync(join(o.proposal, path), 'utf8') !== text)
+          .map(([path]) => ({ path, why: came.includes(path) ? 'the record builds a different file' : 'the proposal does not hold this file, which the record builds' })),
+        ...came.filter(path => !built.has(path)).sort().map(path => ({ path, why: 'the record does not build this file' })),
+      ];
+      const same = !differs.length;
+      if (same && o.out) write(build.files(), o.out);
+      return {
+        same, differs, files: [...built.keys()], stage: build.stage()?.id ?? null, finished: build.finished(),
+        next: same
+          ? `The record rebuilds the proposal it came with${o.out ? `, and it is written under ${o.out}` : ''}. Go on with the Submit steps: the lock, the exports, the changelog, the tests, preflight and the sign-off.`
+          : 'Do not take these files as they are: they are not what the record builds. Ask the contributor for the zip the page made, or build from the record with `files --out`.',
+      };
     }
     default: throw new Error(`no command ${JSON.stringify(verb)}`);
   }
@@ -403,6 +444,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     out => {
       console.log(JSON.stringify(out, null, 1));
       if (process.argv[2] === 'check' && out.passed !== true) process.exitCode = 1;
+      if (process.argv[2] === 'replay' && out.same !== true) process.exitCode = 1;
     },
     e => { console.error(`stage: ${e.message}`); process.exit(2); },
   );
