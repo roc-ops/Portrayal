@@ -186,6 +186,7 @@ def test_a_part_the_library_has_is_set_aside_and_the_visitor_is_told(linted):
     assert errors(r) == []
 
 
+@pytest.mark.heavy
 def test_the_viewer_indexes_never_meet_the_set_aside_part(drawn):
     """The proposal's own components.json holds its new part and not the one
     the library has, so the kit's layered index does not report a clash."""
