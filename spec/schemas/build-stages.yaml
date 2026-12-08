@@ -63,7 +63,44 @@
 #                 each an `id` the page draws and the sentence that names it.
 #
 # The stages are listed in the order they open.
+#
+# THE REAR HAS NO EARS STAGE, and that is meant. The spec runs the panel to
+# the components again for the rear, and the definitions below run four of the
+# five: `rear-panel`, `rear-cutouts`, `rear-silkscreen`, `rear-components`. The
+# ears and the kits are stated once, by the front's `ears` stage, because they
+# belong to the chassis and are written under `chassis`, which has no face. The
+# rear's size is the chassis's as well, so `rear-panel` chooses and proves the
+# rear's own figure and writes no size of its own. docs/modelling-a-device.md
+# says the same under "The rear face and its figure".
 format: 1
+
+# WHAT EVERY AGENT CONNECTION TELLS ITS AI, once (ADR 0004). The page reaches
+# an AI two ways, by an API key and through a relay, and a checkout a third
+# (`stage.mjs status`). The rules they all state are here, beside the stages,
+# and are packaged with them in `stages.json` as `agent`. A connection adds
+# only what is its own: how its AI loops, and which tool or channel an answer
+# goes through.
+#   rules   each an `id` and the sentence, `says`
+#   rear    the sentence a stage with `face: rear` adds
+# A connection may put a sentence inside a quoted shell argument, so none holds
+# a quote mark, a backtick or a line break. `proposal_stages.py` refuses one.
+agent:
+  rules:
+    - id: sizes
+      says: >-
+        Take every size and position from what the person says, from their
+        documents or from the answer of a tool. Never estimate one from memory
+        of a similar product. If a number is missing, ask for it.
+    - id: answer
+      says: >-
+        The person reads only the chat on the page. Say everything meant for
+        them there, short and in plain words: what was done, with the numbers,
+        or the one question that needs an answer.
+  rear: >-
+    This stage builds the rear face. The tools are the ones the front face was
+    built with, and in this stage they write the rear. Read the section of the
+    guide for the rear, and measure on the figure of the rear, never on the
+    figure of the front.
 
 # How many failed submissions one stage takes before its review opens anyway,
 # with the failures listed, so a person is never left watching an agent loop.

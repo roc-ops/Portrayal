@@ -65,7 +65,7 @@ _Avoid_: resolved parts, BOM
 ### Building a proposal in stages
 
 **Build stage**:
-One layer of a proposal, built and checked before the next begins: sources, panel, ears and kits, cutouts, silkscreen, components, audit.
+One part of the work on a proposal, built and checked before the next begins. The front is built first: sources, panel, ears and kits, cutouts, silkscreen, components. The rear follows with its own figure, cutouts, silkscreen and components, then the other four faces, then the audit. The rear has no ears stage: the ears and kits belong to the chassis and are stated once, with the front.
 _Avoid_: step, phase, layer (a layer is what a stage draws)
 
 **Stage review**:
@@ -73,7 +73,7 @@ The stop at the end of a build stage, where the person building approves it or s
 _Avoid_: gate (a gate is a check a tool runs), approval step
 
 **Side run**:
-A short run of build stages inside a stage of the device, with stage reviews of its own. A part the library lacks, a new vendor component or a shared candidate, is built in one from the components stage, and the work returns there to place it.
+A short run of build stages inside a stage of the device, with stage reviews of its own. A component the library lacks, a new vendor component or a shared candidate, is built in one from the components stage, and the work returns there to place it.
 
 **Source underlay**:
 A face-on figure from the sources, scaled to millimetres and shown beneath the proposal while it is built.

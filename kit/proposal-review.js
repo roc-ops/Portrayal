@@ -34,6 +34,7 @@
 // figure.
 import { SVG_NS, markup, underlayTree } from './proposal-underlay.js';
 import { partFigures, partPaths, partShapes } from './proposal-part.js';
+import { citedAt } from './proposal-stages.js';
 
 const round = v => Math.round((v + Number.EPSILON) * 1000) / 1000 || 0;
 
@@ -96,7 +97,7 @@ async function over(ctx, options) {
 const FACT_NAMES = { 'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth',
   'rack-units': 'Rack units', weight: 'Weight', power: 'Power', airflow: 'Airflow' };
 const factName = id => FACT_NAMES[id] ?? id;
-const cited = s => (s?.document ? `${s.document}, page ${s.page}${s.where ? `, ${s.where}` : ''}` : null);
+const cited = s => (s?.document ? citedAt(s) : null);
 
 function factsTable({ sources }) {
   if (!sources) return { undrawn: true };

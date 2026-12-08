@@ -13,6 +13,7 @@ import json
 import re
 
 import pytest
+import yaml
 
 from portrayal import proposal_prompts, proposal_stages
 
@@ -20,6 +21,12 @@ from test_proposal_stages import CANDIDATE_AT, CLEAN, EARS, PANEL, SKILL, comman
 
 
 # ---- the definitions ----------------------------------------------------------
+
+def by_id(stages, sid):
+    """The stage with this id: a stage is looked up by name, so one added before it moves no assertion."""
+    (found,) = [s for s in stages if s["id"] == sid]
+    return found
+
 
 def test_the_side_run_is_defined_once_with_its_own_stages_each_with_tools_checks_and_a_review():
     doc = definitions()
@@ -36,20 +43,28 @@ def test_the_side_run_is_defined_once_with_its_own_stages_each_with_tools_checks
             assert t["name"] and t["description"] and t["inputSchema"]["type"] == "object", t
         for c in s["checks"]:
             assert c["id"] and c["says"] and len([k for k in proposal_stages.KINDS if c.get(k)]) == 1, c
-    # the tool that opens the run belongs to a stage of the device, and to one only
+    # the tool that opens the run belongs to the device's stages, never to a stage of a run: the front's
+    # components stage defines it, and the rear's offers it again (#1996), so a part is built for either face
     holders = [s["id"] for s in doc["stages"] if any(t["name"] == "build_component" for t in s["tools"])]
-    # the front's components stage defines it, and the rear's offers it again (#1996): a part is built for either face
     assert holders == ["components", "rear-components"]
+    assert not any(t["name"] == "build_component" for s in side["stages"] for t in s["tools"])
     # a stage of the run owns files of the part, where a stage of the device owns keys of device.yaml
     assert [s["output"] for s in side["stages"]] == [["contract.yaml"], ["skins/default.svg"]]
-    # a tool is still defined once across the device's stages and the run's
-    names = [t["name"] for s in [*doc["stages"], *side["stages"]] for t in s["tools"]]
-    # (the rear's stages offer the front's tools again with `same:`, #1996, so "once" is read in the definition)
-    source = SOURCE.read_text()
-    assert len(set(names)) > 40
-    assert [n for n in sorted(set(names)) if len(re.findall(rf"^\s+- name: {n}$", source, re.M)) != 1] == []
+    # a tool is still defined once across the device's stages and the run's. The loader is asked, not the
+    # file: a stage that offers a tool again (`same:`, #1996) is handed the one definition, whole
+    offered = [t for s in [*doc["stages"], *side["stages"]] for t in s["tools"]]
+    by_name = {}
+    for t in offered:
+        by_name.setdefault(t["name"], []).append(t)
+    assert len(by_name) > 40 and len(offered) > len(by_name)          # some tool really is offered twice
+    assert [n for n, defs in sorted(by_name.items()) if any(d != defs[0] for d in defs)] == []
+    # and a second definition of a name is refused by the loader, in a side run as in the device's stages
+    raw = yaml.safe_load(SOURCE.read_text())
+    raw["side-runs"][0]["stages"][1]["tools"].append(dict(raw["side-runs"][0]["stages"][0]["tools"][0]))
+    with pytest.raises(ValueError, match="defined twice"):
+        proposal_stages.stages(yaml.safe_dump(raw), guide)
     # the whole-file hand-in is gone: a shared candidate is built in the side run too
-    assert "add_candidate" not in names
+    assert "add_candidate" not in by_name
 
 
 # ---- the side run, driven as an agent and a person drive it ---------------------
@@ -341,7 +356,7 @@ def test_only_the_person_reopens_a_stage_of_a_built_part_and_the_stage_after_it_
     assert again["passed"] is True and [(l["stage"], l["passed"]) for l in again["review"]["later"]] == [("part-face", False)]
     assert verdict == {"ok": True, "approved": True, "next": "part-face", "returned": ["part-face"]}
     assert face["id"] == "part-face"
-    assert done["built"] == {"part": PSU, "run": "component"} and stages[5] == {"id": "components", "title": "The components", "state": "open"}
+    assert done["built"] == {"part": PSU, "run": "component"} and by_id(stages, "components") == {"id": "components", "title": "The components", "state": "open"}
     assert replayed["stage"]["id"] == "components" and 'viewBox="0 0 16 10"' in replayed["files"][2]["text"]
 
 
@@ -445,7 +460,7 @@ def test_the_command_builds_a_part_in_its_side_run_by_tool_and_by_hand_and_write
     # the supply, by the run's tools: each stage ends in a review page of the part alone
     assert tool("build_component", ref=PSU)["result"]["stage"] == "part-body"
     status = command("status", *rec)
-    assert status["stage"]["id"] == "part-body" and status["stages"][5]["state"] == "paused"
+    assert status["stage"]["id"] == "part-body" and by_id(status["stages"], "components")["state"] == "paused"
     assert [(r["part"], r["state"]) for r in status["runs"]] == [(PSU, "open")]
     assert tool("set_part_body", **{**BODY, "w": 14.5})["ok"] is True
     assert command("submit", *rec)["passed"] is True
@@ -490,7 +505,7 @@ def test_the_command_builds_a_part_in_its_side_run_by_tool_and_by_hand_and_write
 def test_the_skill_sends_a_part_the_library_lacks_through_its_side_run_and_holds_none_of_its_instructions():
     skill = SKILL.read_text()
     flat = " ".join(skill.split())
-    assert "A part the library lacks is built in a side run" in flat
+    assert "A component the library lacks is built in a side run" in flat
     assert "--part <ref>" in skill and "on the person's word only" in flat
     # what a stage of the run asks is read from the definitions, never written into the skill
     (side,) = definitions()["side-runs"]

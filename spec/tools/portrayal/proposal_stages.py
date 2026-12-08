@@ -10,9 +10,13 @@ one copy of the method. A guide that loses a section stops the build here.
 
 It writes, next to the rest of the proposal bundle:
 
-  proposal/stages.json   {format: 1, attempts, stages: [{id, face, title, produces,
-                          output, instructions, tools, checks, review}],
+  proposal/stages.json   {format: 1, attempts, agent: {rules: [{id, says}], rear},
+                          stages: [{id, face, title, produces, output,
+                          instructions, tools, checks, review}],
                           side-runs: [{id, title, opens, stage, stages}]}
+
+`agent` is what every agent connection tells its AI, stated once beside the
+stages: the page's two connections and `stage.mjs status` all read it here.
 
 A side run (#1997) is a short run of stages inside a stage of the device: a
 part the library lacks is built in one. `opens` is the tool that starts it and
@@ -37,6 +41,7 @@ Usage: proposal_stages.py --out library/dist     write proposal/stages.json
 """
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -132,7 +137,31 @@ def stages(source, guide):
     ids += [s["id"] for r in sides for s in r["stages"]]
     if len(set(ids)) != len(ids):
         raise ValueError(f"build-stages.yaml: a stage of a side run takes an id that is used already: {ids}")
-    return {"format": 1, "attempts": attempts, "stages": out, "side-runs": sides}
+    return {"format": 1, "attempts": attempts, "agent": _agent(doc.get("agent")), "stages": out, "side-runs": sides}
+
+
+def _agent(raw):
+    """What every agent connection tells its AI (ADR 0004): `{rules: [{id,
+    says}], rear}`. The page's two connections and `stage.mjs status` read it
+    from the stages document, so the rules are stated once. A connection may
+    put a sentence inside a quoted shell argument, so none holds a quote mark,
+    a backtick or a line break."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("rules"), list) or not raw["rules"]:
+        raise ValueError("build-stages.yaml: `agent` needs `rules`, what every agent connection tells its AI")
+    rules = []
+    for r in raw["rules"]:
+        if not (isinstance(r, dict) and r.get("id") and isinstance(r.get("says"), str) and r["says"].strip()):
+            raise ValueError(f"build-stages.yaml: an agent rule needs id and says, got {r!r}")
+        if r["id"] in [x["id"] for x in rules]:
+            raise ValueError(f"build-stages.yaml: the agent rule {r['id']} is stated twice")
+        rules.append({"id": r["id"], "says": r["says"].strip()})
+    rear = raw.get("rear")
+    if not isinstance(rear, str) or not rear.strip():
+        raise ValueError("build-stages.yaml: `agent` needs `rear`, the sentence a stage that builds the rear adds")
+    for said in [*(r["says"] for r in rules), rear]:
+        if re.search(r"['\"`\n]", said.strip()):
+            raise ValueError(f"build-stages.yaml: an agent sentence holds a quote mark, a backtick or a line break: {said.strip()!r}")
+    return {"rules": rules, "rear": rear.strip()}
 
 
 def _side_run(raw, guide, defined, stages):
