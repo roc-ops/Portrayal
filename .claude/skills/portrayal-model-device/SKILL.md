@@ -82,7 +82,7 @@ the detail; this is the order and the question each gate answers.
 
 | gate | after | the question | how you answer it |
 |---|---|---|---|
-| 1 | the panel | Can this figure be measured at all, and is the panel the right shape? | Compare the figure's pixel aspect with the datasheet width and height, then overlay your panel rendered `--without silkscreen`. |
+| 1 | the panel | Can this figure be measured at all, and is the panel the right shape? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
 | 1b | the ears and the kits (a `rack` device only) | Does the device ship in the position marked `default`, and is every kit it takes listed with the newest range? | Lint: L125 and L160 to L165 clean, and L155 to L159 for a kit you wrote. Put the `default` position beside the rack-mounting figure, and each kit range beside the newest source that gives it. |
 | 2 | the cutouts | Is every hole there, on the right pitch? | Overlay again and count. L39 checks fit, overlap and empty openings. |
 | 3 | the silkscreen | Is every printed legend present, spelled as printed, beside what it names? | Render with silkscreen and compare. L14 passes. |
@@ -90,6 +90,69 @@ the detail; this is the order and the question each gate answers.
 | 4b | the build | Does every connector the change adds have a mate, or a sentence saying none can exist? | `part_conformance.py --scan --refs <model>` finds nothing without a record (a mate, an `unmated:` sentence, or a row in `library/conformance-exceptions.yaml`), and `spec/tests/test_port_usable_records.py` passes. Only C19 to C22 and their records; state the scan's counts in the pull request. |
 | 5 | everything | Is it the device, and is it finished? | Walk the callouts and the spec table by name, walk the L27 and L29 warnings, then put the render beside the reference at matched scale, for every face that has one. |
 | Submit | the branch | Can a maintainer merge it on green? | The eight steps below, each with its check. |
+
+## Build in stages, and stop at each stage review
+
+A device is built one **build stage** at a time, and each stage ends in a
+**stage review** by the person you are working for. The Add a device page
+follows the same procedure from the same definition
+([ADR 0004](../../../docs/adr/0004-the-skill-and-the-page-follow-one-staged-procedure.md)).
+
+**This skill does not say what a stage asks.** The stages are defined once, in
+`spec/schemas/build-stages.yaml`, and each one's instructions are a section of
+the guide. Read them from the command, every time, and never from memory:
+
+```sh
+node spec/tools/stage.mjs start   --record <record.json> --vendor <vendor> --name <model> --manufacturer "<Name>" --model "<Model>"
+node spec/tools/stage.mjs status  --record <record.json>     # the open stage: instructions, tools, checks, what its review shows
+```
+
+Keep the record in the session's scratch directory. It is the build's state: an
+action record that every call replays.
+
+For each stage, in the order `status` opens them:
+
+1. **Do what the open stage's instructions say.** Make the edit either way:
+   call the stage's tool (`stage.mjs call --record <record.json> <tool> '<json>'`),
+   or edit `device.yaml` yourself. To edit the file, write it out first with
+   `stage.mjs files --record <record.json> --out library`.
+2. **Submit the stage.** `stage.mjs submit --record <record.json>` after a tool
+   call, or `stage.mjs submit --record <record.json> --from library` after you
+   edited the file. It runs the stage's checks. When they fail it lists the
+   failures: fix them and submit again. After the attempt limit the review
+   opens with the failures listed, and it cannot be approved.
+3. **Write the review page.** When `submit` answers with a `review`, run
+   `stage.mjs review --record <record.json> --out <review.html> --underlay <underlay.json>`
+   and give the person the page's path. It shows the model over the source
+   underlay, drawn by the code the site uses. With no figure that can be
+   measured, leave `--underlay` out: the page then says the model is not
+   checked against a drawing.
+4. **Stop and wait for the answer in the chat.** Do not start the next stage,
+   and do not edit anything, until the person answers. The command refuses a
+   tool and a second submission while a review is open.
+5. **Give the verdict as they gave it.** `stage.mjs verdict --record <record.json> approve`,
+   or `stage.mjs verdict --record <record.json> notes "<their words>"`. Never
+   approve for them. Notes send you back into the same stage: make the change
+   they named, then go to step 2.
+
+**The source underlay** is the figure a stage is compared against, scaled to
+millimetres. `stage.mjs underlay --state <underlay.json> --figure <page.png>`
+starts one on a rendered page or an image, and
+`stage.mjs underlay --state <underlay.json> <call> '<json>'` runs one of its
+calls; with no call it prints the status. The calls are listed in
+`kit/README.md` under "The source underlay". The scale is fitted on a known
+size and proved on a second one, and the figure goes under the model only once
+the proof passes.
+
+**An approved stage is protected.** Its tools are refused. A hand edit cannot
+be refused, so check it: run
+`stage.mjs check --record <record.json> --from library` before you submit a
+later stage and before the Submit steps. It exits 1 and names what moved when
+an approved stage's output changed. Put the value back; if it has to change,
+say so to the person, because only they reopen a stage.
+
+A stage that `status` does not open yet has no definition: for it, follow the
+guide and the gates above as before.
 
 **Lint clean means no warning that is new.** A clean tree reports thousands of
 warnings, so the number is not the test. The last line of the run is: it reads
