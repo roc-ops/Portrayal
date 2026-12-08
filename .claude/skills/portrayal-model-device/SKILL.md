@@ -89,9 +89,14 @@ the detail; this is the order and the question each gate answers.
 | 2 | the cutouts | Is every hole there, on the right pitch? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
 | 3 | the silkscreen | Is every printed legend present, spelled as printed, beside what it names? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
 | 4 | the components | Is every opening filled with the right library part, in its group and numbered? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
+| 4r | the rear face and its figure | Does a document show the rear face-on, and is that figure scaled and proved on its own? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
+| 4r | the rear cutouts | Is every hole in the rear there, measured on the rear's own figure? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
+| 4r | the rear silkscreen | Is every legend printed on the rear present and beside what it names? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
+| 4r | the rear components | Is every rear opening filled, and is every supply and fan slot a bay with its module in it? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
+| 4f | the other four faces | Is each of the top, the bottom and the two sides stated from the sources, or left out with what is missing? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
 | 4a | the whole file | Does the whole file hold together? | Lint clean (below) with `./build.sh --device <model>`; render with and without silkscreen; open the viewer and read the tree; set the `maturity` the sources earn and lint again; read the capability level and its `blocked:` reason. |
 | 4b | the build | Does every connector the change adds have a mate, or a sentence saying none can exist? | `part_conformance.py --scan --refs <model>` finds nothing without a record (a mate, an `unmated:` sentence, or a row in `library/conformance-exceptions.yaml`), and `spec/tests/test_port_usable_records.py` passes. Only C19 to C22 and their records; state the scan's counts in the pull request. |
-| 5 | everything | Is it the device, and is it finished? | Walk the callouts and the spec table by name, walk the L27 and L29 warnings, then put the render beside the reference at matched scale, for every face that has one. |
+| 5 | the audit | Is it the device, is every port named beside its source, and is it finished as `modelled` or as a `draft` that says what is missing? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). Its review page puts each face beside its source at matched scale. |
 | Submit | the branch | Can a maintainer merge it on green? | The eight steps below, each with its check. |
 
 ## Build in stages, and stop at each stage review
@@ -154,6 +159,9 @@ it on the call that chooses the figure:
 ```sh
 node spec/tools/stage.mjs call --record <record.json> --figure <page.png> choose_figure '<json>'
 ```
+
+The rear face has a figure of its own. Name it the same way, with `--figure`,
+on the call that chooses the figure in the stage that opens the rear.
 
 From then on the stage's `underlay_` tools work on that figure, and every call
 is in the record. `status` lists them with their arguments. When no document

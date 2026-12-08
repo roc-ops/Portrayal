@@ -1395,6 +1395,30 @@ declared, so a collision is only visible once both sides exist. Adding the rear
 bays to one router immediately surfaced fifteen rivets sitting on the fan
 modules.
 
+## After the front: the rear face
+
+The rear face is built once the front is finished, in the same order and to
+the same gates: its outline, its cutouts, its silkscreen, then its components.
+Nothing of the front is changed while the rear is built.
+
+- **The rear has a figure of its own.** Find the face-on rear view, scale it on
+  features of known size and prove it on one more, exactly as the front's was.
+  The front figure's scale proves nothing about a figure on another page.
+- **The rear is drawn as you see it standing behind the unit.** Its width and
+  height are the chassis width and height, measured from the top-left corner of
+  the face as it is seen from behind. The supply on your left is the one the
+  front calls the right-hand one, so number parts as the rear's own legends do.
+- **A slot a supply or a fan tray slides into is a bay, not a placement.** Give
+  the bay the slot's measured place and size, the modules it `accepts`, and a
+  `default:` for the module the unit ships with (rule 9 of the components).
+  A bay is drawn with its module in it, so it needs no cutout under it.
+- **A fixed power inlet, a ground stud and a label are placements**, each in an
+  opening of its own where the metal has one.
+- **A rear no document shows is left out, and the device says so.** Do not
+  copy the front, and do not draw a rear from memory of a similar model. The
+  device is then `draft` and not `modelled`, with a gap that says the rear has
+  no source and what kind of source would close it.
+
 ## Gate 4b: every port is usable
 
 After the build, run the scan over the devices the change touches. It asks the

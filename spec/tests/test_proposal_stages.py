@@ -34,7 +34,10 @@ def definitions():
 
 def test_every_stage_is_defined_with_what_it_produces_its_instructions_tools_checks_and_review():
     doc = definitions()
-    assert [s["id"] for s in doc["stages"]] == ["sources", "panel", "ears", "cutouts", "silkscreen", "components"]
+    assert [s["id"] for s in doc["stages"]] == [
+        "sources", "panel", "ears", "cutouts", "silkscreen", "components",
+        "rear-panel", "rear-cutouts", "rear-silkscreen", "rear-components", "faces", "audit"]
+    assert [s["face"] for s in doc["stages"]] == ["front"] * 6 + ["rear"] * 4 + ["all"] * 2
     for s in doc["stages"]:
         assert s["title"] and s["produces"] and s["instructions"].strip(), s["id"]
         assert s["tools"] and s["checks"] and s["review"]["shows"], s["id"]
@@ -47,7 +50,7 @@ def test_every_stage_is_defined_with_what_it_produces_its_instructions_tools_che
 
 
 def test_the_silkscreen_and_components_stages_are_the_guides_sections_and_each_owns_its_part_of_the_face():
-    *_, silk, parts = definitions()["stages"]
+    silk, parts = definitions()["stages"][4:6]
     guide = GUIDE.read_text()
     assert silk["instructions"] == proposal_prompts.section(guide, "Stage 3: the silkscreen").strip()
     assert parts["instructions"] == proposal_prompts.section(guide, "Stage 4: the components").strip()
@@ -57,7 +60,7 @@ def test_the_silkscreen_and_components_stages_are_the_guides_sections_and_each_o
         "set_legend", "add_legend_row", "set_mark", "move_legends", "remove_legends",
         "underlay_measure", "underlay_status"]
     assert [t["name"] for t in parts["tools"]] == [
-        "check_parts", "add_candidate", "set_group", "place_component", "fill_cutouts", "move_components",
+        "check_parts", "add_candidate", "set_group", "place_component", "fill_cutouts", "set_bay", "move_components",
         "remove_components", "underlay_measure", "underlay_status"]
     assert silk["output"] == ["views.front.silkscreen"]
     assert parts["output"] == ["groups", "views.front.components"]
@@ -83,11 +86,11 @@ def test_the_sources_stage_is_the_guides_section_on_sources_and_owns_the_facts_a
 
 
 def test_measuring_is_a_tool_of_every_stage_that_draws_and_is_defined_once():
-    sources, panel, _, cutouts, silk, parts = definitions()["stages"]
+    sources, panel, _, cutouts, silk, parts, *rear = definitions()["stages"][:10]
     by_name = {t["name"]: t for t in sources["tools"]}
     assert [t["name"] for t in panel["tools"]] == ["set_panel", "underlay_measure", "underlay_status"]
     assert panel["tools"][1:] == [by_name["underlay_measure"], by_name["underlay_status"]]
-    for later in (cutouts, silk, parts):
+    for later in (cutouts, silk, parts, *rear[1:]):
         assert later["tools"][-2:] == panel["tools"][1:], later["id"]
     # the definition names the tool again, it does not describe it again
     assert SOURCE.read_text().count("name: underlay_measure") == 1
@@ -152,11 +155,15 @@ def test_a_stage_says_which_keys_of_the_device_are_its_output_and_they_are_read_
         "ears": {"chassis.ears": None, "chassis.kits": None},
         "cutouts": {"views.front.panel.cutouts": None},
         "silkscreen": {"views.front.silkscreen": []},
-        "components": {"groups": None, "views.front.components": None}}
+        "components": {"groups": None, "views.front.components": None},
+        "rear-panel": {"views.rear.size": None}, "rear-cutouts": {"views.rear.panel.cutouts": None},
+        "rear-silkscreen": {"views.rear.silkscreen": None}, "rear-components": {"views.rear.components": None},
+        "faces": {"views.top": None, "views.bottom": None, "views.left": None, "views.right": None},
+        "audit": {"maturity": None, "gaps": None}}
     # a file that does not parse has no output to protect or compare; lint's L0 says why
     files[0]["text"] = "chassis: [unclosed\n"
     nothing = {s["id"]: None for s in doc["stages"]}
-    assert len(nothing) == 6
+    assert len(nothing) == 12
     assert proposal_stages.outputs(files, doc) == nothing
     assert proposal_stages.outputs([], doc) == nothing
 
@@ -348,7 +355,7 @@ def test_the_agent_chooses_the_figure_and_aligns_it_with_tools_the_stage_owns_an
     assert early == {"ok": False, "refused":
                      "underlay_measure: no figure is chosen for the front face. Choose one with choose_figure first."}
     assert asked == [["figure", {"document": SHEET, "page": 2}]]
-    assert chosen == {"ok": True, "result": {"figure": {**CHOOSE, **FIGURE}, "use": "unsettled"}}
+    assert chosen == {"ok": True, "result": {"figure": {**CHOOSE, **FIGURE}, "face": "front", "use": "unsettled"}}
     assert unscaled["ok"] is False and "no scale is set" in unscaled["refused"]
     assert scaled["result"]["ok"] is True and scaled["result"]["pxPerMm"] == 10
     # scaled and proved is not yet aligned: the face-on check and the corner are still owed
@@ -404,7 +411,7 @@ def test_with_no_face_on_figure_the_work_goes_on_and_the_face_is_marked_not_chec
         *STATED, call("no_figure", reason="the datasheet has only a three-quarter photograph"),
         {"do": "sources"}, {"do": "submit"}], host={"known": None})
     mark = "Not checked against a drawing: there is no face-on figure (the datasheet has only a three-quarter photograph)."
-    assert none["result"] == {"figure": None, "unchecked": mark}
+    assert none["result"] == {"figure": None, "face": "front", "unchecked": mark}
     assert held["figure"] is None and held["unchecked"] == mark
     assert submitted["passed"] is True and submitted["review"]["stage"] == "sources"
 
@@ -500,7 +507,7 @@ def test_a_review_opens_when_the_checks_pass_and_an_approval_closes_and_protects
         lint=[CLEAN])
     shows = definitions()["stages"][1]["review"]["shows"]
     assert submitted == {"ok": True, "passed": True, "failures": [],
-                         "review": {"stage": "panel", "passed": True, "failures": [], "shows": shows, "attempts": 0}}
+                         "review": {"stage": "panel", "face": "front", "passed": True, "failures": [], "shows": shows, "attempts": 0}}
     assert review == submitted["review"]
     assert tools == []
     assert waiting == {"ok": False, "refused":
@@ -1072,7 +1079,7 @@ def test_an_approved_stage_can_be_reopened_and_its_tools_work_again():
     assert later == {"ok": False, "refused": "The cutouts stage is not approved, so there is nothing to reopen."}
     assert unknown == {"ok": False, "refused":
                        "There is no stage named bezel. The stages are: sources, panel, ears, cutouts, silkscreen, "
-                       "components."}
+                       "components, rear-panel, rear-cutouts, rear-silkscreen, rear-components, faces, audit."}
     # the panel's review was waiting: it is closed, and the panel is submitted again later
     assert reopened == {"ok": True, "reopened": "sources", "closed": "panel", "kept": []}
     assert stage["id"] == "sources" and stage["state"] == "open" and review is None
@@ -1082,7 +1089,8 @@ def test_an_approved_stage_can_be_reopened_and_its_tools_work_again():
                      "It opens once the sources stage is approved."}
     assert [(s["id"], s["state"]) for s in stages] == [
         ("sources", "open"), ("panel", "waiting"), ("ears", "waiting"), ("cutouts", "waiting"),
-        ("silkscreen", "waiting"), ("components", "waiting")]
+        ("silkscreen", "waiting"), ("components", "waiting"), ("rear-panel", "waiting"), ("rear-cutouts", "waiting"),
+        ("rear-silkscreen", "waiting"), ("rear-components", "waiting"), ("faces", "waiting"), ("audit", "waiting")]
     assert stages[0]["title"] == "The sources and the facts"
     assert {"stage": "panel", "type": "reopen", "reopened": "sources"} in record["actions"]
 
@@ -1105,10 +1113,10 @@ def test_reopening_keeps_the_later_stages_checks_them_again_and_returns_only_the
         {"do": "stage"}, {"do": "record"}, {"do": "replay"}],
         # one lint for each submission, however many stages it is read for
         lint=[CLEAN, CLEAN, CLEAN, CLEAN, CLEAN, [off], CLEAN, CLEAN], host={"known": None})[len(BUILT):]
-    assert done is None
+    assert done["id"] == "rear-panel"       # the front is finished, and the rear has not begun
     assert reopened == {"ok": True, "reopened": "panel", "closed": None,
                         "kept": ["ears", "cutouts", "silkscreen", "components"]}
-    assert [(s["id"], s["state"]) for s in kept] == [
+    assert [(s["id"], s["state"]) for s in kept][:6] == [
         ("sources", "approved"), ("panel", "open"), ("ears", "approved"), ("cutouts", "approved"),
         ("silkscreen", "approved"), ("components", "approved")]
     assert narrow["ok"] is True
@@ -1121,7 +1129,7 @@ def test_reopening_keeps_the_later_stages_checks_them_again_and_returns_only_the
     assert [(f["check"], f["rule"], f["message"]) for f in later[1]["failures"]] == [
         ("cutouts-on-face", "L150", off["message"])]
     assert approved == {"ok": True, "approved": True, "next": "cutouts", "returned": ["cutouts", "components"]}
-    assert [(s["id"], s["state"]) for s in stages] == [
+    assert [(s["id"], s["state"]) for s in stages][:6] == [
         ("sources", "approved"), ("panel", "approved"), ("ears", "approved"), ("cutouts", "open"),
         ("silkscreen", "approved"), ("components", "waiting")]
     # the ears were kept and passed, so they stay protected; the cutouts are open with what they held
@@ -1131,16 +1139,16 @@ def test_reopening_keeps_the_later_stages_checks_them_again_and_returns_only_the
     assert again["passed"] is True and again["review"]["later"] == [{"stage": "silkscreen", "passed": True, "failures": []}]
     assert cut == {"ok": True, "approved": True, "next": "components"}
     assert parts["passed"] is True and "later" not in parts["review"]
-    assert last == {"ok": True, "approved": True, "next": None} and end is None
+    assert last == {"ok": True, "approved": True, "next": "rear-panel"} and end["id"] == "rear-panel"
     # the record holds the reopening and what the later stages answered, so it replays with no lint
     kinds = [(a["stage"], a["type"]) for a in record["actions"][len(BUILT):]]
-    assert kinds == [(None, "reopen"), ("panel", "call"), ("panel", "submit"), ("panel", "verdict"),
+    assert kinds == [("rear-panel", "reopen"), ("panel", "call"), ("panel", "submit"), ("panel", "verdict"),
                      ("cutouts", "call"), ("cutouts", "call"), ("cutouts", "submit"), ("cutouts", "verdict"),
                      ("components", "submit"), ("components", "verdict")]
     assert record["actions"][len(BUILT) + 2]["later"] == later
     assert record["actions"][len(BUILT) + 3] == {"stage": "panel", "type": "verdict", "approved": True,
                                                  "returned": ["cutouts", "components"]}
-    assert replayed == {"files": replayed["files"], "record": record, "stage": None}
+    assert replayed == {"files": replayed["files"], "record": record, "stage": end}
     assert "width: 80\n" in replayed["files"][0]["text"] and "p3" not in replayed["files"][0]["text"]
 
 
@@ -1163,6 +1171,279 @@ def test_a_reopened_stage_may_change_its_output_and_the_stages_kept_after_it_sta
     assert pinned["passed"] is True and pinned["approved"] == ["sources", "panel", "ears", "cutouts", "silkscreen", "components"]
     assert [f["message"] for f in back["failures"]] == [
         "The panel stage is approved and its chassis.depth changed from 310 to 300.5. Reopen the panel stage to change it."]
+
+
+# ---- the rear face (#1996) ------------------------------------------------------
+# The rear is built through the same stages as the front, after it, with a
+# figure and a source underlay of its own. A stage says which face it builds;
+# the tools are the front's, and write the face of the open stage.
+REAR = {"document": SHEET, "page": 4, "figure": "Figure 2, rear view", "view": "face-on"}
+REAR_ALIGN = [call("choose_figure", **REAR), *ALIGN[1:]]
+HOST = {"known": None, "figure": FIGURE}
+
+
+def rear_run(steps, lint=None, **more):
+    """The same, once the front face is approved: the six stages of BUILT are
+    run first (five scripted lints), and what they returned is left out."""
+    more.setdefault("host", HOST)
+    return run(BUILT + steps, lint=[CLEAN] * 5 + (lint or []), **more)[len(BUILT):]
+
+
+@needs_node
+def test_the_rear_face_starts_only_after_the_front_is_approved_and_has_a_figure_of_its_own():
+    early, approved = run([*BUILT[:-2], call("choose_figure", **REAR), *APPROVE], lint=[CLEAN] * 5, host=HOST)[-3::2]
+    # the front's figure is the sources stage's, and the rear's is chosen in a stage that has not opened
+    assert early == {"ok": False, "refused":
+                     "choose_figure belongs to the sources stage, which is approved and protected, so it cannot be changed."}
+    assert approved == {"ok": True, "approved": True, "next": "rear-panel"}
+    stage, front, chosen, *_, measured, held, submitted, _, cut, files, late = rear_run([
+        {"do": "stage"}, call("set_cutout", **CUT), *REAR_ALIGN,
+        call("underlay_measure", a={"x": 300, "y": 200}, b={"x": 1300, "y": 200}), {"do": "sources"},
+        *APPROVE, call("set_cutout", id="gnd", x=3, y=30, w=7, h=7), {"do": "files"},
+        call("underlay_shift", dx=1)], lint=[CLEAN])
+    assert stage["id"] == "rear-panel" and stage["face"] == "rear" and stage["state"] == "open"
+    assert front == {"ok": False, "refused":
+                     "set_cutout belongs to the rear-cutouts stage, which is not open yet. "
+                     "It opens once the rear-panel stage is approved."}
+    assert chosen["result"] == {"figure": {**REAR, **FIGURE}, "face": "rear", "use": "unsettled"}
+    assert measured["result"]["mm"] == 100
+    # the front's figure is as the sources stage left it, and the rear has its own
+    assert held["noFigure"] == "the datasheet has only a three-quarter photograph" and held["figure"] is None
+    assert held["faces"]["rear"]["figure"]["figure"] == "Figure 2, rear view"
+    assert held["faces"]["rear"]["figure"]["use"] == "measure" and held["faces"]["rear"]["unchecked"] is None
+    assert held["faces"]["front"]["unchecked"] == held["unchecked"]
+    assert submitted["passed"] is True and submitted["review"]["face"] == "rear"
+    # the cutout tool is the front's, and in a rear stage it writes the rear face
+    assert cut["result"] == {"cutout": {"id": "gnd", "at": [3, 30], "size": [7, 7], "shape": "rect"},
+                             "face": "rear", "box": {"x": 3, "y": 30, "w": 7, "h": 7}, "count": 1}
+    text = files[0]["text"]
+    assert ("  rear:\n    size: {w: 440, h: 43.6}\n    panel:\n      cutouts:\n"
+            "      - {id: gnd, at: [3, 30], size: [7, 7], shape: rect}\n") in text
+    assert text.count("id: gnd") == 1 and text.index("  front:") < text.index("id: p1") < text.index("  rear:")
+    # the rear's alignment is protected once its stage is approved, as the front's is
+    assert late == {"ok": False, "refused":
+                    "underlay_shift belongs to the rear-panel stage, which is approved and protected, so it cannot be changed."}
+
+
+
+PSU, FAN = "common/psu-ac-650@3", "common/fan-module@1"
+REAR_PARTS = "vendor: Example\nmodel: SW-48\n- part: common/psu-ac-650 | count: 2 | face: rear\n- part: common/fan-module | count: 4 | face: rear\n"
+# what the parts check answers that list: the kit reads the format and each line's ref
+REAR_ANSWER = {"format": 2, "lines": [{"group": "in-library", "ref": PSU}, {"group": "in-library", "ref": FAN}],
+               "sharedCandidates": [], "newStandards": []}
+PSU_BAY = {"id": "psu-1", "x": 366.6, "y": 2, "w": 54, "h": 40, "accepts": [PSU], "default": PSU, "group": "psus", "number": 1}
+# the rear up to its components: no figure of it, no opening in its metal, nothing printed on it
+REAR_METAL = [call("no_figure", reason="the datasheet shows the rear only in a photograph"), *APPROVE,
+              call("no_cutouts", reason="the rear is two supply slots and four fan slots, install guide figure 6"), *APPROVE,
+              *APPROVE]
+
+
+def rear_parts_run(steps, lint=None, **more):
+    more.setdefault("host", {"known": None, "parts": REAR_ANSWER})
+    return rear_run(REAR_METAL + steps, lint=[CLEAN] * 3 + (lint or []), **more)[len(REAR_METAL):]
+
+
+@needs_node
+def test_a_supply_or_fan_slot_is_a_bay_filled_from_the_library_with_the_module_it_ships_with():
+    stage, early, _, stray, wrong, psu, fan, moved, pointable, files, gone = rear_parts_run([
+        {"do": "stage"}, call("set_bay", **PSU_BAY), call("check_parts", list=REAR_PARTS),
+        call("set_bay", **{**PSU_BAY, "accepts": [PSU, "common/psu-dc-650@2"]}),
+        call("set_bay", **{**PSU_BAY, "default": FAN}),
+        call("set_bay", **PSU_BAY),
+        call("set_bay", id="fan-1", x=314.1, y=2, w=48.6, h=40, accepts=[FAN], default=FAN, group="fans", number=1),
+        call("move_components", ids=["fan-1"], dx=-0.1), {"do": "pointable"}, {"do": "files"},
+        call("remove_components", ids=["fan-1"])])
+    assert stage["id"] == "rear-components" and stage["face"] == "rear"
+    assert "set_bay" in [t["name"] for t in stage["tools"]]
+    assert early == {"ok": False, "refused":
+                     "set_bay: the parts check has not run. Call check_parts with the parts list of this face first."}
+    # a module comes from the library through the parts check, as a placed part does
+    assert stray["refused"].startswith("set_bay: the parts check did not answer common/psu-dc-650@2.")
+    assert wrong == {"ok": False, "refused":
+                     "set_bay: `default` is the module the slot ships with, one of `accepts`: common/psu-ac-650@3. "
+                     'Got "common/fan-module@1".'}
+    bay = {"id": "psu-1", "at": [366.6, 2], "size": {"w": 54, "h": 40}, "accepts": [PSU], "group": "psus",
+           "rel-pos": 1, "default": PSU}
+    assert psu == {"ok": True, "result": {"bay": bay, "face": "rear", "box": {"x": 366.6, "y": 2, "w": 54, "h": 40},
+                                          "count": 1}}
+    assert fan["result"]["count"] == 2
+    assert moved["result"] == {"ids": ["fan-1"], "face": "rear", "box": {"x": 314, "y": 2, "w": 48.6, "h": 40}, "count": 2}
+    assert pointable[-2:] == [
+        {"kind": "bay", "id": "psu-1", "face": "rear", "box": {"x": 366.6, "y": 2, "w": 54, "h": 40},
+         "says": "the bay psu-1, 54 x 40 mm at 366.6, 2, with common/psu-ac-650@3 in it"},
+        {"kind": "bay", "id": "fan-1", "face": "rear", "box": {"x": 314, "y": 2, "w": 48.6, "h": 40},
+         "says": "the bay fan-1, 48.6 x 40 mm at 314, 2, with common/fan-module@1 in it"}]
+    assert [x["face"] for x in pointable[:-2]] == ["front"] * 3
+    import yaml
+    dev = yaml.safe_load(files[0]["text"])
+    assert dev["views"]["rear"] == {"size": {"w": 440, "h": 43.6}, "components": {"bays": [
+        bay, {"id": "fan-1", "at": [314, 2], "size": {"w": 48.6, "h": 40}, "accepts": [FAN], "group": "fans",
+              "rel-pos": 1, "default": FAN}]}}
+    # the rear says why it has no opening, under a key of its own, and the front is as it was approved
+    assert dev["provenance"]["rear-cutouts"]["note"] == (
+        "No opening in the rear face. the rear is two supply slots and four fan slots, install guide figure 6")
+    assert "components" not in dev["views"]["front"] and len(dev["views"]["front"]["panel"]["cutouts"]) == 3
+    assert gone["result"] == {"ids": ["fan-1"], "face": "rear", "count": 1}
+
+
+
+# ---- the other four faces, and a face no document shows (#1996) ------------------
+REAR_DONE = REAR_METAL + APPROVE
+SEARCHED = "No top view in the datasheet or the install guide; every figure caption on pages 1 to 12 was read."
+NO_REAR = {"face": "rear", "reason": "needs-photo", "note": "The datasheet and the install guide show the front only.",
+           "wanted": "A face-on photograph or drawing of the rear."}
+
+
+def faces_run(steps, lint=None, **more):
+    return rear_run(REAR_DONE + steps, lint=[CLEAN] * 4 + (lint or []), **more)[len(REAR_DONE):]
+
+
+@needs_node
+def test_the_other_four_faces_are_stated_in_one_stage_each_sized_from_the_chassis_or_left_out_with_what_is_missing():
+    stage, early, short, rear, top, left, right, bottom, files, passed, approved = faces_run([
+        {"do": "stage"}, {"do": "submit"}, call("state_face", face="top", empty="nothing"),
+        call("leave_face_out", **NO_REAR), call("state_face", face="top", empty=SEARCHED),
+        call("state_face", face="left", empty=SEARCHED.replace("top", "side")),
+        call("state_face", face="right", empty=SEARCHED.replace("top", "side")),
+        call("leave_face_out", face="bottom", reason="vendor-silent", note="No document shows the underside.",
+             wanted="A photograph of the underside with its labels."),
+        {"do": "files"}, *APPROVE], lint=[CLEAN, CLEAN])
+    assert stage["id"] == "faces" and stage["face"] == "all" and stage["title"] == "The other four faces"
+    assert [t["name"] for t in stage["tools"]][:2] == ["state_face", "leave_face_out"]
+    assert [f["message"] for f in early["failures"]] == [
+        f"The {face} face is neither stated nor left out. State it with state_face, or leave it out with "
+        "leave_face_out and what is missing." for face in ("top", "bottom", "left", "right")]
+    # the sentence is a claim about a search, so a word does not make it
+    assert short == {"ok": False, "refused": "state_face: `empty` must be 40 characters or more, got 7."}
+    assert rear == {"ok": False, "refused":
+                    "leave_face_out: this stage states the top, bottom, left and right faces. The rear face is "
+                    "left out in the stage that chooses its figure."}
+    assert top["result"] == {"face": "top", "size": {"w": 440, "h": 300}, "empty": SEARCHED}
+    assert left["result"]["size"] == right["result"]["size"] == {"w": 300, "h": 43.6}
+    assert bottom["result"] == {"face": "bottom", "leftOut": {
+        "what": "bottom-face", "scope": ["bottom"], "reason": "vendor-silent",
+        "note": "No document shows the underside.", "wanted": "A photograph of the underside with its labels."},
+        "say": "The bottom face is left out, so the proposal can only be finished at maturity `draft`."}
+    import yaml
+    dev = yaml.safe_load(files[0]["text"])
+    assert list(dev["views"]) == ["front", "rear", "top", "left", "right"]
+    assert dev["views"]["top"] == {"size": {"w": 440, "h": 300}, "empty": SEARCHED}
+    assert dev["gaps"] == [bottom["result"]["leftOut"]]
+    assert passed["passed"] is True and [s["id"] for s in passed["review"]["shows"]] == ["faces-list"]
+    assert approved["next"] == "audit"
+
+
+@needs_node
+def test_a_rear_no_document_shows_is_left_out_and_its_stages_are_passed_over():
+    left, files, held, _, approved, stages, stage, late, back = rear_run([
+        call("leave_face_out", **NO_REAR), {"do": "files"}, {"do": "sources"}, *APPROVE, {"do": "stages"},
+        {"do": "stage"}, call("set_cutout", id="gnd", x=3, y=30, w=7, h=7), {"do": "reopen", "stage": "rear-panel"}],
+        lint=[CLEAN])
+    assert left["result"]["say"] == "The rear face is left out, so the proposal can only be finished at maturity `draft`."
+    assert "  rear:" not in files[0]["text"]
+    assert "gaps:\n- {what: rear-face, scope: [rear], reason: needs-photo, note: " in files[0]["text"]
+    assert held["faces"]["rear"] == {"figure": None, "noFigure": None, "unchecked": None, "leftOut": left["result"]["leftOut"]}
+    # with no rear to build, the stages that build it are passed over, and the four other faces come next
+    assert approved == {"ok": True, "approved": True, "next": "faces"}
+    assert [(s["id"], s["state"]) for s in stages][6:] == [
+        ("rear-panel", "approved"), ("rear-cutouts", "left-out"), ("rear-silkscreen", "left-out"),
+        ("rear-components", "left-out"), ("faces", "open"), ("audit", "waiting")]
+    assert stage["id"] == "faces"
+    assert late == {"ok": False, "refused":
+                    "set_cutout belongs to the rear-cutouts stage, which is left out: no document shows the rear face."}
+    # found a rear view after all: the person reopens the stage, and a figure takes the statement back
+    assert back == {"ok": True, "reopened": "rear-panel", "closed": None, "kept": []}
+    chosen, stages = rear_run([call("leave_face_out", **NO_REAR), *APPROVE, {"do": "reopen", "stage": "rear-panel"},
+                               call("choose_figure", **REAR), {"do": "stages"}], lint=[CLEAN])[-2:]
+    assert chosen["ok"] is True
+    assert [(s["id"], s["state"]) for s in stages][6:8] == [("rear-panel", "open"), ("rear-cutouts", "waiting")]
+
+
+
+# ---- the audit (#1996) -----------------------------------------------------------
+SFP = "std/sfp@1"
+ANSWER = {**REAR_ANSWER, "lines": [{"group": "in-library", "ref": SFP}, *REAR_ANSWER["lines"]]}
+STATE = [call("state_face", face=face, empty=SEARCHED.replace("top", face)) for face in ("top", "bottom", "left", "right")]
+# the front with three ports in a group, the rear with a supply in a bay, and the four other faces stated
+FRONT_PORTS = SILKED + [call("check_parts", list=PARTS_LIST), call("set_group", **GROUP),
+                        call("fill_cutouts", ids=["p1", "p2", "p3"], ref=SFP, group="sfp"), *APPROVE]
+WHOLE = FRONT_PORTS + REAR_METAL + [call("check_parts", list=REAR_PARTS), call("set_bay", **PSU_BAY), *APPROVE,
+                                    *STATE, *APPROVE]
+CITE = {"face": "front", "ids": ["p1", "p2", "p3"], "document": SHEET, "page": 2, "where": "Figure 1, callouts 1 to 3"}
+
+
+def audit_run(steps, lint=None, before=WHOLE, **more):
+    more.setdefault("host", {"known": None, "parts": ANSWER, "component": SFP_SIZE})
+    n = sum(1 for s in before if s == {"do": "submit"}) - 1          # the sources stage asks no lint
+    return run(before + steps, lint=[CLEAN] * n + (lint or []), **more)[len(before):]
+
+
+@needs_node
+def test_the_audit_names_every_port_beside_its_source_and_a_build_that_passes_it_is_a_clean_proposal():
+    error = problem("L5", "error", "unresolvable ref std/sfp@1 (p1)")
+    warning = problem("L40", "warning", "port group sfp (sfp-plus) does not say which optics run in it")
+    (stage, ports, early, stray, cited, some, done, files, dirty, passed, finished, approved, end) = audit_run([
+        {"do": "stage"}, {"do": "ports"}, {"do": "submit"},
+        call("cite_ports", **{**CITE, "ids": ["p1", "psu-1"]}), call("cite_ports", **CITE), {"do": "ports"},
+        call("finish_proposal", maturity="modelled"), {"do": "files"}, {"do": "submit"}, {"do": "submit"},
+        {"do": "finished"}, {"do": "verdict", "approved": True}, {"do": "stage"}],
+        lint=[[warning], [error, warning], [warning]])
+    assert stage["id"] == "audit" and [t["name"] for t in stage["tools"]][:2] == ["cite_ports", "finish_proposal"]
+    # a port is a part in a group that carries traffic or manages the unit; a supply in a bay is not one
+    assert ports == [{"face": "front", "id": f"p{n}", "name": f"Port {n}", "group": "sfp", "ref": SFP, "source": None}
+                     for n in (1, 2, 3)]
+    assert [(f["check"], f["message"]) for f in early["failures"]] == [
+        ("audit-ports-cited", "3 ports of the front face are not named beside a source: p1, p2, p3. Cite each with "
+                              "cite_ports and the document and page that shows it."),
+        ("audit-clean", "The proposal does not say how it is finished: call finish_proposal.")]
+    assert stray == {"ok": False, "refused":
+                     "cite_ports: psu-1 is not a port of the front face. Its ports are: p1, p2, p3."}
+    assert cited["result"] == {"face": "front", "ids": ["p1", "p2", "p3"],
+                               "source": {"document": SHEET, "page": 2, "where": "Figure 1, callouts 1 to 3"}, "left": 0}
+    assert [p["source"] for p in some] == [cited["result"]["source"]] * 3
+    assert done["result"] == {"maturity": "modelled", "missing": [], "unchecked": [
+        {"face": "front", "says": "Not checked against a drawing: there is no face-on figure (the datasheet has only a "
+                                   "three-quarter photograph)."},
+        {"face": "rear", "says": "Not checked against a drawing: there is no face-on figure (the datasheet shows the "
+                                  "rear only in a photograph)."}]}
+    assert "\nmaturity: modelled\n" in files[0]["text"]
+    # a clean proposal lints with no error at maturity modelled; a warning does not stop it, an error of any rule does
+    assert [(f["check"], f["rule"], f["severity"]) for f in dirty["failures"]] == [("audit-clean", "L5", "error")]
+    assert passed["passed"] is True
+    assert [s["id"] for s in passed["review"]["shows"]] == [
+        "ports-by-name", "faces-beside-sources", "device-3d", "proposal-state"]
+    assert passed["review"]["ports"] == some
+    assert finished == {**done["result"], "clean": True, "faces": {
+        "front": "built", "rear": "built", "top": "stated", "bottom": "stated", "left": "stated", "right": "stated"}}
+    assert passed["review"]["finished"] == {**finished, "clean": True}
+    assert approved == {"ok": True, "approved": True, "next": None} and end is None
+
+
+@needs_node
+def test_with_a_face_left_out_the_proposal_is_finished_as_a_draft_that_says_what_is_missing():
+    front_only = FRONT_PORTS + [call("leave_face_out", **NO_REAR), *APPROVE, *STATE, *APPROVE]
+    modelled, vague, draft, files, passed, finished = audit_run([
+        call("finish_proposal", maturity="modelled"), call("cite_ports", **CITE),
+        call("finish_proposal", maturity="draft"), {"do": "files"}, {"do": "submit"}, {"do": "finished"}],
+        lint=[CLEAN], before=front_only)
+    assert modelled == {"ok": False, "refused":
+                        "finish_proposal: the rear face is left out, so the proposal is not `modelled`. Finish it as `draft`."}
+    assert vague["ok"] is True
+    assert draft["result"]["maturity"] == "draft"
+    assert draft["result"]["missing"] == [
+        "The rear face is left out: The datasheet and the install guide show the front only. Wanted: A face-on "
+        "photograph or drawing of the rear."]
+    assert "\nmaturity: draft\n" in files[0]["text"] and "what: rear-face" in files[0]["text"]
+    assert passed["passed"] is True
+    assert finished["clean"] is False and finished["faces"]["rear"] == "left-out"
+    # a draft with every face there has to say what else is missing
+    (unsaid, said) = audit_run([call("finish_proposal", maturity="draft"),
+                                call("finish_proposal", maturity="draft", missing="The lamp colours are not documented.")])
+    assert unsaid == {"ok": False, "refused":
+                      "finish_proposal: no face is left out, so a `draft` says what is missing: give `missing`. "
+                      "With nothing missing, finish it as `modelled`."}
+    assert said["result"]["missing"] == ["The lamp colours are not documented."]
+
 
 
 # ---- a file edited by hand (#1993) ---------------------------------------------
@@ -1397,7 +1678,7 @@ def test_the_command_reopens_a_stage_and_the_approved_outputs_are_checked_with_n
         assert command("verdict", *rec, "approve")["approved"] is True
     status = command("status", *rec)
     assert status["stage"]["id"] == "silkscreen"
-    assert [s["state"] for s in status["stages"]] == ["approved"] * 4 + ["open", "waiting"]
+    assert [s["state"] for s in status["stages"]] == ["approved"] * 4 + ["open"] + ["waiting"] * 7
     command("files", *rec, "--out", lib)
 
     # what each approved stage's review showed, as a file a check can read anywhere
