@@ -82,6 +82,7 @@ the detail; this is the order and the question each gate answers.
 
 | gate | after | the question | how you answer it |
 |---|---|---|---|
+| 0 | the sources and the facts | Is this a new, fixed device, does each fact name its document and page, and can the figure be measured? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
 | 1 | the panel | Can this figure be measured at all, and is the panel the right shape? | This is a build stage: `stage.mjs status` gives its instructions and its checks, and its stage review is the gate (the next section). |
 | 1b | the ears and the kits (a `rack` device only) | Does the device ship in the position marked `default`, and is every kit it takes listed with the newest range? | Lint: L125 and L160 to L165 clean, and L155 to L159 for a kit you wrote. Put the `default` position beside the rack-mounting figure, and each kit range beside the newest source that gives it. |
 | 2 | the cutouts | Is every hole there, on the right pitch? | Overlay again and count. L39 checks fit, overlap and empty openings. |
@@ -103,7 +104,7 @@ follows the same procedure from the same definition
 the guide. Read them from the command, every time, and never from memory:
 
 ```sh
-node spec/tools/stage.mjs start   --record <record.json> --vendor <vendor> --name <model> --manufacturer "<Name>" --model "<Model>"
+node spec/tools/stage.mjs start   --record <record.json>
 node spec/tools/stage.mjs status  --record <record.json>     # the open stage: instructions, tools, checks, what its review shows
 ```
 
@@ -122,11 +123,11 @@ For each stage, in the order `status` opens them:
    failures: fix them and submit again. After the attempt limit the review
    opens with the failures listed, and it cannot be approved.
 3. **Write the review page.** When `submit` answers with a `review`, run
-   `stage.mjs review --record <record.json> --out <review.html> --underlay <underlay.json>`
-   and give the person the page's path. It shows the model over the source
-   underlay, drawn by the code the site uses. With no figure that can be
-   measured, leave `--underlay` out: the page then says the model is not
-   checked against a drawing.
+   `stage.mjs review --record <record.json> --out <review.html>`
+   and give the person the page's path. It shows what the stage's definition
+   lists, drawn by the code the site uses: for a stage that draws, the model
+   over the source underlay. With no figure that can be measured, the page
+   says the face is not checked against a drawing.
 4. **Stop and wait for the answer in the chat.** Do not start the next stage,
    and do not edit anything, until the person answers. The command refuses a
    tool and a second submission while a review is open.
@@ -135,14 +136,26 @@ For each stage, in the order `status` opens them:
    approve for them. Notes send you back into the same stage: make the change
    they named, then go to step 2.
 
-**The source underlay** is the figure a stage is compared against, scaled to
-millimetres. `stage.mjs underlay --state <underlay.json> --figure <page.png>`
-starts one on a rendered page or an image, and
-`stage.mjs underlay --state <underlay.json> <call> '<json>'` runs one of its
-calls; with no call it prints the status. The calls are listed in
-`kit/README.md` under "The source underlay". The scale is fitted on a known
-size and proved on a second one, and the figure goes under the model only once
-the proof passes.
+**The first stage names the device and holds the source underlay.** Nothing
+about the device is given to `start`: the first stage's tools state it, and
+each fact you state names the document and the page you read it on. A fact you
+did not find is listed as a gap. Never write a figure you did not read.
+
+You read the documents with your own tools. The stage's reading tools are for
+the page, which holds the visitor's files, and here they answer that the
+documents are not held.
+
+The source underlay is the figure a stage is compared against, scaled to
+millimetres. Render the page that holds the face-on figure to a PNG, then name
+it on the call that chooses the figure:
+
+```sh
+node spec/tools/stage.mjs call --record <record.json> --figure <page.png> choose_figure '<json>'
+```
+
+From then on the stage's `underlay_` tools work on that figure, and every call
+is in the record. `status` lists them with their arguments. When no document
+holds a face-on figure, say so with the stage's tool for that and carry on.
 
 **An approved stage is protected.** Its tools are refused. A hand edit cannot
 be refused, so check it: run

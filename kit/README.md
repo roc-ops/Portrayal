@@ -2494,13 +2494,15 @@ import { loadStages, createStagedBuild, replayRecord } from '@portrayal/kit/prop
 const stages = await loadStages({ bundleUrl: '/dist/proposal/' });   // the build's stages.json
 const build = createStagedBuild({
   stages,
-  device: { vendor: 'acme', name: 'sw-48', manufacturer: 'Acme', model: 'SW-48' },
+  host,                                                              // what the page or checkout answers; below
   lintOptions: { bundleUrl: '/dist/proposal/' },                     // lintProposal's options
 });
 build.stage();      // {id, title, produces, instructions, tools, checks, review, state, attempts} or null
 build.tools();      // [{name, description, inputSchema}] for the open stage
-await build.call('set_panel', { width: 440, height: 43.6, depth: 300, ru: 1, source: 'datasheet p. 3' });
+await build.call('set_device', { vendor: 'acme', name: 'sw-48', manufacturer: 'Acme', model: 'SW-48',
+                                 form: 'fixed', document: 'sw-48.pdf', page: 1 });
                     // {ok: true, result}  or  {ok: false, refused: 'a sentence the agent can read'}
+build.sources();    // the device, the facts, the gaps, the figure and what stops the work
 await build.submit();              // runs the stage's checks: {ok, passed, failures, review, attemptsLeft}
 build.review();                    // the open stage review, or null: {stage, passed, failures, shows, attempts}
 build.verdict({ approved: true }); // or build.verdict({ notes: 'about 2 mm too wide' })
@@ -2515,7 +2517,45 @@ its tools, its checks and what its review shows. The instructions are a heading
 of the modelling guide, and the build (`spec/tools/portrayal/proposal_stages.py`)
 writes the section under it into `dist/proposal/stages.json`. The kit
 implements each tool by name and each check, and throws on a definition that
-names a tool it does not have. Only the panel stage is defined so far.
+names a tool it does not have. Two stages are defined so far: the sources and
+the facts, then the panel.
+
+**The sources and the facts** (#1992). Nothing about the device is given when
+a build is made. The first stage's tools state it:
+
+| Tool | What it does |
+|---|---|
+| `list_sources`, `read_page`, `look_at_page` | Read the person's documents through the host. What they return goes to the agent and is not kept in the record. |
+| `set_device` | Names the device and says whether it is `fixed` or `modular`. The answer carries `inLibrary` and, when something stops the work, `say`. |
+| `set_fact`, `set_gap` | A fact with its `document` and `page`, or a fact no document states. One replaces the other. |
+| `choose_figure`, `no_figure` | The figure of the front face, `face-on` or `angled`, or the statement that there is none. |
+| `underlay_set_scale` to `underlay_status` | The source underlay's calls (below), on the chosen figure. |
+
+`build.sources()` is `{device, inLibrary, facts, gaps, figure, noFigure,
+unchecked, stops}`. `figure.use` is `'measure'` once the figure is scaled,
+proved, face-on by `underlay_orthographic` and placed with
+`underlay_set_origin`; `'count'` for an angled figure or one the face-on check
+fails; `'unsettled'` until then. `unchecked` is the sentence that marks the
+front face, starting "Not checked against a drawing", or `null`. `stops` lists
+what ends the work before anything is drawn, each `{id, says}` with `id`
+`'in-library'` or `'modular'`: a page shows `says` to the person itself.
+
+The stage's three checks are not lint. `facts` fails for each named fact that
+is neither stated nor a gap. `device` fails until the device is named, and for
+a device the library holds or a modular chassis. `figure` passes for an
+aligned figure, a figure marked for counting, or none.
+
+**The host** is the page or the checkout. `createStagedBuild({host})` takes
+async functions for what the kit cannot know: `known(device)` (the library's
+`{ref}` or `null`), `figure({document, page})` (`{width, height, dpi}` of the
+rendered page), `list()`, `text({document, page})` and
+`look({document, page, box})`. A tool whose function is missing is refused
+with a sentence, and one that throws refuses with its message. The answers of
+`known` and `figure` are kept on the action as `host`, so a replay asks nobody.
+
+**A tool is defined in one stage.** A later stage offers it again with
+`same: <name>`: the panel stage has `underlay_measure` and `underlay_status`,
+so measuring stays a tool after the alignment is approved and protected.
 
 **What is refused.** `call` never throws on what an agent sends. It answers
 `{ok: false, refused}` for a tool no stage has, a tool of a stage that is not
@@ -2523,8 +2563,8 @@ open yet, a tool of an approved stage, any tool while the stage waits for its
 review, and arguments that do not fit the tool's `inputSchema`. A refused call
 changes nothing and is still written to the action record.
 
-**When a review opens.** `submit` runs the open stage's checks. A check lists
-lint rule codes, and a finding of one of them, error or warning, fails it.
+**When a review opens.** `submit` runs the open stage's checks. A `lint` check
+lists rule codes, and a finding of one of them, error or warning, fails it.
 `lint` is `lintProposal` unless the caller gives its own
 (`createStagedBuild({lint})`, a function from a file set to `{problems}`).
 When the checks pass, the stage review opens. When they fail, `submit` returns
@@ -2537,12 +2577,15 @@ attempts start again. `verdict({approved: true})` closes the stage and protects
 it: its tools are refused from then on. An approval is refused while the
 review's checks fail.
 
-**The action record** is `{format: 1, device, actions}`. Each action is
-`{stage, type: 'call', tool, args, ok, result | refused}`,
+**The action record** is `{format: 2, device, actions}`; `device` is what
+`set_device` last named, or `null`. Format 1, from before the device was named
+by a tool, does not replay. Each action is
+`{stage, type: 'call', tool, args, ok, result | refused, host?}`,
 `{stage, type: 'submit', passed, failures, review}` or
 `{stage, type: 'verdict', approved, notes}`, in the order they happened.
-`replayRecord` makes each call again and takes submissions and verdicts as
-recorded, so it needs no lint. It throws when a call no longer answers as the
+`replayRecord` makes each call again with the host's recorded answers and
+takes submissions and verdicts as recorded, so it needs no lint and no host. A
+refused call and a reading tool are kept as recorded and not run. It throws when a call no longer answers as the
 record says.
 
 **A file edited by hand.** The procedure does not fix how an edit is made: a
@@ -2550,8 +2593,10 @@ page calls tools, a skill may edit `device.yaml`. `submit({files})` takes the
 edited file set, `[{box, path, text}]` with this build's device box in it, and
 it is the proposal from then on. The record gains
 `{stage, type: 'edit', files}` before the submission, so a replay gives the
-same files. A later tool call writes the whole file again from what the tools
-hold, and the hand edit is gone.
+same files. A later call of a tool that writes the device file (`set_device`,
+`set_panel`) writes the whole file again from what the tools hold, and the
+hand edit is gone. A tool that writes no file, such as `underlay_measure`,
+leaves it.
 
 **An approved stage is protected from a hand edit too.** A stage's definition
 lists the keys of `device.yaml` it owns as `output:` (the panel:
@@ -2567,14 +2612,19 @@ and a `message` that names the key and both values. With no `files` it
 compares the build's own. A check asks no lint and writes nothing to the
 record. An approved stage whose output was never recorded fails the check
 with that reason. In a checkout, `outputs` is `proposal_stages.py --outputs`;
-a page that only calls tools needs none, because the tool is refused. `check`
-is not yet run inside `submit` for a later stage: only one stage is defined.
+a page that only calls tools needs none, because the tool is refused. With
+`outputs`, `submit` runs `check` too, so a stage is not submitted over a
+changed output of an approved one. The sources stage owns `name`,
+`manufacturer`, `model` and `profile`, pinned before any file is drawn.
 
 **In a checkout** the same module runs as `node spec/tools/stage.mjs`
 (`definition`, `start`, `status`, `call`, `submit`, `verdict`, `files`,
-`check`, `underlay`, `review`). It reads the definitions from the two source
+`check`, `review`). It reads the definitions from the two source
 files, runs the library's lint as Python, and keeps the build as an action
-record in the file `--record` names. `submit --from <library folder>` submits
+record in the file `--record` names. As the host it answers `known` from
+`library/devices` and `figure` from the PNG or JPEG named with `--figure` on
+the `choose_figure` call; it holds no documents, so the reading tools are
+refused there. `submit --from <library folder>` submits
 the device as it was edited there, `check --from <library folder>` exits 1
 when an approved stage's output changed, and `review --out <page.html>` writes
 the local page of the open stage review (below).
@@ -2647,13 +2697,16 @@ import { reviewContent, stagePicture } from '@portrayal/kit/proposal';
 const content = await reviewContent({
   review: build.review(), files: build.files(),
   render: renderProposal,                              // (files, options) => the renderProposal result
-  underlay: { href, status: u.status() },              // or leave it out
+  sources: build.sources(),                            // the facts and the figure
+  href,                                                // the figure as this page can show it, or null
 });
 content;   // {stage, passed, failures, attempts, shows: [{id, says, ...}]}
 ```
 
 | `shows` id | What the entry gains |
 |---|---|
+| `facts-table` | `facts`: `[{name, value, source}]`, the device and each fact, `source` being "document, page N". `gaps`: `[{name, note}]`. `stops`: the sentences that end the work. |
+| `figure-alignment` | `figure`: `'under'` with `picture` (the figure in millimetres, with `<rect class="face-outline">` where the face lies), `'beside'` with `beside: {href}` for a figure used for counting only, or `'none'`. `note` is the "Not checked against a drawing" sentence, or `null`. `figures`: where the figure is from, its scale, its proof and what it is used for. |
 | `panel-over-underlay` | `picture`: one `<svg class="stage-picture">` as text, the front face over the underlay. `figure`: `'under'`, `'beside'` or `'none'`. `beside: {href}` and `note` when the figure is not under the model. |
 | `panel-figures` | `figures`: `[{name, value}]`, the chassis width, height, depth, rack units, mount and source. |
 | any other | `undrawn: true`. Say so on the page; never show an empty box. |
@@ -2663,10 +2716,13 @@ content;   // {stage, passed, failures, attempts, shows: [{id, says, ...}]}
   checkout that is `proposal_render.py --without silkscreen`. **`renderProposal`
   in the browser does not read `without` yet** and draws the silkscreen; for a
   proposal in the panel stage there is none to draw.
-- The figure goes under the model only when `status.measurable` is true. A
-  figure with no proved scale, or one that may only be counted on, comes back
-  `'beside'` with the reason in `note`, which starts "Not checked against a
-  drawing". With no underlay at all, `figure` is `'none'` and the note says so.
+- The figure goes under the model only when the sources stage settled it for
+  measuring (`sources.figure.use` is `'measure'`). A figure that may only be
+  counted on comes back `'beside'`, and with no figure `figure` is `'none'`;
+  either way `note` is `sources.unchecked`, which starts "Not checked against
+  a drawing".
+- Without `sources`, `underlay: {href, status}` gives a figure directly and
+  `status.measurable` decides.
 - `stagePicture({face, underlay: {href, placement}, grid})` is the picture
   alone. The face is nested at its own viewBox, the underlay group is drawn
   before it, and the picture's box holds both. It is text; a page parses it or

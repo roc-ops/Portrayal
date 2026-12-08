@@ -29,7 +29,7 @@ def test_a_stage_review_shows_the_model_over_the_underlay_and_the_stages_figures
                        cwd=str(SCRIPT.parent), timeout=300)
     assert p.returncode == 0, p.stdout[-4000:] + p.stderr[-2000:]
     # the file ran and held its tests: a script that loaded nothing also exits 0
-    assert int(re.search(r"^# pass (\d+)", p.stdout, re.M).group(1)) >= 6, p.stdout[-2000:]
+    assert int(re.search(r"^# pass (\d+)", p.stdout, re.M).group(1)) >= 12, p.stdout[-2000:]
 
 
 # ---- the local review page, written by the checkout command ---------------------
@@ -57,37 +57,70 @@ PANEL = {"width": 440, "height": 43.6, "depth": 300, "ru": 1,
          "source": "datasheet page 3, the dimensions row: 440 x 43.6 x 300 mm"}
 LEGEND = ("    silkscreen:\n      - {at: [425.0, 8.0], text: EX-1U, font-size: 2.0, anchor: middle, "
           "fill: '#e8eaec', for: chassis}\n")
+SHEET = "sw-48-datasheet.pdf"
+DEVICE = {"vendor": "example", "name": "sw-48", "manufacturer": "Example", "model": "SW-48", "form": "fixed",
+          "document": SHEET, "page": 1}
+FACTS = {"part-numbers": "SW-48-AC", "width": "440 mm", "height": "43.6 mm", "depth": "300 mm", "rack-units": "1",
+         "power": "150 W maximum"}
 # the figure: a 440 x 43.6 mm panel at 10 px/mm with its top-left corner at pixel (100, 50)
 SCALE = {"fit": [{"a": {"x": 100, "y": 50}, "b": {"x": 4500, "y": 50}, "mm": 440}],
          "proof": {"a": {"x": 100, "y": 50}, "b": {"x": 100, "y": 486}, "mm": 43.6}}
 
 
+def stated(rec):
+    """The device, six facts and one gap, as the skill states them."""
+    assert command("call", *rec, "set_device", json.dumps(DEVICE))["result"]["inLibrary"] is None
+    for name, value in FACTS.items():
+        command("call", *rec, "set_fact", json.dumps({"fact": name, "value": value, "document": SHEET, "page": 3}))
+    command("call", *rec, "set_gap", json.dumps({"fact": "airflow", "note": "no document states a direction"}))
+
+
 @needs_node
-def test_at_a_stage_review_the_skill_writes_a_local_page_with_the_panel_over_the_scaled_figure(tmp_path):
+def test_at_each_stage_review_the_skill_writes_a_local_page_the_facts_then_the_panel_over_the_figure(tmp_path):
     rec = ("--record", tmp_path / "record.json")
     lib = tmp_path / "library"
     device = lib / "devices" / "example" / "sw-48" / "device.yaml"
     page = tmp_path / "review.html"
-    command("start", *rec, "--vendor", "example", "--name", "sw-48", "--manufacturer", "Example", "--model", "SW-48")
-    command("call", *rec, "set_panel", json.dumps(PANEL))
+    command("start", *rec)
+    stated(rec)
     assert "no stage review is open" in command("review", *rec, "--out", page, ok=False)
-    # the skill's own edit: a narrower panel, and a legend the panel review must leave out
+
+    # the source underlay: the figure is a rendered page the skill names, scaled on one known size,
+    # proved on a second, checked face-on against the panel's outline, and its corner placed
+    fig = png(tmp_path / "front figure.png", 4700, 700)
+    choose = json.dumps({"document": SHEET, "page": 2, "view": "face-on"})
+    assert "Give the rendered page" in command("call", *rec, "choose_figure", choose)["refused"]
+    chosen = command("call", *rec, "--figure", fig, "choose_figure", choose)
+    assert (chosen["result"]["figure"]["width"], chosen["result"]["figure"]["height"]) == (4700, 700)
+    scaled = command("call", *rec, "underlay_set_scale", json.dumps(SCALE))["result"]
+    assert scaled["ok"] is True and scaled["pxPerMm"] == 10 and scaled["proof"]["ok"] is True
+    face_on = {"box": [100, 50, 4500, 486], "width": 440, "height": 43.6}
+    assert command("call", *rec, "underlay_orthographic", json.dumps(face_on))["result"]["verdict"] == "measure"
+    assert command("call", *rec, "underlay_set_origin", json.dumps({"x": 100, "y": 50}))["result"]["placement"]["x"] == -10
+
+    # the sources review: the facts with their pages, the gap, and the figure in millimetres
+    assert command("submit", *rec)["passed"] is True
+    out = command("review", *rec, "--out", page)
+    assert out["page"] == str(page) and out["stage"] == "sources" and out["passed"] is True
+    assert [(s["id"], s.get("figure")) for s in out["shows"]] == [("facts-table", None), ("figure-alignment", "under")]
+    html = page.read_text()
+    assert "<th>Power</th><td>150 W maximum</td><td>sw-48-datasheet.pdf, page 3</td>" in html
+    assert "<th>Airflow</th><td>no document states a direction</td>" in html
+    assert f'<image href="{fig.as_uri()}" x="-10" y="-5" width="470" height="70"' in html
+    assert '<rect class="face-outline" x="0" y="0" width="440" height="43.6"/>' in html
+    assert "<th>Scale</th><td>10 pixels to the millimetre</td>" in html
+    assert "Answer in the chat" in html
+    assert command("verdict", *rec, "approve")["next"] == "panel"
+
+    # the panel, with the skill's own edit: a narrower panel, and a legend the panel review must leave out
+    command("call", *rec, "set_panel", json.dumps(PANEL))
     command("files", *rec, "--out", lib)
     text = device.read_text()
     assert "width: 440\n" in text and "size: {w: 440," in text
     device.write_text(text.replace("width: 440\n", "width: 438\n").replace("size: {w: 440,", "size: {w: 438,") + LEGEND)
     assert command("submit", *rec, "--from", lib)["passed"] is True
 
-    # the source underlay: scaled on one known size, proved on a second, its corner placed
-    fig = png(tmp_path / "front figure.png", 4700, 700)
-    state = ("--state", tmp_path / "underlay.json")
-    scaled = command("underlay", *state, "--figure", fig, "setScale", json.dumps(SCALE))
-    assert scaled["ok"] is True and scaled["pxPerMm"] == 10 and scaled["proof"]["ok"] is True
-    assert command("underlay", *state, "setOrigin", json.dumps({"x": 100, "y": 50}))["placement"]["x"] == -10
-    status = command("underlay", *state)
-    assert (status["width"], status["height"], status["measurable"]) == (4700, 700, True)
-
-    out = command("review", *rec, "--out", page, "--underlay", tmp_path / "underlay.json")
+    out = command("review", *rec, "--out", page)
     assert out["page"] == str(page) and out["stage"] == "panel" and out["passed"] is True
     assert [(s["id"], s.get("figure")) for s in out["shows"]] == [("panel-over-underlay", "under"), ("panel-figures", None)]
     assert "verdict" in out["next"]
@@ -109,11 +142,37 @@ def test_at_a_stage_review_the_skill_writes_a_local_page_with_the_panel_over_the
     # writing the page is not a verdict: the review is still waiting
     assert command("status", *rec)["stage"]["state"] == "review"
 
-    # with no figure the model is shown alone and marked
+
+@needs_node
+def test_with_no_face_on_figure_both_review_pages_say_the_face_is_not_checked_against_a_drawing(tmp_path):
+    rec = ("--record", tmp_path / "record.json")
+    page = tmp_path / "review.html"
+    command("start", *rec)
+    stated(rec)
+    command("call", *rec, "no_figure", json.dumps({"reason": "the datasheet has only a three-quarter photograph"}))
+    assert command("submit", *rec)["passed"] is True
+    mark = ("Not checked against a drawing: there is no face-on figure "
+            "(the datasheet has only a three-quarter photograph).")
+    assert command("review", *rec, "--out", page)["shows"][1] == {"id": "figure-alignment", "figure": "none", "note": mark}
+    assert mark in page.read_text()
+    command("verdict", *rec, "approve")
+    command("call", *rec, "set_panel", json.dumps(PANEL))
+    assert command("submit", *rec)["passed"] is True
     bare = command("review", *rec, "--out", page)
     assert bare["shows"][0]["figure"] == "none"
-    assert "Not checked against a drawing: no source underlay was given." in page.read_text()
+    assert mark in page.read_text()
     assert 'class="source-underlay"' not in page.read_text() and 'class="stage-model"' in page.read_text()
+
+
+@needs_node
+def test_the_checkout_says_when_the_library_already_holds_the_device(tmp_path):
+    rec = ("--record", tmp_path / "record.json")
+    command("start", *rec)
+    held = sorted(p for p in (ROOT / "library" / "devices").glob("*/*/device.yaml"))[0]
+    vendor, name = held.parts[-3], held.parts[-2]
+    named = command("call", *rec, "set_device", json.dumps({**DEVICE, "vendor": vendor, "name": name}))
+    assert named["result"]["inLibrary"] == {"ref": f"{vendor}/{name}"}
+    assert "is already in the library" in named["result"]["say"]
 
 
 def test_a_proposal_is_drawn_with_its_silkscreen_left_out_only_when_that_is_asked(tmp_path):
