@@ -568,3 +568,63 @@ def test_an_allowance_that_covers_every_new_package_holds_nothing_back(tmp_path)
     npm = _Npm({})
     order = P.publish(tmp_path / "out", first, run=npm, allowance=25)
     assert order[-1] == "@portrayal/index" and len(order) == len(first)
+
+
+# ---- a priority list sends a needed device first (#2004) -----------------------
+
+def _skins_held(tmp_path):
+    """A first build, and npm holding only the skins package: both devices new."""
+    first, _ = _build(tmp_path, _dist(tmp_path))
+    held = {"@portrayal/components-acme": first["@portrayal/components-acme"]}
+    again, _ = _build(tmp_path, _dist(tmp_path), held)
+    return again, held
+
+
+def test_a_listed_device_takes_the_allowance_though_it_sorts_second(tmp_path, capsys):
+    state, held = _skins_held(tmp_path)
+    order = P.publish(tmp_path / "out", state, run=_Npm(held), allowance=1,
+                      priority=["@portrayal/acme-box-2"])
+    assert order == ["@portrayal/acme-box-2"]
+    out = capsys.readouterr().out
+    assert "published @portrayal/acme-box-2@0.1.0 (first publish, priority)" in out
+    assert "held 1 new packages for npm's daily quota (0 listed" in out
+
+
+def test_a_listed_device_brings_its_new_skins_package_ahead_of_itself(tmp_path):
+    """Its faces are drawn with its namespace's skins, so they go first, and
+    both count against the allowance."""
+    first, _ = _build(tmp_path, _dist(tmp_path))
+    order = P.publish(tmp_path / "out", first, run=_Npm({}), allowance=2,
+                      priority=["@portrayal/acme-box-2"])
+    assert order == ["@portrayal/components-acme", "@portrayal/acme-box-2"]
+
+
+def test_a_name_that_is_not_a_package_warns_and_changes_nothing(tmp_path, capsys):
+    state, held = _skins_held(tmp_path)
+    order = P.publish(tmp_path / "out", state, run=_Npm(held), allowance=1,
+                      priority=["@portrayal/acme-box-9", "@portrayal/components-acme"])
+    assert order == ["@portrayal/acme-box-1"]
+    out = capsys.readouterr().out
+    assert "priority: @portrayal/acme-box-9 is not a package of this build; skipped" in out
+    assert "priority: @portrayal/components-acme is already on npm" in out
+
+
+def test_with_no_list_the_order_is_by_name(tmp_path):
+    state, held = _skins_held(tmp_path)
+    assert P.publish(tmp_path / "out", state, run=_Npm(held), allowance=1) == \
+        ["@portrayal/acme-box-1"]
+
+
+def test_the_priority_file_is_one_name_a_line_with_comments(tmp_path):
+    f = tmp_path / "npm-priority.txt"
+    assert P.read_priority(f) == []
+    f.write_text("# RocStack\n@portrayal/acme-box-2  # wanted first\n\n"
+                 "@portrayal/acme-box-1\n@portrayal/acme-box-2\n")
+    assert P.read_priority(f) == ["@portrayal/acme-box-2", "@portrayal/acme-box-1"]
+
+
+def test_the_list_lives_where_the_release_reads_it():
+    """main reads PRIORITY_FILE under --root, which the release leaves at the
+    checkout. The file is outside `library/`, so editing it bumps nothing."""
+    assert not P.PRIORITY_FILE.startswith("library/")
+    assert (ROOT / P.PRIORITY_FILE).exists()
