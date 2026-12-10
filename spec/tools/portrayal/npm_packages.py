@@ -22,7 +22,8 @@ by itself. So:
   by itself, as a device is. Every new one counts against npm's quota of new
   packages (see RATE_LIMIT_WAITS).
 - `@portrayal/index` - the portfolio: the library-wide JSON (`devices.json`,
-  `components.json`, `rack-products.json` and the rest) and `packages.json`,
+  `components.json`, `rack-products.json` and the rest, written without
+  indentation and less `devices.lock.json`) and `packages.json`,
   which says which package and version holds each device, component namespace
   and rack, and a vendor -> family -> device tree to browse by. The vendor and
   family are how a reader finds a device, not how it ships.
@@ -62,6 +63,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCOPE = "@portrayal"
@@ -213,10 +215,26 @@ def rack_package(row):
     return package_name("racks", f"{row['vendor']}-{row['name']}")
 
 
-def index_files(dist, device_names):
-    """The library-wide files: every top-level JSON that is no one device's."""
+# THE INDEX IS ONE PACKAGE, AND IT GROWS WITH THE LIBRARY. It reached 46.8 MB
+# of the 50 MB limit on 2026-12-10, so it carries no file a reader does not
+# fetch, and none of the build's indentation. `devices.lock.json` is the
+# build's version lock: the kit reads the version from each package instead.
+INDEX_LEFT_OUT = frozenset({"devices.lock.json"})
+
+
+def index_files(dist, device_names, staging):
+    """The library-wide files: every top-level JSON that is no one device's,
+    less INDEX_LEFT_OUT, each written to `staging` without indentation."""
     own = re.compile(r"^(%s)\." % "|".join(map(re.escape, device_names)))
-    return {p.name: p for p in sorted(dist.glob("*.json")) if not own.match(p.name)}
+    out = {}
+    for p in sorted(dist.glob("*.json")):
+        if own.match(p.name) or p.name in INDEX_LEFT_OUT:
+            continue
+        compact = staging / p.name
+        compact.write_text(json.dumps(json.loads(p.read_text()),
+                                      separators=(",", ":"), ensure_ascii=False) + "\n")
+        out[p.name] = compact
+    return out
 
 
 # ---- packages --------------------------------------------------------------
@@ -357,11 +375,11 @@ def build(dist, out, root, published=None, limit_mb=LIMIT_MB):
         # vendor -> family -> devices; "" is a device whose manifest names none
         "tree": {v: {f: sorted(ds) for f, ds in sorted(fams.items())}
                  for v, fams in sorted(tree.items())},
-    }, indent=1, sort_keys=True) + "\n")
+    }, separators=(",", ":"), sort_keys=True) + "\n")
     add(f"{SCOPE}/index",
         lambda prev, dg: next_version(prev, dg, contract),
         "The Portrayal portfolio: every device and component, and which package holds each.",
-        {**index_files(dist, list(entries)), "packages.json": staging / "packages.json"},
+        {**index_files(dist, list(entries), staging), "packages.json": staging / "packages.json"},
         {},
         _readme("Portrayal index",
                 "`packages.json` maps each device to the package and version that "
@@ -417,6 +435,10 @@ def registry_state(names, run=subprocess.run, workers=8):
         for k in VERSION_KEYS:
             if meta.get(k):
                 entry[k] = meta[k]
+        # when npm first held the package: what the daily quota counts
+        created = (pkg.get("time") or {}).get("created")
+        if created:
+            entry["created"] = created
         return name, entry
     with ThreadPoolExecutor(workers) as pool:
         return {n: e for n, e in pool.map(one, names) if e}
@@ -427,6 +449,33 @@ def first_publishes(state):
     package that exists, so these are the ones a release needs a token for, and
     the ones to run `npm trust` on afterwards (docs/maintainers.md)."""
     return sorted(n for n, s in state.items() if s["first"])
+
+
+# NEW PACKAGES ARE RATIONED: AT MOST 25 IN ANY 24 HOURS AND A MINUTE. npm
+# refuses an account's new packages for hours once it has created about 25, and
+# documents neither the number nor the window. A release runs after every merge
+# and on a timer, so the packager counts the packages npm says it created in
+# the window and sends only what is left of the 25. Updates are never rationed:
+# npm does not count them. The minute is margin, so a slot is reused only once
+# the 24 hours have certainly passed.
+NEW_PER_WINDOW = 25
+NEW_WINDOW = timedelta(hours=24, minutes=1)
+
+
+def _when(iso):
+    return datetime.fromisoformat(iso.replace("Z", "+00:00"))
+
+
+def new_package_allowance(published, now=None, per_window=NEW_PER_WINDOW,
+                          window=NEW_WINDOW):
+    """(how many new packages may be sent now, when the next slot frees or
+    None), from the `created` time npm gave each package it holds."""
+    now = now or datetime.now(timezone.utc)
+    recent = sorted(t for t in (_when(e["created"]) for e in published.values()
+                                if e.get("created")) if now - t < window)
+    allowed = max(0, per_window - len(recent))
+    # the oldest creation in the window is the next to leave it
+    return allowed, (recent[0] + window if recent and not allowed else None)
 
 
 # How long to wait, in seconds, each time npm answers the publish of a package
@@ -441,7 +490,8 @@ def first_publishes(state):
 RATE_LIMIT_WAITS = (60, 120, 300)
 
 
-def publish(out, state, run=subprocess.run, dry_run=False, sleep=time.sleep):
+def publish(out, state, run=subprocess.run, dry_run=False, sleep=time.sleep,
+            allowance=None):
     """`npm publish` every changed package: updates, then new packages, and
     the index LAST, so the index never names a version npm does not have yet.
     Returns the names published, in order.
@@ -452,12 +502,21 @@ def publish(out, state, run=subprocess.run, dry_run=False, sleep=time.sleep):
 
     E429 on a package npm already holds is waited on and tried again. E429 on
     a first publish is npm's quota of new packages and stops the run at once,
-    as any other failure does."""
+    as any other failure does.
+
+    `allowance` is how many new packages may go out (`new_package_allowance`);
+    None sends them all. The rest wait for a later run, and so does the index,
+    which would name versions npm does not have yet."""
     index = f"{SCOPE}/index"
     changed = [n for n, s in sorted(state.items()) if s["changed"] and n != index]
-    order = [n for n in changed if not state[n].get("first")] + \
-        [n for n in changed if state[n].get("first")] + \
-        ([index] if state.get(index, {}).get("changed") else [])
+    new = [n for n in changed if state[n].get("first")]
+    held = new[allowance:] if allowance is not None else []
+    new = new[:len(new) - len(held)]
+    order = [n for n in changed if not state[n].get("first")] + new + \
+        ([index] if state.get(index, {}).get("changed") and not held else [])
+    if held:
+        print(f"held {len(held)} new packages for npm's daily quota, and the index "
+              f"with them: {allowance} may be sent now", flush=True)
     for name in order:
         cmd = ["npm", "publish"] + (["--dry-run"] if dry_run else [])
         for wait in RATE_LIMIT_WAITS + (None,):
@@ -473,7 +532,7 @@ def publish(out, state, run=subprocess.run, dry_run=False, sleep=time.sleep):
                 raise SystemExit(
                     f"npm publish {name}: E429 on a first publish. npm limits how many new "
                     f"packages an account creates (about 25, then none for hours). {left} "
-                    f"packages are left; run the release again tomorrow, it skips what is out.")
+                    f"packages are left; a later timed release sends them, it skips what is out.")
             print(f"rate limited at {name}; waiting {wait} s", flush=True)
             sleep(wait)
         if r.returncode:
@@ -512,7 +571,11 @@ def main(argv=None):
         for n in first_publishes(state):
             print(f"first publish: {n}")
     if args.publish:
-        publish(args.out, state, dry_run=args.dry_run)
+        allowed, frees = new_package_allowance(published)
+        print(f"new packages: {allowed} of {NEW_PER_WINDOW} may be sent now"
+              + (f"; the next slot frees at {frees:%Y-%m-%d %H:%M} UTC" if frees else ""),
+              flush=True)
+        publish(args.out, state, dry_run=args.dry_run, allowance=allowed)
     return 0
 
 

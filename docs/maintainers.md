@@ -40,6 +40,13 @@ one-way, and the declaration is corrected.
 
 ## Releasing the compiled library to npm
 
+A release runs by itself: every `gates` run on main that finishes green - each
+merge's, and the nightly full suite's - starts `release.yml`, and nobody
+approves it. A red main publishes nothing; the next green run catches up. A
+timer also starts one every two hours, releasing the last commit main's gates
+passed; that is how the day's new packages go out when nothing merges. The
+button is for a dry run, or to release without waiting for the next one:
+
 ```sh
 gh workflow run release.yml --ref main                  # a dry run
 gh workflow run release.yml --ref main -f publish=true  # the release
@@ -53,14 +60,19 @@ is finished by running it again. Run the dry run first: its summary lists what
 a release would send.
 
 npm limits how many new packages an account creates: about 25, then none for
-hours. It documents neither the number nor the window. The first release was
-refused with `E429` on its 26th package, and a run two hours later on its
-first. A release stops at once on a first publish refused this way and says how
-many packages are left; run it again the next day. Updates are published before
-any new package, so the quota never holds one back. The index goes last, so
-nothing reads the packages from the CDN until every device is out. `E429` on a
-package npm already holds is an ordinary rate limit, and the packager waits and
-tries that package again.
+hours. It documents neither the number nor the window. So the packager rations
+them: it counts the packages npm says it created in the last 24 hours and a
+minute (`NEW_PER_WINDOW`, `NEW_WINDOW`) and sends only what is left of the 25.
+A slot frees 24 hours and a minute after the package that took it, and the
+two-hourly timer sends the next batch soon after. The run prints how many may
+go now and, when none may, when the next slot frees; the rest are `held`.
+Updates are never rationed, since npm does not count them, and they go out
+before any new package. The index goes last and waits while any new package
+is held, so nothing reads a package from the CDN before it is out. If npm
+refuses a first publish with `E429` anyway, its limit was tighter than the
+ration: the run stops, and a later one sends what is left. `E429` on a package
+npm already holds is an ordinary rate limit, and the packager waits and tries
+that package again.
 
 **A package's first publish needs a token; every later one does not.** npm's
 trusted publishing lets the workflow publish with no stored secret, but a
@@ -73,8 +85,8 @@ Devices are added most weeks, so the token is kept and not made for each
 release. What limits it is where it is stored and how long it lives:
 
 - **It is a secret of the `npm` environment, not of the repository.** Only a
-  job that names the environment can read it, the environment admits only
-  `main`, and it can require the maintainer's approval before the job starts.
+  job that names the environment can read it, and the environment admits only
+  `main`. It asks for no approval, so a release runs on its own.
 - **npm expires it.** A token that can publish lasts 90 days at most. When it
   has lapsed, a release publishes every update to a trusted package and stops
   at the first new package: no new package goes out, and nor does the index.
@@ -83,8 +95,9 @@ release. What limits it is where it is stored and how long it lives:
 Setting it up, once:
 
 1. Create the environment: repository Settings, Environments, `npm`. Restrict
-   its deployment branches to `main` and add the maintainer as a required
-   reviewer.
+   its deployment branches to `main`. Add no required reviewer: a release
+   starts after every green `gates` run on main, and a reviewer would hold
+   each one until somebody approved it.
 2. On npmjs.com, under Access Tokens, generate a granular access token: read
    and write on the `@portrayal` scope, "bypass two-factor authentication"
    ticked, 90 days. Store it with `gh secret set NPM_TOKEN --env npm`.
