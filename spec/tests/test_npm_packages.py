@@ -127,6 +127,24 @@ def test_the_index_says_where_each_device_is_and_groups_them(tmp_path):
                                          "version": "0.1.0"}}
 
 
+def test_the_index_leaves_out_the_lock_and_the_indentation(tmp_path):
+    """The index is one package under the 50 MB limit and grows with the
+    library: the build's lock is not shipped, and no JSON in it is indented."""
+    dist = _dist(tmp_path)
+    (dist / "devices.lock.json").write_text(json.dumps({"devices": {}}, indent=1))
+    (dist / "gaps.json").write_text(json.dumps({"a": [1, 2], "b": "\u00e9"}, indent=1))
+    _build(tmp_path, dist)
+    idx = tmp_path / "out" / "index"
+    assert not (idx / "devices.lock.json").exists()
+    assert (idx / "gaps.json").read_text() == '{"a":[1,2],"b":"\u00e9"}\n'
+    jsons = sorted(idx.glob("*.json"))
+    assert len(jsons) >= 3, "measured too few index files to mean anything"
+    for f in jsons:
+        if f.name == "package.json":
+            continue
+        assert "\n " not in f.read_text(), f"{f.name} is indented"
+
+
 def test_every_package_carries_the_licence_and_the_notice(tmp_path):
     _build(tmp_path, _dist(tmp_path))
     for d in (tmp_path / "out").iterdir():

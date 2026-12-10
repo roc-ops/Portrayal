@@ -22,7 +22,8 @@ by itself. So:
   by itself, as a device is. Every new one counts against npm's quota of new
   packages (see RATE_LIMIT_WAITS).
 - `@portrayal/index` - the portfolio: the library-wide JSON (`devices.json`,
-  `components.json`, `rack-products.json` and the rest) and `packages.json`,
+  `components.json`, `rack-products.json` and the rest, written without
+  indentation and less `devices.lock.json`) and `packages.json`,
   which says which package and version holds each device, component namespace
   and rack, and a vendor -> family -> device tree to browse by. The vendor and
   family are how a reader finds a device, not how it ships.
@@ -213,10 +214,26 @@ def rack_package(row):
     return package_name("racks", f"{row['vendor']}-{row['name']}")
 
 
-def index_files(dist, device_names):
-    """The library-wide files: every top-level JSON that is no one device's."""
+# THE INDEX IS ONE PACKAGE, AND IT GROWS WITH THE LIBRARY. It reached 46.8 MB
+# of the 50 MB limit on 2026-12-10, so it carries no file a reader does not
+# fetch, and none of the build's indentation. `devices.lock.json` is the
+# build's version lock: the kit reads the version from each package instead.
+INDEX_LEFT_OUT = frozenset({"devices.lock.json"})
+
+
+def index_files(dist, device_names, staging):
+    """The library-wide files: every top-level JSON that is no one device's,
+    less INDEX_LEFT_OUT, each written to `staging` without indentation."""
     own = re.compile(r"^(%s)\." % "|".join(map(re.escape, device_names)))
-    return {p.name: p for p in sorted(dist.glob("*.json")) if not own.match(p.name)}
+    out = {}
+    for p in sorted(dist.glob("*.json")):
+        if own.match(p.name) or p.name in INDEX_LEFT_OUT:
+            continue
+        compact = staging / p.name
+        compact.write_text(json.dumps(json.loads(p.read_text()),
+                                      separators=(",", ":"), ensure_ascii=False) + "\n")
+        out[p.name] = compact
+    return out
 
 
 # ---- packages --------------------------------------------------------------
@@ -357,11 +374,11 @@ def build(dist, out, root, published=None, limit_mb=LIMIT_MB):
         # vendor -> family -> devices; "" is a device whose manifest names none
         "tree": {v: {f: sorted(ds) for f, ds in sorted(fams.items())}
                  for v, fams in sorted(tree.items())},
-    }, indent=1, sort_keys=True) + "\n")
+    }, separators=(",", ":"), sort_keys=True) + "\n")
     add(f"{SCOPE}/index",
         lambda prev, dg: next_version(prev, dg, contract),
         "The Portrayal portfolio: every device and component, and which package holds each.",
-        {**index_files(dist, list(entries)), "packages.json": staging / "packages.json"},
+        {**index_files(dist, list(entries), staging), "packages.json": staging / "packages.json"},
         {},
         _readme("Portrayal index",
                 "`packages.json` maps each device to the package and version that "
