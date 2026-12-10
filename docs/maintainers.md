@@ -40,6 +40,11 @@ one-way, and the declaration is corrected.
 
 ## Releasing the compiled library to npm
 
+A release runs by itself: every `gates` run on main that finishes green - each
+merge's, and the nightly full suite's - starts `release.yml`, and nobody
+approves it. A red main publishes nothing; the next green run catches up. The
+button is for a dry run, or to release without waiting for the next one:
+
 ```sh
 gh workflow run release.yml --ref main                  # a dry run
 gh workflow run release.yml --ref main -f publish=true  # the release
@@ -73,8 +78,8 @@ Devices are added most weeks, so the token is kept and not made for each
 release. What limits it is where it is stored and how long it lives:
 
 - **It is a secret of the `npm` environment, not of the repository.** Only a
-  job that names the environment can read it, the environment admits only
-  `main`, and it can require the maintainer's approval before the job starts.
+  job that names the environment can read it, and the environment admits only
+  `main`. It asks for no approval, so a release runs on its own.
 - **npm expires it.** A token that can publish lasts 90 days at most. When it
   has lapsed, a release publishes every update to a trusted package and stops
   at the first new package: no new package goes out, and nor does the index.
@@ -83,8 +88,9 @@ release. What limits it is where it is stored and how long it lives:
 Setting it up, once:
 
 1. Create the environment: repository Settings, Environments, `npm`. Restrict
-   its deployment branches to `main` and add the maintainer as a required
-   reviewer.
+   its deployment branches to `main`. Add no required reviewer: a release
+   starts after every green `gates` run on main, and a reviewer would hold
+   each one until somebody approved it.
 2. On npmjs.com, under Access Tokens, generate a granular access token: read
    and write on the `@portrayal` scope, "bypass two-factor authentication"
    ticked, 90 days. Store it with `gh secret set NPM_TOKEN --env npm`.

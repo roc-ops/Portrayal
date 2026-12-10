@@ -31,22 +31,46 @@ def _run(job, name):
     return next(s for s in job["steps"] if s.get("name") == name)
 
 
-def test_it_runs_only_when_asked_and_a_real_publish_is_asked_for_twice(workflow, job):
-    """No push, tag or release event publishes. The button's default is a dry
-    run, so sending anything takes ticking the box as well as pressing it."""
+def test_it_publishes_after_main_passes_its_gates_and_on_request(workflow, job):
+    """A release follows every green `gates` run on main - a merge's or the
+    nightly suite's - with nobody approving it. The button stays, and its
+    default is a dry run, so sending by hand takes ticking the box as well."""
     on = workflow.get("on", workflow.get(True))
-    assert list(on) == ["workflow_dispatch"], on
+    assert sorted(on) == ["workflow_dispatch", "workflow_run"], on
+    assert on["workflow_run"] == {
+        "workflows": ["gates"], "types": ["completed"], "branches": ["main"]}
     publish = on["workflow_dispatch"]["inputs"]["publish"]
     assert publish["type"] == "boolean" and publish["default"] is False
     step = _run(job, "packages")
     assert "--from-registry --publish $DRY_RUN" in step["run"]
-    assert step["env"]["DRY_RUN"] == "${{ !inputs.publish && '--dry-run' || '' }}"
+    assert step["env"]["DRY_RUN"] == (
+        "${{ github.event_name == 'workflow_dispatch' && !inputs.publish"
+        " && '--dry-run' || '' }}")
 
 
 def test_only_main_is_released(job):
     """workflow_dispatch offers every branch. A branch's build under a version
     number is a version number main can never use."""
     assert "github.ref == 'refs/heads/main'" in job["if"]
+
+
+def test_only_a_green_gates_run_of_main_itself_starts_a_release(job):
+    """`workflow_run` hears a pull request's gates too, and a fork can name its
+    branch `main`. Only main's own push or nightly run, passed, publishes."""
+    cond = job["if"]
+    for needed in (
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.head_branch == 'main'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+        """contains(fromJSON('["push", "schedule"]'), github.event.workflow_run.event)""",
+    ):
+        assert needed in cond, needed
+
+
+def test_it_releases_the_commit_the_gates_passed(job):
+    """Main's head may have moved past the commit `gates` finished with."""
+    co = next(s for s in job["steps"] if "actions/checkout" in s.get("uses", ""))
+    assert co["with"]["ref"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
 
 
 def test_the_token_can_mint_an_identity_and_write_nothing(workflow, job):

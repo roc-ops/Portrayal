@@ -10,12 +10,21 @@
 # partway is finished by running it again.
 name: release
 
-# ONLY ON REQUEST, AND A REAL PUBLISH IS ASKED FOR TWICE. npm never gives a
-# version number back - an unpublished version cannot be reused - so no push,
-# tag or release event reaches this file, and the button's default is a dry
-# run: it builds, prices every package against the registry and prints what it
-# would send.
+# AFTER EVERY GREEN `gates` RUN ON MAIN, AND ON REQUEST. npm never gives a
+# version number back - an unpublished version cannot be reused - so nothing is
+# published that main's own gates have not passed: a merge (the `push` run) and
+# the nightly full suite (`schedule`) each start a release when they finish
+# green, and a red main publishes nothing until it is green again. The nightly
+# run is the catch-up: a release that failed is run again by the next one. A
+# pull request's or a dispatched branch's `gates` run never starts one, though
+# `workflow_run` hears them too, so the job checks the event and the branch.
+# The button's default is still a dry run: it builds, prices every package
+# against the registry and prints what it would send.
 on:
+  workflow_run:
+    workflows: [gates]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish:
@@ -28,24 +37,36 @@ permissions:
 
 # ONE RELEASE AT A TIME, AND NONE IS CANCELLED. Each run reads the registry and
 # then publishes against what it read; two at once would price the same change
-# twice, and a cancelled one has sent some packages and not the index.
+# twice, and a cancelled one has sent some packages and not the index. Merges
+# that land while one runs leave one release waiting, not one each: a pending
+# run in the group replaces the one before it, and the latest tree carries
+# every change behind it.
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
   npm:
-    # workflow_dispatch offers every branch; only main is ever released.
-    if: github.ref == 'refs/heads/main'
+    # workflow_dispatch offers every branch; only main is ever released. From
+    # `gates`, only a green run of main's own push or nightly suite: a pull
+    # request from a fork can name its branch `main` too.
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          contains(fromJSON('["push", "schedule"]'), github.event.workflow_run.event)))
     # HOSTED, AND NOT A VARIABLE. npm's trusted publishing refuses a self-hosted
     # runner, and none may be registered on this repository again (#656).
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # THE ENVIRONMENT IS WHERE THE TOKEN LIVES AND WHO MAY USE IT. NPM_TOKEN is
     # an environment secret, not a repository one, so no other workflow and no
-    # other job can read it; the environment admits only `main` and can ask for
-    # the maintainer's approval before the job starts. The trusted publisher on
-    # each package names this environment too.
+    # other job can read it; the environment admits only `main`. It asks for no
+    # approval: main's gates are the check, and a release waiting on a person
+    # is how npm fell a month behind main (2026-11-06 to 2026-12-10). The
+    # trusted publisher on each package names this environment too.
     environment: npm
     # `id-token: write` lets the job mint the OIDC token npm exchanges for a
     # publish. It writes nothing to the repository.
@@ -53,7 +74,13 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # THE COMMIT `gates` PASSED, NOT WHATEVER MAIN IS BY NOW. A `workflow_run`
+      # checks out main's head otherwise, which a later merge may have moved to
+      # a tree no gate has finished with. A dispatch has no such commit and
+      # takes the branch it was started on.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
@@ -90,7 +117,9 @@ jobs:
       - name: packages
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          DRY_RUN: ${{ !inputs.publish && '--dry-run' || '' }}
+          # A dispatch publishes only when ticked; a run started by `gates` has
+          # no inputs and always publishes.
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish && '--dry-run' || '' }}
         # pipefail, or `tee` answers for the packager and a failed publish is green
         run: |
           set -o pipefail
