@@ -185,14 +185,19 @@ def handler(checker, allowed=(), max_bytes=MAX_BYTES):
             except Exception:
                 return self._send(400, {"error": "send {\"files\": [{box, path, text}, ...]}"})
             root = checker._folder()
+            # THE FOLDER GOES BEFORE THE ANSWER (#2003). Answered first, a client
+            # could read the work folder while `done` had yet to run, and find
+            # the request's folder still there.
             try:
                 if route == checker.render:
-                    return self._send(200, route(root, files, config))
-                self._send(200, route(root, files))
+                    code, answer = 200, route(root, files, config)
+                else:
+                    code, answer = 200, route(root, files)
             except Exception as e:     # a crash is reported, never a clean result
-                self._send(500, {"error": f"{type(e).__name__}: {e}"})
+                code, answer = 500, {"error": f"{type(e).__name__}: {e}"}
             finally:
                 checker.done(root)
+            self._send(code, answer)
 
         def log_message(self, fmt, *args):
             sys.stderr.write(f"proposal_server: {fmt % args}\n")

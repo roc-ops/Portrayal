@@ -74,6 +74,17 @@ ration: the run stops, and a later one sends what is left. `E429` on a package
 npm already holds is an ordinary rate limit, and the packager waits and tries
 that package again.
 
+New packages go out in name order, so with a backlog a device somebody needs
+can wait days behind the rest. To send it first, add its package name to
+`.github/npm-priority.txt`, one name a line, and merge. Listed packages take
+the day's slots first, in the order listed, each after its namespace's skins
+package if npm does not hold that yet. The file only reorders new packages:
+updates are never held, so a device npm already has does not belong in it. A
+name the build does not write yet is skipped with a warning, so a device can be
+listed before it merges. Take each name out once it is published; the run says
+`already on npm` for every one left, and the list should be empty once the
+queue is clear.
+
 **A package's first publish needs a token; every later one does not.** npm's
 trusted publishing lets the workflow publish with no stored secret, but a
 trusted publisher is configured on a package, and a package that has never been

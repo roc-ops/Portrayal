@@ -150,3 +150,39 @@ def test_a_work_folder_the_presenter_already_uses_keeps_its_own_folders(tmp_path
     checker.done(root)
     assert all((d / "keep.txt").read_text() == "mine" for d in mine)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["p1", "p1-dist"]
+
+
+def test_the_work_folder_is_removed_before_the_answer_is_sent(tmp_path):
+    """#2003: the answer was sent inside `try:` and the folder removed in
+    `finally:`, so a client could list the work folder before it was gone. A
+    slow `done` makes that race certain; the answer must still find it gone.
+    Light: a stand-in checker, no library read."""
+    import threading
+    import time
+    from http.server import HTTPServer
+
+    from portrayal.proposal_server import Checker, handler
+
+    class Slow(Checker):
+        def __init__(self, work):          # no library read
+            self.work, self.n, self.stamp = work, 0, {}
+
+        def lint(self, root, files):
+            (root / "x.txt").write_text("x")
+            return {"problems": []}
+
+        def done(self, root):
+            time.sleep(0.3)
+            super().done(root)
+
+    work = tmp_path / "work"
+    httpd = HTTPServer(("127.0.0.1", 0), handler(Slow(work)))
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    try:
+        status, _, _ = post(("127.0.0.1", httpd.server_port, work), body=BODY)
+        assert status == 200
+        assert list(work.iterdir()) == []
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
