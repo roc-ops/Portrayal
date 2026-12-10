@@ -42,7 +42,9 @@ one-way, and the declaration is corrected.
 
 A release runs by itself: every `gates` run on main that finishes green - each
 merge's, and the nightly full suite's - starts `release.yml`, and nobody
-approves it. A red main publishes nothing; the next green run catches up. The
+approves it. A red main publishes nothing; the next green run catches up. A
+timer also starts one every two hours, releasing the last commit main's gates
+passed; that is how the day's new packages go out when nothing merges. The
 button is for a dry run, or to release without waiting for the next one:
 
 ```sh
@@ -58,14 +60,19 @@ is finished by running it again. Run the dry run first: its summary lists what
 a release would send.
 
 npm limits how many new packages an account creates: about 25, then none for
-hours. It documents neither the number nor the window. The first release was
-refused with `E429` on its 26th package, and a run two hours later on its
-first. A release stops at once on a first publish refused this way and says how
-many packages are left; run it again the next day. Updates are published before
-any new package, so the quota never holds one back. The index goes last, so
-nothing reads the packages from the CDN until every device is out. `E429` on a
-package npm already holds is an ordinary rate limit, and the packager waits and
-tries that package again.
+hours. It documents neither the number nor the window. So the packager rations
+them: it counts the packages npm says it created in the last 24 hours and a
+minute (`NEW_PER_WINDOW`, `NEW_WINDOW`) and sends only what is left of the 25.
+A slot frees 24 hours and a minute after the package that took it, and the
+two-hourly timer sends the next batch soon after. The run prints how many may
+go now and, when none may, when the next slot frees; the rest are `held`.
+Updates are never rationed, since npm does not count them, and they go out
+before any new package. The index goes last and waits while any new package
+is held, so nothing reads a package from the CDN before it is out. If npm
+refuses a first publish with `E429` anyway, its limit was tighter than the
+ration: the run stops, and a later one sends what is left. `E429` on a package
+npm already holds is an ordinary rate limit, and the packager waits and tries
+that package again.
 
 **A package's first publish needs a token; every later one does not.** npm's
 trusted publishing lets the workflow publish with no stored secret, but a

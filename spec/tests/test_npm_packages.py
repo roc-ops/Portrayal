@@ -10,6 +10,7 @@ a time; the last test reads the real build for the one thing only it can show -
 that every device fits.
 """
 import json
+from datetime import datetime, timedelta, timezone
 import pathlib
 
 import pytest
@@ -362,7 +363,7 @@ def test_a_refused_first_publish_is_a_quota_and_is_not_waited_on(tmp_path):
     no wait inside a run outlasts it, so the run says so and stops."""
     first, _ = _build(tmp_path, _dist(tmp_path))
     npm, slept = _Limited(10 ** 6), []
-    with pytest.raises(SystemExit, match=r"first publish.*4 packages are left.*tomorrow"):
+    with pytest.raises(SystemExit, match=r"first publish.*4 packages are left.*later timed release"):
         P.publish(tmp_path / "out", first, run=npm, sleep=slept.append)
     assert not slept and not npm.published
 
@@ -491,3 +492,79 @@ def test_the_index_follows_the_new_packages_though_npm_holds_it(tmp_path):
     assert not again["@portrayal/index"]["first"]
     assert P.publish(tmp_path / "out", again, run=_Npm({})) == \
         ["@portrayal/acme-box-2", "@portrayal/acme-box-1", "@portrayal/index"]
+
+
+# ---- new packages are rationed, 25 in any 24 hours and a minute (#526) ------------
+
+_NOW = datetime(2026, 12, 11, 14, 0, tzinfo=timezone.utc)
+
+
+def _created(*ages):
+    """A registry state of packages npm created `ages` ago."""
+    return {f"@portrayal/p{i}": {"version": "0.1.0", "digest": "d",
+                                 "created": (_NOW - a).isoformat().replace("+00:00", "Z")}
+            for i, a in enumerate(ages)}
+
+
+def test_the_allowance_counts_what_npm_created_in_the_window():
+    """A package npm created inside the window takes a slot; one older than
+    24 hours and a minute does not, and one with no `created` time does not."""
+    recent = [timedelta(hours=1)] * 10
+    old = [timedelta(hours=24, minutes=2)] * 30
+    published = _created(*recent, *old)
+    published["@portrayal/undated"] = {"version": "1.0.0", "digest": "d"}
+    assert P.new_package_allowance(published, now=_NOW) == (15, None)
+
+
+def test_a_slot_frees_a_minute_after_the_24_hours():
+    """npm's window is about 24 hours; the minute is margin. At 24 h the slot is
+    still taken, and the full allowance says when the oldest leaves."""
+    published = _created(*[timedelta(hours=24)] * 25)
+    allowed, frees = P.new_package_allowance(published, now=_NOW)
+    assert allowed == 0 and frees == _NOW + timedelta(minutes=1)
+    later = P.new_package_allowance(published, now=_NOW + timedelta(minutes=1))
+    assert later == (25, None)
+
+
+def test_the_registry_state_keeps_when_npm_created_each_package():
+    npm = _Npm({"@portrayal/acme-box-1": {
+        "version": "1.2.3", "time": {"created": "2026-12-10T14:15:16.522Z"},
+        "portrayal": {"digest": "d1", "contract": 2}}})
+    got = P.registry_state(["@portrayal/acme-box-1"], run=npm)
+    assert got["@portrayal/acme-box-1"]["created"] == "2026-12-10T14:15:16.522Z"
+
+
+def test_new_packages_past_the_allowance_wait_and_the_index_with_them(tmp_path, capsys):
+    """Updates are never rationed. New packages past the allowance wait for a
+    later run, and so does the index, which would name versions npm lacks."""
+    first, _ = _build(tmp_path, _dist(tmp_path))
+    # npm holds box-2 and the index, both moved; box-1 and the skins are new
+    held = {n: s for n, s in first.items()
+            if n in ("@portrayal/acme-box-2", "@portrayal/index")}
+    dist = _dist(tmp_path)
+    (dist / "box-2.b.rear.svg").write_text("<svg>rear b, redrawn</svg>")
+    again, _ = _build(tmp_path, dist, held)
+    new = sorted(n for n, s in again.items() if s["first"] and s["changed"])
+    assert len(new) == 2, new
+    npm = _Npm(held)
+    order = P.publish(tmp_path / "out", again, run=npm, allowance=1)
+    assert order == ["@portrayal/acme-box-2", new[0]]
+    assert npm.published == order
+    assert "held 1 new packages" in capsys.readouterr().out
+
+
+def test_with_no_allowance_left_only_updates_go_out(tmp_path):
+    first, _ = _build(tmp_path, _dist(tmp_path))
+    held = {"@portrayal/acme-box-2": first["@portrayal/acme-box-2"]}
+    dist = _dist(tmp_path)
+    (dist / "box-2.b.rear.svg").write_text("<svg>rear b, redrawn</svg>")
+    again, _ = _build(tmp_path, dist, held)
+    npm = _Npm(held)
+    assert P.publish(tmp_path / "out", again, run=npm, allowance=0) == ["@portrayal/acme-box-2"]
+
+
+def test_an_allowance_that_covers_every_new_package_holds_nothing_back(tmp_path):
+    first, _ = _build(tmp_path, _dist(tmp_path))
+    npm = _Npm({})
+    order = P.publish(tmp_path / "out", first, run=npm, allowance=25)
+    assert order[-1] == "@portrayal/index" and len(order) == len(first)
