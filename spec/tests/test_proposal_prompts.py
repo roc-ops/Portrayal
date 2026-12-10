@@ -129,7 +129,7 @@ model: N9K-NEW
 - port: sfp | count: 4 | rows: 1 | form: single | face: front
 - part: cisco/nxa-pac-3000w-hv | count: 2 | face: rear
 """,
-    "new-shared-component": """vendor: cisco
+    "shared-candidate": """vendor: cisco
 model: N9K-SHARED
 - port: sfp | count: 4 | rows: 1 | form: single | face: front
 - part: common/fan-120mm | count: 1 | face: rear
@@ -171,7 +171,7 @@ def run_two(cases=CASES, prompts=None):
 
 def answer_refs(answer):
     """Every reference a parts answer gives: line refs, both forms, pick lists,
-    and the new vendor components (written at major 1)."""
+    the new vendor components (written at major 1) and the shared candidates."""
     refs = set()
     for l in answer["lines"]:
         if l["ref"]:
@@ -179,6 +179,7 @@ def answer_refs(answer):
         refs.update(f["ref"] for f in (l["forms"] or {}).values() if f and f.get("ref"))
         refs.update(l["candidates"])
     refs.update(f"{k}@1" for k in answer["newVendorComponents"])
+    refs.update(c["ref"] for c in answer["sharedCandidates"])
     return refs
 
 
@@ -200,6 +201,8 @@ def test_prompt_two_carries_every_reference_of_the_answer_and_no_other():
     assert {"std/rj45@2", "std/rj45-ganged@2"} <= answer_refs(results["no-grouping"]["answer"])
     assert len(results["pick-list"]["answer"]["lines"][0]["candidates"]) > 1
     assert "cisco/nxa-pac-3000w-hv@1" in answer_refs(results["new-vendor-component"]["answer"])
+    assert "cisco/fan-120mm@1" in answer_refs(results["shared-candidate"]["answer"])
+    assert "cisco/osfp-xd@1" in answer_refs(results["new-standard"]["answer"])
 
 
 @needs_node
@@ -207,20 +210,46 @@ def test_prompt_two_names_no_bare_component_beyond_the_answer():
     lib = fixture_library()
     for name, r in run_two().items():
         bare = {f"{ns}/{n}" for ns, n, major in named_components(r["prompt"], lib) if not major}
-        # a new shared component is named, without a major, only to be left out
-        allowed = {ref.split("@")[0] for ref in answer_refs(r["answer"])} | set(r["answer"]["newSharedComponents"])
+        # the shared part a candidate stands in for is named, without a major
+        allowed = ({ref.split("@")[0] for ref in answer_refs(r["answer"])}
+                   | {c["for"] for c in r["answer"]["sharedCandidates"]})
         assert bare <= allowed, f"{name}: {sorted(bare - allowed)}"
 
 
 @needs_node
-def test_a_part_conforming_to_a_new_standard_is_never_one_to_write():
-    """It blocks, so prompt 2 tells the assistant to leave it out, and names
-    no box for it."""
-    t = run_two({"x": CASES["new-standard-part"]})["x"]["prompt"]
-    assert "cisco/psu-x@" not in t
-    assert "NEW VENDOR COMPONENTS" not in t
-    assert "component box: cisco/psu-x" not in t
-    assert re.search(r"^- line 4 .*STOP", t, re.M), t
+def test_a_shared_candidate_is_a_part_to_write_and_nothing_is_left_out():
+    """ADR 0003: a missing shared part, a port of an unlisted standard and a
+    part conforming to one are each written with the proposal, in the vendor
+    namespace, and the prompt never tells the assistant to stop."""
+    results = run_two()
+    want = {"shared-candidate": ("cisco/fan-120mm", 4), "new-standard": ("cisco/osfp-xd", 3),
+            "new-standard-part": ("cisco/psu-x", 4)}
+    for name, (key, n) in want.items():
+        t = results[name]["prompt"]
+        ns, part = key.split("/")
+        assert re.search(rf"^- line {n} .*shared candidate {re.escape(key)}@1", t, re.M), t
+        assert f"### component box: {ns}/{part}/v1/contract.yaml" in t, name
+        assert "STOP" not in t and "leave those parts out" not in t, name
+        assert "needs its own pull request first" not in t, name
+        # said once: the part may be redrawn after the proposal is submitted
+        assert len(re.findall(r"may redraw", t)) == 1, name
+    assert "in place of common/fan-120mm" in results["shared-candidate"]["prompt"]
+    for name in ("new-standard", "new-standard-part"):
+        line = re.search(r"^- line \d .*shared candidate.*$", results[name]["prompt"], re.M).group(0)
+        assert "new standard needed" in line and "`other`" in line, line
+    assert "new standard needed" not in results["shared-candidate"]["prompt"]
+    for name in ("all-in-library", "new-vendor-component"):
+        assert "shared candidate" not in results[name]["prompt"], name
+
+
+@needs_node
+def test_a_shared_candidate_is_never_given_a_box_in_a_shared_namespace():
+    seen = 0
+    for name, r in run_two().items():
+        for box, path in HEADING.findall(r["prompt"]):
+            seen += 1
+            assert path.split("/")[0] not in ("std", "common", "generic"), (name, box, path)
+    assert seen > len(CASES)
 
 
 # A large parts list: 25 lines, every kind of line the check gives, as a big
@@ -298,6 +327,14 @@ def test_prompt_two_heads_each_file_with_a_box_lint_proposal_reads():
     assert boxes["new-vendor-component"][1:] == [
         ("component", "cisco/nxa-pac-3000w-hv/v1/contract.yaml"),
         ("skin", "cisco/nxa-pac-3000w-hv/v1/skins/default.svg")]
+    # a shared candidate gets the same pair, under the vendor
+    assert boxes["shared-candidate"][1:] == [
+        ("component", "cisco/fan-120mm/v1/contract.yaml"),
+        ("skin", "cisco/fan-120mm/v1/skins/default.svg")]
+    assert boxes["new-standard"] == [
+        ("layout", "cisco/n9k-osfp/layout.yaml"),
+        ("component", "cisco/osfp-xd/v1/contract.yaml"),
+        ("skin", "cisco/osfp-xd/v1/skins/default.svg")]
     # the unknown vendor's folder is the namespace the parts check gave it
     assert boxes["unknown-vendor"][0] == ("layout", "acme-networks/ax-8/layout.yaml")
 
@@ -314,11 +351,8 @@ def test_prompt_two_carries_the_writing_port_block_and_six_face_rules():
         assert "kind: device" in t, name          # the canonical shape, from the guide
     assert "components.blocks" in results["ganged-block"]["prompt"]
     assert "components.blocks" not in results["all-in-library"]["prompt"]
-    # a blocked answer says what to leave out
-    for name in ("new-shared-component", "new-standard", "new-standard-part"):
-        assert results[name]["answer"]["blocked"] is True
-        assert "STOP" in results[name]["prompt"], name
-    assert "STOP" not in results["all-in-library"]["prompt"]
+    # a run of an unlisted standard is still a run: its candidate goes in a port block
+    assert "components.blocks" in results["new-standard"]["prompt"]
 
 
 # ---- the build ----------------------------------------------------------------

@@ -2208,7 +2208,8 @@ finding on no file of the set.
 public contract, held to their documented shapes across minor versions:
 `lintProposal`, `expandLayout`, `warmUp`, `renderProposal`, `proposalDist`,
 `partsCheck`, `checkParts`, `parsePartsList`, `loadPartsLibrary`, `GROUPS`,
-`SHARED_NAMESPACES`, `promptTwo`, `loadPrompts` and `componentBoxes`. Anything
+`SHARED_NAMESPACES`, `MARK_SHARED_CANDIDATE`, `MARK_NEW_STANDARD`, `promptTwo`,
+`loadPrompts` and `componentBoxes`. Anything
 else it exports is internal and may change or go in any release:
 `callTools` (how `proposal-render.js` reaches the tools) and `indexLibrary`
 (the parts check's index of a loaded library). The modules behind it
@@ -2294,23 +2295,48 @@ model: N9K-C93180YC-FX3
 - port: sfp | count: 48 | rows: 2 | form: ganged | face: front
 - port: qsfp28 | count: 6 | rows: 1 | face: front
 - part: cisco/nxa-pac-1100w | count: 2 | face: rear`, { distUrl: '/dist/' });
-// answer.lines   [{n, text, kind, group, blocking, ref, standard, count, rows, face,
-//                  form, forms, choose, candidates, more, reason}]
-// answer.counts  {'in-library', 'new-vendor-component', 'new-shared-component', 'unsure'}
-// answer.newVendorComponents, newSharedComponents, newStandards, unknownVendors, unread
-// answer.blocked true when a new shared component or a new standard stops the device
+// answer.format  2
+// answer.lines   [{n, text, kind, group, ref, marks, candidateFor, type, note, standard,
+//                  count, rows, face, form, forms, choose, candidates, more, reason}]
+// answer.counts  {'in-library', 'new-vendor-component', 'shared-candidate', 'unsure'}
+// answer.sharedCandidates  [{ref, for, newStandard, lines}]
+// answer.newVendorComponents, newStandards, unknownVendors, unread
 ```
 
 Each line lands in one group: `in-library` (its `ref` is the reference to
 write), `new-vendor-component` (written with the proposal, at `ref`),
-`new-shared-component` (blocks: it needs its own pull request first) or
-`unsure` (ask a maintainer, or choose from `candidates`, a pick list of at most
-eight). Matching is on standard (`conforms:`), namespace and name only. A port
+`shared-candidate` (written with the proposal, at `ref`, and marked for a
+maintainer) or `unsure` (ask a maintainer, or choose from `candidates`, a pick
+list of at most eight). Nothing in the answer stops a proposal.
+
+**A shared candidate** (ADR 0003) is what a line gets when it needs a shared
+part the library lacks: a part named in `std/`, `common/` or `generic/` that
+is not there, a port of a registered standard no part conforms to, or a port or
+part of a standard the registry does not hold. Its `ref` is in the vendor
+namespace of the `vendor:` line (`cisco/fan-120mm@1` for `common/fan-120mm`),
+never a shared one, and `candidateFor` names the shared part or standard it
+stands in for. It is written and checked as any vendor component is. With no
+`vendor:` line the mark stands and `ref` is `null` until there is one.
+
+| `marks` holds | when | also |
+|---|---|---|
+| `'shared candidate'` | every shared candidate | `answer.sharedCandidates` lists it once, with the lines that use it |
+| `'new standard needed'` | its standard is not in the registry | `type: 'other'`, the port type until a maintainer adds the standard; the standard is in `answer.newStandards` |
+
+The marks are set by rule in the parts check. No field of a parts list sets or
+clears one: a line may add `reason: <words>`, which comes back as its `note`
+and changes nothing else. The answer is returned frozen at every level, so a
+page cannot take a mark off the answer it holds; copy it
+(`structuredClone(answer)`) to keep working notes beside it.
+
+Format 1 of the answer had a `new-shared-component` group, `blocking` on each
+line, `newSharedComponents` and `blocked`. Format 2 has none of them.
+
+Matching is on standard (`conforms:`), namespace and name only. A port
 line that says `ganged` or `single` gets that form in `forms`, with the
 registry's `pitch` and `rowPitch`; one that says neither gets both forms and
-`choose: 'photo'`. A standard the registry does not hold is listed in
-`newStandards` and blocks; a vendor the vendors registry does not hold is
-listed in `unknownVendors` and does not. The list format and every field are
+`choose: 'photo'`. A vendor the vendors registry does not hold is listed in
+`unknownVendors`. The list format and every field are
 documented at the top of `proposal-parts.js`. `{library: {components, vendors,
 standards}}` in place of `distUrl` checks against data already loaded.
 
@@ -2353,9 +2379,11 @@ list too long even then (tested at 60 distinct lines) loses the port-block
 example, then its last PARTS entries, and the prompt names the lines it cut and
 tells the assistant to list them under `gaps:`.
 
-A part that conforms to a standard the registry lacks blocks: the parts check
-puts it in `new-shared-component` with no ref, as a port of a new standard,
-and prompt 2 marks it STOP rather than asking for its contract.
+A shared candidate is asked for as a vendor component: its PARTS entry gives
+its reference and what it stands in for, it gets a component box and a skin box
+under the vendor, and the prompt says once that a maintainer may redraw it. A
+candidate of a standard the registry lacks is also told to write no `conforms:`
+and that its port type is `other`.
 
 ### Drawing a proposal
 
@@ -2420,7 +2448,7 @@ it. Three cases come back as problems on the box, from
 | rule | severity | when | what happens |
 |---|---|---|---|
 | `bad-path` | error | the path is absolute, has `..`, `.`, an empty part, a backslash or a drive letter, leads out of the proposal, or is not where its box goes: a device or layout box at `<vendor>/<model>/<file>.yaml`, a component box at `<ns>/<name>/v<N>/contract.yaml`, a skin box at `<ns>/<name>/v<N>/skins/<skin>.svg` (each may start with `devices/` or `components/`) | not written, so not linted or drawn; the rest of the set is |
-| `shared` | error | the box's checked path is in `std/`, `common/` or `generic/`, whatever the box | not used: a shared component needs its own pull request first. A device that names it gets L5 from lint, and cannot be drawn |
+| `shared` | error | the box's checked path is in `std/`, `common/` or `generic/`, whatever the box | not used: a proposal never writes into a shared namespace. A missing shared part is brought as a shared candidate under the vendor (ADR 0003). A device that names the refused ref gets L5 from lint, and cannot be drawn |
 | `library-has` | warning | the library already has the ref | set aside, and the library's part is used (ADR 0002), so the 3D indexes never meet two parts with one ref |
 | `unsafe-svg` | error | a skin (any `.svg` of the set) holds markup outside the allowlist | removed before anything is written; one problem per element or attribute, at its line. A DOCTYPE, entity, processing instruction or a skin that does not parse refuses the whole skin, and the part is drawn skinless |
 
@@ -2446,10 +2474,559 @@ escape) or a function that takes a URL other than `url(#id)`. A host that puts
 face SVG into its own page should do the same rather than use `innerHTML`.
 
 `componentBoxes({answer, files, library})` lists the box pairs a page should
-offer: one per ref the parts answer marks `new-vendor-component`, and one per
+offer: one per ref the parts answer marks `new-vendor-component` or
+`shared-candidate`, and one per
 ref a device or layout box names that is neither shared nor in
 `library.components` (the parts check's `components` list). Each entry is
 `{ref, from: ['parts' | 'device'], contract: {box, path}, skin: {box, path}}`.
+
+### Building in stages
+
+A device is added one **build stage** at a time, and each stage ends in a
+**stage review** by a person (spec #1984, ADR 0004). `createStagedBuild` holds
+the proposal while it is built. It has no browser, storage or model in it: a
+page or a command gives an agent the open stage's tools and passes each call
+through.
+
+```js
+import { loadStages, createStagedBuild, replayRecord } from '@portrayal/kit/proposal';
+
+const stages = await loadStages({ bundleUrl: '/dist/proposal/' });   // the build's stages.json
+const build = createStagedBuild({
+  stages,
+  host,                                                              // what the page or checkout answers; below
+  lintOptions: { bundleUrl: '/dist/proposal/' },                     // lintProposal's options
+});
+build.stage();      // {id, title, produces, instructions, tools, checks, review, state, attempts} or null
+build.tools();      // [{name, description, inputSchema}] for the open stage
+await build.call('set_device', { vendor: 'acme', name: 'sw-48', manufacturer: 'Acme', model: 'SW-48',
+                                 form: 'fixed', document: 'sw-48.pdf', page: 1 });
+                    // {ok: true, result}  or  {ok: false, refused: 'a sentence the agent can read'}
+build.sources();    // the device, the facts, the gaps, the figure, what stops the work and what the person is told
+build.stages();     // every stage in order: [{id, title, state: 'approved' | 'open' | 'review' | 'waiting' | 'left-out'}]
+build.ports();      // every port by name, with the source the audit cited it from
+build.finished();   // how the proposal is finished: {maturity, missing, unchecked, clean, faces}
+await build.submit();              // runs the stage's checks: {ok, passed, failures, review, attemptsLeft}
+build.review();                    // the open stage review, or null: {stage, passed, failures, shows, attempts}
+build.verdict({ approved: true }); // or build.verdict({ notes: 'about 2 mm too wide' })
+build.reopen('panel');             // the person opens an approved stage again
+build.files();                     // the proposal so far: [{box, path, text}], for lintProposal and renderProposal
+build.record();                    // the action record, plain JSON
+const again = await replayRecord(build.record(), { stages });        // the same proposal, no model, no lint
+```
+
+**The stages are not in the kit.** They are defined once, in
+`spec/schemas/build-stages.yaml`: what each stage produces, its instructions,
+its tools, its checks and what its review shows. The instructions are a heading
+of the modelling guide, and the build (`spec/tools/portrayal/proposal_stages.py`)
+writes the section under it into `dist/proposal/stages.json`. The kit
+implements each tool by name and each check, and throws on a definition that
+names a tool it does not have. Twelve stages are defined: the sources and
+the facts, the panel, the ears and the kits, the cutouts, the silkscreen and
+the components for the front face; the rear's figure, cutouts, silkscreen and
+components; the other four faces; and the audit.
+
+**The sources and the facts** (#1992). Nothing about the device is given when
+a build is made. The first stage's tools state it:
+
+| Tool | What it does |
+|---|---|
+| `list_sources`, `read_page`, `look_at_page` | Read the person's documents through the host. What they return goes to the agent and is not kept in the record. |
+| `set_device` | Names the device and says whether it is `fixed` or `modular`. The answer carries `inLibrary` and, when there is something to tell the person, `say`. |
+| `set_fact`, `set_gap` | A fact with its `document` and `page`, or a fact no document states. One replaces the other. |
+| `choose_figure`, `no_figure` | The figure of the front face, `face-on` or `angled`, or the statement that there is none. |
+| `underlay_set_scale` to `underlay_status` | The source underlay's calls (below), on the chosen figure. |
+
+`build.sources()` is `{device, inLibrary, facts, gaps, figure, noFigure,
+unchecked, stops, notices}`. `figure.use` is `'measure'` once the figure is scaled,
+proved, face-on by `underlay_orthographic` and placed with
+`underlay_set_origin`; `'count'` for an angled figure or one the face-on check
+fails; `'unsettled'` until then. `unchecked` is the sentence that marks the
+front face, starting "Not checked against a drawing", or `null`. `stops` lists
+what ends the work before anything is drawn, each `{id, says}`: today only
+`'modular'`, a modular chassis. `notices` lists what the person is told and
+may carry on past: `'in-library'`, a device the library already holds. The
+library wins over a proposal with the same ref (ADR 0002), so the notice says
+the library's device will be used in place of theirs. A page shows each `says`
+to the person itself. The stage's review carries the notices
+(`review.notices`), and approving it is the person's choice to carry on.
+
+The stage's three checks are not lint. `facts` fails for each named fact that
+is neither stated nor a gap. `device` fails until the device is named, and for
+a modular chassis. A device the library holds does not fail it. `figure` passes for an
+aligned figure, a figure marked for counting, or none.
+
+**The ears and the kits** (#1994) follow the panel. `set_ears` says how the
+ears are made: `built-in` (one piece with a face 480 mm wide or more),
+`separate` (brackets on a narrower body, never drawn on the face), `behind` or
+`none`, with the positions the guide names, the span and the colour where they
+are stated, and the source. It is refused when the chassis width contradicts
+it, and on a device that is not racked. `add_kit` and `remove_kit` list the
+kits by ref. The statement is written to `provenance.ears`, and
+`chassis.ears` and `chassis.kits` hold the rest. The `ears` check fails a rack
+device until the ears are stated; it asks nothing of a device that is not
+racked or of a file edited by hand, which the stage's lint check reads. A
+`depth` override on a kit has no tool: write it in the file.
+
+**The cutouts** (#1994) follow. `set_cutout` adds one opening to the front
+face or replaces the one with the same id, `add_cutout_row` adds equal
+openings on a pitch, and `move_cutouts` and `remove_cutouts` take a list of
+ids. Positions are millimetres from the face's top-left corner, kept to three
+places. Each answer has `face` and `box: {x, y, w, h}`, what a page outlines.
+The checks are lint's: no two openings overlap (L39, errors only, because its
+warning about an opening nothing fills is the components stage's work), and
+each lies on the face (L150). A lint check with `severity: error` counts only
+errors of its rules. A stage with no opening at all does not pass (#1995): the
+`cutouts` check fails it until the face has an opening or `no_cutouts` says,
+with the reason, that it has none. That statement is written to
+`provenance.cutouts`, and adding an opening takes it back.
+
+**The silkscreen** (#1995) follows. `set_legend` prints one legend, anchored
+on its baseline; `add_legend_row` prints numbers on a pitch, each for the
+opening of the same number; `set_mark` prints a line or symbol as path data
+drawn from a point; `move_legends` and `remove_legends` take a list of ids.
+Every legend and mark says what it is `for`: the id of an opening, a list of
+ids, or `chassis`. The `legends` check fails one whose owner is no opening of
+the face. Lint adds that nothing is printed inside an opening (L39, errors
+only) and that each mark says what it annotates (L42). Lint's own test that a
+legend sits beside the part it names (L14) needs the part, so it is a check
+of the next stage.
+
+**The components** (#1995) close the front face.
+
+| Tool | What it does |
+|---|---|
+| `check_parts` | Runs the parts check on a parts list through the host and keeps the parts answer. Each call replaces the last. |
+| `set_group` | Declares a group: `term`, `role`, the number it counts from, and what its members share. |
+| `fill_cutouts` | Places one library part in each named opening, centred, under the opening's id, numbered in the order given. |
+| `place_component` | Places one part. With no `x` and `y` a library part is centred in the opening of the same id. |
+| `build_component` | Opens the side run that builds a component the library lacks: a new vendor component or a shared candidate of the parts answer. |
+| `move_components`, `remove_components` | Take a list of ids. |
+
+A part is placed only by a ref the parts answer gives: a settled line's ref,
+a port line's form, or one of an unsure line's pick list. Centring uses the
+host's `component` answer, `{size: {w, h}, opening?}`: a part that composes its
+opening is centred by that opening, as L39 compares it.
+
+A shared candidate (ADR 0003) travels with the proposal: once built,
+`build.files()` holds its contract box and skin box beside the device.
+`build.candidates()` lists `{ref, for, newStandard, marks, built}`. The answer
+of `check_parts` and of `build_component` carries `say`, and the stage's review
+carries `review.candidates` and a notice with id `shared-candidate`: a
+candidate may be redrawn after the proposal is submitted. A page or a skill
+tells the person once.
+
+**A component the library lacks is built in a side run** (#1997). The parts check
+answers such a part as `new-vendor-component` or `shared-candidate`. Both are
+drawn parts in the vendor's namespace, so both are built the same way: inside
+the components stage, through stages of their own, each with a stage review.
+A shared candidate used to be handed in as two whole files; it goes through
+the run now, and keeps its marks.
+
+- `build_component({ref})` opens the run. From then on `build.stage()` is the
+  run's open stage, with `part` (the ref) and `run` (`component`) on it, and
+  `build.tools()` are that stage's. A tool of the device is refused with a
+  sentence until the run ends. `build.stages()` gives the stage that opened
+  the run the state `paused`.
+- The run's stages are defined beside the device's, under `side-runs` in
+  `build-stages.yaml` and in `stages.json`: `{id, title, opens, stage, stages}`.
+  `submit`, `review`, `verdict` and the attempt limit work on them unchanged.
+  A review carries `part` and `run`. A lint check of a run's stage counts only
+  a finding on the files of the part being built.
+- Approving the run's last stage answers `built: {part, run}` and
+  `next: 'components'`. The part is then placed by its ref. With no `x` and
+  `y` it is centred by its own size, or by the one opening it draws.
+- `build.runs()` lists every run: `{part, run, group, for, marks, state: 'open'
+  | 'left' | 'built', files, stages: [{id, title, state}]}`. `files` is where
+  the part's contract and skin sit.
+- `build.part(ref)` is the part as its tools hold it, for `reviewContent`.
+- An action made inside a run has `part` on it. A verdict that ends a run has
+  `built`.
+
+| Stage | Tool | What it does |
+|---|---|---|
+| `part-body` | `set_part_body` | States the class, the size of the face, the source of the size, and whether the part is placed or seated. Writes the contract. |
+| | `set_part_element`, `remove_part_elements` | An element is a box inside the face with an id. |
+| `part-face` | `draw_part_shape` | A rectangle, an ellipse or a path, drawn in the order first made. |
+| | `print_part_text` | Printed words, kept in the skin's `silkscreen` group. |
+| | `move_part_drawing`, `remove_part_drawing` | Take a list of ids. |
+| | `plain_part_face` | Says the face is a plain plate, with the reason. |
+| both | `drop_component` | Gives the part up. Nothing of it stays in the proposal. |
+
+The skin is written from the first call: the bare plate at the part's size,
+with each element as a plain box under its id. So the body's review already
+has a picture, and lint's L3 and L4 hold from the start. A shape with an
+element's id is that element's drawing, and one with the id `body` replaces
+the plate.
+
+Leaving and going back. The person reopening a stage of the device while a
+run is open leaves the run as it stands (`left`), and `build_component` goes
+back into it. `build.reopen(stage, {part})` reopens an approved stage of a
+built part. It is the person's to do, and it is refused unless the stage that
+opened the run is the open one. The run's later stages are kept and checked
+again, as the device's are.
+
+A file of the part written by hand comes in with `submit({files})`, as the
+device does. It stands in place of what the tools write, and the part's tools
+are refused from then on. An approval pins the text of the files the stage
+owns (`output` in its definition), and `check` and every later `submit` fail
+when one changed without the stage being reopened. The kit writes these files
+itself, so this needs no `outputs` from the caller.
+
+Not built by tool: composing a library part into the new one (`parts:`),
+`mates` with its connection point, relief, fields and power figures. The
+skill writes those in the contract by hand.
+
+The stage's checks, beyond the file's own: the `parts` check (every part
+placed is one the parts check answered, and a part the library lacks is built
+before it is placed); L39 in full, so a part with no opening and an opening left empty both
+fail here; L150; L17 and L18; L14 and L21 for the legends; and L26. A lint
+check may say `unless: new-standard-needed`. Then a finding on the files of a
+part the parts check marked "new standard needed" does not fail it. That is
+how L26, which lint raises on an opening backed by no standard, is allowed
+for those parts and for no other.
+
+`build.pointable()` lists what on the face a person can point at: each
+opening, legend and part as `{kind, id, face, box, says}`, in drawing order.
+`box` is in the face's millimetres, for a page to lay a hit area over, and
+`says` is the name and figures the agent knows the thing by.
+
+**The rear face** (#1996) is built after the front, by the front's stages
+again. A stage says which face it builds (`face: rear` in the definition,
+`stage.face` and `review.face` in the kit), the rear's stages offer the
+front's tools with `same:`, and a tool writes the face of the stage that is
+open. Every answer says which (`face`). Nothing of the front can be changed by
+a rear stage: the front's stages are approved, and a tool is refused in the
+words of the stage of the face being built.
+
+| Stage | What it adds to the front's |
+|---|---|
+| `rear-panel` | The rear has a figure of its own: `choose_figure`, `no_figure` and every `underlay_*` tool work on the rear's underlay. `leave_face_out({face: 'rear', reason, note, wanted})` says no document shows the rear at all. |
+| `rear-cutouts`, `rear-silkscreen` | The front's tools, writing `views.rear`. A rear with no opening says so under `provenance.rear-cutouts`. |
+| `rear-components` | `set_bay({id, x, y, w, h, accepts, default?, group?, number?})`: a slot a supply or a fan tray slides into, filled from the library. Every ref in `accepts` is one the parts check answered, and `default` is one of them. `move_components` and `remove_components` take bay ids too. The front's components stage offers `set_bay` as well. A module the library lacks is built in its side run first: the rear's stage offers `build_component` too, the run pauses whichever stage opened it, and the `parts` check holds a bay to it as it holds a placement. |
+
+`build.sources().faces` is `{front, rear}`, each `{figure, noFigure,
+unchecked, leftOut}`; `figure`, `noFigure` and `unchecked` at the top are the
+front's, as before. The parts check is kept for each face, so a rear parts
+list does not replace the front's answer. `groups` is the device's: the rear
+adds groups of its own, `set_group` refuses to rewrite one the front made, and
+`groups` is the output of the last stage that writes it, `rear-components`.
+
+**A rear no document shows is left out.** After `leave_face_out` for the rear
+the device writes no `views.rear` and lists a gap (`what: rear-face`, with the
+reason, the note and what is wanted). The rear's other three stages are then
+passed over: `build.stages()` gives them `state: 'left-out'`, the next stage
+to open is the four other faces, and a tool of theirs is refused with that
+reason. Reopening `rear-panel` and choosing a figure takes it back.
+
+**The other four faces** (#1996) are one stage, `faces`. `state_face({face,
+empty})` states the top, bottom, left or right face: its size comes from the
+chassis, and `empty` is the sentence, 40 characters or more, that says where
+the face was looked for. `leave_face_out` leaves one out as a gap. The `faces`
+check fails for each of the four that is neither.
+
+**The audit** (#1996) closes the build.
+
+| Tool | What it does |
+|---|---|
+| `cite_ports({face, ids, document, page, where?})` | Names the source of the listed ports. A port is a part placed on a built face in a group whose role is `traffic`, `fabric`, `management` or `stack-control`; its name is the group's `term` and its number. |
+| `finish_proposal({maturity, missing?})` | Says how the proposal is finished and writes `maturity`. `modelled` is refused while a face is left out. A `draft` with no face left out has to say what is `missing`. |
+
+The `ports` check fails while a port has no source. The `proposal` check
+fails until the proposal says how it is finished, and on **every error lint
+finds, of any rule**: a clean proposal lints with no error at maturity
+`modelled`. A warning does not fail it. `build.ports()` is `[{face, id, name,
+group, ref, source}]`. `build.finished()` is `{maturity, missing, unchecked,
+clean, faces}`: `clean` is true once the audit passed at `modelled`, `missing`
+lists each face left out and what the agent said, `unchecked` each built face
+that was not checked against a drawing, and `faces` what became of each of the
+six (`built`, `stated`, `left-out` or `waiting`). The audit's review carries
+both, as `review.ports` and `review.finished`.
+
+**The host** is the page or the checkout. `createStagedBuild({host})` takes
+async functions for what the kit cannot know: `known(device)` (the library's
+`{ref}` or `null`), `figure({document, page})` (`{width, height, dpi}` of the
+rendered page), `list()`, `text({document, page})`,
+`look({document, page, box})`, `parts({list})` (the parts answer, from
+`partsCheck`) and `component({ref})` (a library part's
+`{size: {w, h}, opening?}`, or `null`). A tool whose function is missing is refused
+with a sentence, and one that throws refuses with its message. The answers of
+`known`, `figure`, `parts` and `component` are kept on the action as `host`,
+so a replay asks nobody.
+
+**A tool is defined in one stage.** A later stage offers it again with
+`same: <name>`: the panel stage has `underlay_measure` and `underlay_status`,
+so measuring stays a tool after the alignment is approved and protected.
+
+**What is refused.** `call` never throws on what an agent sends. It answers
+`{ok: false, refused}` for a tool no stage has, a tool of a stage that is not
+open yet, a tool of an approved stage, any tool while the stage waits for its
+review, and arguments that do not fit the tool's `inputSchema`. A refused call
+changes nothing and is still written to the action record.
+
+**When a review opens.** `submit` runs the open stage's checks. A `lint` check
+lists rule codes, and a finding of one of them, error or warning, fails it.
+`lint` is `lintProposal` unless the caller gives its own
+(`createStagedBuild({lint})`, a function from a file set to `{problems}`).
+When the checks pass, the stage review opens. When they fail, `submit` returns
+the failures and `attemptsLeft`. After the number of failed submissions the
+definitions give as `attempts` (3), the review opens anyway with the failures
+listed, so a person is never left watching an agent loop.
+
+**The verdict.** `verdict({notes})` sends the stage back to open, and the
+attempts start again. `verdict({approved: true})` closes the stage and protects
+it: its tools are refused from then on. An approval is refused while the
+review's checks fail.
+
+**Reopening.** `build.reopen(id)` opens an approved stage again. It is the
+person's to do, as a verdict is, and no stage has a tool for it. It answers
+`{ok: true, reopened, closed, kept}`: `closed` is the stage whose waiting
+review was closed, or `null`, and `kept` the approved stages after the
+reopened one. Those stay approved and protected. The reopened stage's tools
+work again and its output is no longer pinned. When it is submitted and
+passes, the checks of each kept stage run again on the same files, from the
+same one lint answer, and the review lists them:
+`review.later` is `[{stage, passed, failures}]`. An approval then answers
+`{ok: true, approved: true, next, returned}`, where `returned` names the
+stages that failed. Only they come back to review; each keeps what it built.
+This is also how the source underlay's alignment is corrected after the
+sources stage was approved: reopen `sources` and its `underlay_` tools work.
+It is refused for a stage that is not approved.
+
+**The action record** is `{format: 3, device, actions}`; `device` is what
+`set_device` last named, or `null`. The format (`RECORD_FORMAT`) goes up
+whenever a recorded call would build a different proposal than it did, so a
+record of another format does not replay: `replayRecord` throws, and
+`recordRefusal(record)` gives the same reason as a sentence, or `null` for a
+record this version reads. Format 3 is the facts written into the device file
+(below). Each action is
+`{stage, type: 'call', tool, args, ok, result | refused, host?}`,
+`{stage, type: 'submit', passed, failures, review, later?}`,
+`{stage, type: 'verdict', approved, notes, returned?}` or
+`{stage, type: 'reopen', reopened}`, in the order they happened. A reopening
+is recorded in the stage that was open when it was made (`null` when every
+stage was approved).
+`replayRecord` makes each call again with the host's recorded answers and
+takes submissions and verdicts as recorded, so it needs no lint and no host. A
+refused call and a reading tool are kept as recorded and not run. It throws when a call no longer answers as the
+record says.
+
+**What the documents said is written into the device file.** The sources
+stage holds the facts, the gaps and where each was read, and `build.files()`
+carries them wherever the device format takes a fact as the document states
+it:
+
+| What the stage holds | Where it is written |
+|---|---|
+| each part number in the `part-numbers` fact | a key of `part-numbers:`, with its document and page |
+| a document `cite_document` called the datasheet | `datasheet:` (`title`, and `url` when a link was given) |
+| every other document the build cites | `references:`, by title, or by the file's name when none was given |
+| every fact as stated, with document, page and place | `provenance.facts.note` |
+| a weight given in kilograms | `chassis.weight-kg`; any other weight, `attrs.physical.weight-note` |
+| an airflow given as one direction | `chassis.airflow`; any other, `attrs.thermal.airflow-note` |
+| the power as stated | `attrs.power.power-note` |
+| each gap | an entry of `gaps:`, `reason: vendor-silent` |
+| how each built face was checked: its figure and scale, or "Not checked against a drawing" | `provenance.front-face.note`, `provenance.rear-face.note` |
+| the source `cite_ports` gave each port | `provenance.port-sources.note` |
+
+The width, height, depth and rack units are the panel stage's (`set_panel`),
+which states its own source. A power figure is not turned into `power-max-w`
+and a device sold in two airflows gets no `configurations`: a maintainer
+writes those. After a hand edit the file is the hand's, and a fact stated
+later is in the record only. `build.sources().documents` lists every cited
+document, `[{document, kind, title, link?}]`.
+
+**A file edited by hand.** The procedure does not fix how an edit is made: a
+page calls tools, a skill may edit `device.yaml`. `submit({files})` takes the
+edited file set, `[{box, path, text}]` with this build's device box in it, and
+it is the proposal from then on. The record gains
+`{stage, type: 'edit', files}` before the submission, so a replay gives the
+same files. **A hand edit is never dropped.** A tool that writes the device
+file writes the whole of it from what the tools hold, so after a hand edit
+such a tool (`set_device`, `set_panel`, `set_ears`, the kit and cutout tools)
+is refused with a sentence that says to make the change in the file. A tool
+that writes no file, such as `underlay_measure` or `underlay_shift`, still
+runs. A file handed in exactly as the tools wrote it is not an edit.
+
+**An approved stage is protected from a hand edit too.** A stage's definition
+lists the keys of `device.yaml` it owns as `output:` (the panel:
+`chassis.width`, `chassis.height`, `chassis.depth`, `chassis.ru`,
+`chassis.mount`, `views.front.size`). Give the build `outputs`, a function
+from a file set to `{<stage id>: {<key>: value}}`, and a submission that
+passes records the stage's output (`review.output`, and `output` on the
+record's submit action); the approval pins it.
+`await build.check({files})` then answers
+`{ok: true, passed, failures, approved}`: a failure for every key of an
+approved stage that changed, each with `check: 'approved-output'`, the `stage`
+and a `message` that names the key and both values. With no `files` it
+compares the build's own. A check asks no lint and writes nothing to the
+record. An approved stage whose output was never recorded fails the check
+with that reason. In a checkout, `outputs` is `proposal_stages.py --outputs`;
+a page that only calls tools needs none, because the tool is refused. With
+`outputs`, `submit` runs `check` too, so a stage is not submitted over a
+changed output of an approved one. The sources stage owns `name`,
+`manufacturer`, `model` and `profile`, pinned before any file is drawn.
+`build.pins()` is `{format: 1, device, approved: {<stage id>: output}}`: what
+each approved stage's review showed, with nothing of the machine in it.
+`python3 -m portrayal.proposal_stages --check pins.json --library library`
+gives the same answer as `check` from that file alone, with no record and no
+Node, and exits 1 on a change. Nothing commits the pins, so CI does not run
+it.
+
+**In a checkout** the same module runs as `node spec/tools/stage.mjs`
+(`definition`, `start`, `status`, `call`, `submit`, `verdict`, `reopen`,
+`files`, `check`, `pins`, `review`). It reads the definitions from the two source
+files, runs the library's lint as Python, and keeps the build as an action
+record in the file `--record` names. As the host it answers `known` from
+`library/devices` and `figure` from the PNG or JPEG named with `--figure` on
+the `choose_figure` call; it holds no documents, so the reading tools are
+refused there. `submit --from <library folder>` submits
+the device as it was edited there, `check --from <library folder>` exits 1
+when an approved stage's output changed, and `review --out <page.html>` writes
+the local page of the open stage review (below).
+`replay --record <unzipped>/record.json --proposal <unzipped> [--out <library
+folder>]` takes in a proposal the Add a device page zipped: it replays the
+record with no model and no document, compares what it builds with the zip's
+files, and exits 1 naming each file that differs.
+
+**Facts a page and a checkout both ask of the kit.** Each is stated once here,
+so a host does not retype it:
+
+| Export | What it is |
+|---|---|
+| `knownDevice(devices, {vendor, name, manufacturer, model})` | The library's entry for a device, `{ref}` or `null`. `devices` is `[{ns, name, manufacturer, model}]`: the build's `devices.json` on a page, the device files in a checkout (`libraryDevices()` in `stage.mjs`). A device is held when its folder is, or when one of the same maker and model is under any folder. A host answers `known` with it, so both stop at the same devices. |
+| `citedAt({document, page, where?}, name?)` | A citation in words: `sheet.pdf, page 3, table 2`. `name` marks the file name up for a reader that wants it marked. The device file, a stage review and the page's `SUBMISSION.md` all word a citation with it. |
+| `agentRules(stages, stage?)` | What every agent connection tells its AI: `{rules: [{id, says}], rear}`. It reads `agent` of `stages.json`, which `build-stages.yaml` states beside the stages (ADR 0004). `rear` is the sentence a stage with `face: rear` adds, and `''` otherwise. A connection adds only how its own AI loops and answers. `stage.mjs status` prints the same sentences as `rules`. |
+| `RECORD_FORMAT` | The format of the action record. A page that saves a record keeps this number, not a copy of it. |
+
+**The rear has no ears stage.** The spec runs the panel to the components again
+for the rear, and the definitions run four of those five. The ears and the kits
+belong to the chassis, are written under `chassis`, and are stated once by the
+front's `ears` stage. The rear's size is the chassis's too, so `rear-panel`
+proves the rear's own figure and writes no size. `build-stages.yaml` records
+this in its own comment.
+
+`createStagedBuild`, `replayRecord`, `recordRefusal`, `RECORD_FORMAT`, `loadStages`, `knownDevice`, `citedAt`
+and `agentRules` are part of the contract
+of `@portrayal/kit/proposal`, with the shapes above. `proposal-stages.js`, the
+module behind them, is not exported on its own.
+
+### The source underlay
+
+A **source underlay** is a face-on figure from the sources, scaled to
+millimetres, that a proposal is built over (#1987, spec #1984). The scaling
+code was written in the site and lives here since #1993, so the Add a device
+page and a checkout's local review page use one copy.
+
+```js
+import { createUnderlay, callUnderlay, CALLS, underlayLayer, underlayTree, markup } from '@portrayal/kit/proposal';
+
+const u = createUnderlay({ width: fig.width, height: fig.height });   // the rendered figure, in pixels
+u.setScale({ fit: [{ a, b, mm }], proof: { a, b, mm } });             // points in figure pixels
+u.setOrigin({ x, y });                                                // the pixel at the face's top-left corner
+u.status();     // {width, height, pxPerMm, rescaled, proof, orthographic, measurable, why, placement}
+const g = underlayLayer({ href, placement: u.placement(), grid: 10 }); // <g class="source-underlay">, DOM
+const text = markup(underlayTree({ href, placement: u.placement() })); // the same group as SVG text
+```
+
+Every call takes and returns plain JSON, and one that cannot do what it was
+asked answers `{ok: false, error}`; none throws. `CALLS` maps each name to a
+line saying what it is for, and `callUnderlay(u, name, args)` runs one by name.
+
+| Call | Arguments | Returns |
+|---|---|---|
+| `setScale` | `{fit: [{a, b, mm}, ...], proof: {a, b, mm}}` | `{ok, pxPerMm, residuals, proof: {mm, measured, error, errorPct, allowed, ok}, error?}` |
+| `measure` | `{a, b}` | `{ok: true, mm, dx, dy}` |
+| `orthographic` | `{box: [x0, y0, x1, y1], width, height}` | `{ok, verdict: 'measure' \| 'count', pxPerMm: {x, y}, disagreementPct, message}` |
+| `setOrigin` | `{x, y}` | `{ok, placement}` |
+| `shift` | `{dx, dy}` in mm | `{ok, placement}` |
+| `rescale` | `{factor, about?}` | as `setScale`, plus `placement` |
+| `status` | none | the status above |
+
+- The scale is one px/mm for both axes, least squares through zero over the
+  fitted features. It is proved on a second known size the fit did not use:
+  inside 1% of that size, and never tighter than two pixels.
+- `measure` is refused until a scale is set and its proof passes, and again
+  once `orthographic` has said `count`. The verdict turns at 2%, as Gate 1 of
+  the modelling guide does.
+- `placement()` is `{x, y, width, height, mmPerPx}`: the figure's box in the
+  model frame, which is millimetres from the face's top-left corner. A face is
+  drawn in the same frame, so a model laid over the group lines up.
+  `toMm(pixel)`, `toPx(point)` and `state()` (which `createUnderlay` reopens)
+  are on the object too.
+- The drawing is made once, as a tree of `{tag, attrs, kids}`
+  (`underlayTree`). `underlayLayer` and `underlaySvg` make DOM nodes of it and
+  take `document` as an option; `markup` makes text. The grid is
+  `<g class="underlay-grid">`: a `<line data-mm-x>` or `<line data-mm-y>` every
+  `grid` mm, class `major` on every fifth with its millimetres as text. The
+  page styles the lines.
+
+Opening a PDF or an image and rendering it to pixels is the page's work and
+stays in the site.
+
+### What a stage review shows
+
+`build.review().shows` lists what a stage review puts in front of the person.
+`reviewContent` makes those things, for the page and for a checkout alike:
+
+```js
+import { reviewContent, stagePicture } from '@portrayal/kit/proposal';
+
+const content = await reviewContent({
+  review: build.review(), files: build.files(),
+  render: renderProposal,                              // (files, options) => the renderProposal result
+  sources: build.sources(),                            // the facts and the figure
+  href,                                                // the front's figure as this page can show it, or null
+  hrefs,                                               // {front, rear}: each built face's figure, where it has one
+  part: build.part(build.review().part),               // for a review of a side run's stage
+});
+content;   // {stage, face?, passed, failures, attempts, shows: [{id, says, ...}], later?, part?, run?}
+```
+
+| `shows` id | What the entry gains |
+|---|---|
+| `facts-table` | `facts`: `[{name, value, source}]`, the device and each fact, `source` being "document, page N". `gaps`: `[{name, note}]`. `stops`: the sentences that end the work. `notices`: the sentences the person is told and may carry on past. |
+| `figure-alignment` | `figure`: `'under'` with `picture` (the figure in millimetres, with `<rect class="face-outline">` where the face lies), `'beside'` with `beside: {href}` for a figure used for counting only, or `'none'`. `note` is the "Not checked against a drawing" sentence, or `null`. `figures`: where the figure is from, its scale, its proof and what it is used for. |
+| `panel-over-underlay` | `picture`: one `<svg class="stage-picture">` as text, the front face over the underlay. `figure`: `'under'`, `'beside'` or `'none'`. `beside: {href}` and `note` when the figure is not under the model. |
+| `panel-figures` | `figures`: `[{name, value}]`, the chassis width, height, depth, rack units, mount and source. |
+| `ears-and-kits` | `figures`: how the ears are made (built into the face, separate, behind, none, or that the device is not racked), the span, each position, each kit and the source. Read from the drawn device, so a file edited by hand shows what it says. |
+| `ears-face`, `cutouts-over-underlay` | As `panel-over-underlay`. |
+| `cutouts-count` | `figures`: the number of openings, then each one's shape, size and place by id. |
+| `part-outline`, `part-drawing` | For a review of a side run's stage. `picture`: one `<svg class="stage-picture part-picture">` as text, the part's skin alone in its own millimetres. `figure` is `'none'`. |
+| `part-figures`, `part-shapes` | `figures`: what the part states (class, size, source, elements), and each shape and text of its face in drawing order. Needs `part: build.part(review.part)`. |
+| `legends-over-underlay`, `components-over-underlay` | As `panel-over-underlay`, with the printing drawn. |
+| `legends-list`, `components-list` | `figures`: each legend and mark; each part, each bay with the module in it, each group and each shared candidate. |
+| `faces-list` | `figures`: the top, bottom, left and right faces, each with its size and its `empty:` sentence, or why it is left out. |
+| `ports-by-name` | `ports`: `[{face, id, name, part, source}]`, `source` being "document, page N, where" or `null`. |
+| `faces-beside-sources` | `faces`: one entry for each built face that is drawn, `{face, model, figure, source?, beside?, note}`. `model` is the face alone. With `figure: 'matched'`, `source` is the figure cut to the same box, so the two pictures hold the same millimetres. `'beside'` hands the figure back as it is, and `'none'` has only the note. |
+| `device-3d` | `three`: `{device, config, dist}`, what `proposalDist` and the kit's viewer take. `missing`: the faces the proposal does not draw, and `note` saying so. |
+| `proposal-state` | `figures`: how the proposal is finished, what is missing, and each face with the "Not checked against a drawing" sentence where it has one. |
+| any other | `undrawn: true`. Say so on the page; never show an empty box. |
+
+- `reviewContent` asks `render` for the drawing with
+  `{without: ['silkscreen']}`, because the panel is compared bare. In a
+  checkout that is `proposal_render.py --without silkscreen`, and in the
+  browser `renderProposal` leaves it out the same way.
+- **A review is of one face** (#1996). `review.face` is `'rear'` for a rear
+  stage, and every picture and list is then the rear's, over the rear's own
+  figure (`hrefs.rear`). The audit reads both.
+- The figure goes under the model only when the sources stage settled it for
+  measuring (`sources.figure.use` is `'measure'`). A figure that may only be
+  counted on comes back `'beside'`, and with no figure `figure` is `'none'`;
+  either way `note` is `sources.unchecked`, which starts "Not checked against
+  a drawing".
+- `later` is `review.later`, for a stage that was reopened: what each approved
+  stage after it answered when its checks were run again. A page says which
+  of them an approval will send back.
+- Without `sources`, `underlay: {href, status}` gives a figure directly and
+  `status.measurable` decides.
+- `stagePicture({face, underlay: {href, placement}, grid})` is the picture
+  alone. The face is nested at its own viewBox, the underlay group is drawn
+  before it, and the picture's box holds both. It is text; a page parses it or
+  sets it as markup, and styles `.stage-model` (the fade) and the grid.
+
+The local page a checkout writes (`node spec/tools/stage.mjs review`) wraps
+this content in one HTML file that loads nothing but the figure.
 
 ## three.js
 

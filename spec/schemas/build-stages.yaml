@@ -1,0 +1,1412 @@
+# The build stages of a device, defined once (ADR 0004, spec #1984).
+#
+# The Add a device page and the modelling skill both follow this file, and
+# neither holds stage instructions of its own. `proposal_stages.py` reads it
+# with the modelling guide and writes `dist/proposal/stages.json`, which the
+# kit's staged build (`createStagedBuild` in `@portrayal/kit/proposal`) and the
+# checkout command (`spec/tools/stage.mjs`) both read.
+#
+# A stage states:
+#   id, title     its name in a tool message and on the page
+#   face          `rear` for a stage that builds the rear face. Left out, the
+#                 stage builds the front. The rear's stages offer the front's
+#                 tools again (`same:`), and a tool writes the face of the stage
+#                 that is open, so the two faces are built by one set of tools.
+#   produces      what the proposal holds once the stage is approved
+#   output        the keys of device.yaml the stage owns, as dotted paths. Once
+#                 the stage is approved they are protected: a check fails when
+#                 one of them changes and the stage was not reopened. A key a
+#                 later stage writes belongs in that stage's list, not here.
+#   instructions  `guide:` a heading of docs/modelling-a-device.md. The section
+#                 under it is the instructions, so the guide stays the one copy
+#                 of the method. Never write the text here.
+#   tools         the calls an agent may make while the stage is open: `name`,
+#                 `description` and `inputSchema` (JSON Schema), as an agent is
+#                 given them. The kit implements each one by name and refuses
+#                 a definition that names a tool it does not have. A tool is
+#                 defined in one stage. A later stage that also offers it says
+#                 `same: <name>` and never describes it again.
+#   checks        what must pass before the stage review opens, each of one
+#                 kind. `says` is the sentence a person reads.
+#                   lint:    rule codes; a finding of any of them, error or
+#                            warning, fails the check. With `severity: error`
+#                            only an error of them does, for a rule whose
+#                            warnings are about work a later stage does.
+#                   facts:   names of facts; each must be stated with its
+#                            document and page, or listed as a gap
+#                   device:  the device is named; `fixed` fails a modular
+#                            chassis. A device the library already holds does
+#                            not fail: the person is told, and the stage review
+#                            is where they choose to carry on (ADR 0002)
+#                   ears:    `stated` fails a rack device until its ears are
+#                            said to be built into the face, separate, folded
+#                            back behind the body or absent, and fails a
+#                            statement the chassis width contradicts. It asks
+#                            nothing of a device that is not racked, or of a
+#                            file edited by hand, which lint reads instead.
+#                   faces:   names of faces; each must be stated, or left out
+#                            with what is missing
+#                   ports:   `cited` fails until every port of the built faces
+#                            is named beside the document and page that shows it
+#                   proposal: `finished` fails until the proposal says whether
+#                            it is finished at `modelled` or at `draft`, and
+#                            fails `modelled` while a face is left out. `clean`
+#                            fails on every error lint finds, of any rule: a
+#                            clean proposal lints with no error at `modelled`
+#                   figure:  the outcomes the stage accepts for the face-on
+#                            figure: `aligned` (scaled, proved, face-on by the
+#                            orthographic check, and placed), `counted` (angled,
+#                            so marked for counting only) and `none` (no figure,
+#                            so the face is marked as not checked). The rear
+#                            also accepts `left-out`: no document shows the face
+#   review        `shows:` what the stage review puts in front of the person,
+#                 each an `id` the page draws and the sentence that names it.
+#
+# The stages are listed in the order they open.
+#
+# THE REAR HAS NO EARS STAGE, and that is meant. The spec runs the panel to
+# the components again for the rear, and the definitions below run four of the
+# five: `rear-panel`, `rear-cutouts`, `rear-silkscreen`, `rear-components`. The
+# ears and the kits are stated once, by the front's `ears` stage, because they
+# belong to the chassis and are written under `chassis`, which has no face. The
+# rear's size is the chassis's as well, so `rear-panel` chooses and proves the
+# rear's own figure and writes no size of its own. docs/modelling-a-device.md
+# says the same under "The rear face and its figure".
+format: 1
+
+# WHAT EVERY AGENT CONNECTION TELLS ITS AI, once (ADR 0004). The page reaches
+# an AI two ways, by an API key and through a relay, and a checkout a third
+# (`stage.mjs status`). The rules they all state are here, beside the stages,
+# and are packaged with them in `stages.json` as `agent`. A connection adds
+# only what is its own: how its AI loops, and which tool or channel an answer
+# goes through.
+#   rules   each an `id` and the sentence, `says`
+#   rear    the sentence a stage with `face: rear` adds
+# A connection may put a sentence inside a quoted shell argument, so none holds
+# a quote mark, a backtick or a line break. `proposal_stages.py` refuses one.
+agent:
+  rules:
+    - id: sizes
+      says: >-
+        Take every size and position from what the person says, from their
+        documents or from the answer of a tool. Never estimate one from memory
+        of a similar product. If a number is missing, ask for it.
+    - id: answer
+      says: >-
+        The person reads only the chat on the page. Say everything meant for
+        them there, short and in plain words: what was done, with the numbers,
+        or the one question that needs an answer.
+  rear: >-
+    This stage builds the rear face. The tools are the ones the front face was
+    built with, and in this stage they write the rear. Read the section of the
+    guide for the rear, and measure on the figure of the rear, never on the
+    figure of the front.
+
+# How many failed submissions one stage takes before its review opens anyway,
+# with the failures listed, so a person is never left watching an agent loop.
+attempts: 3
+
+# A SIDE RUN is a short run of stages inside a stage of the device (#1997). A
+# part the library lacks is built in one: its tools are not the device's, it
+# has stage reviews of its own, and when its last stage is approved the work is
+# back in the stage that opened it.
+#   id, title     its name
+#   opens         the tool that starts it. A stage of the device offers that
+#                 tool, and waits while the run is open.
+#   stages        its stages, each defined as a stage of the device is. Two
+#                 things differ. `output` lists the FILES of the part the stage
+#                 owns, under the part's own folder. And a lint check counts
+#                 only a finding on the files of the part being built.
+#                   part:    `stated` fails until the part states its class,
+#                            its size and the source of the size. `drawn`
+#                            fails a face with nothing drawn on it that does
+#                            not say it is plain.
+side-runs:
+  - id: component
+    title: A part the library lacks
+    opens: build_component
+    stages:
+      - id: part-body
+        title: The part's body
+        produces: >-
+          The contract of the part: its class, the size of its face with the
+          source of that size, whether it is placed or seated, and each
+          element a device addresses.
+        output:
+          - contract.yaml
+        instructions:
+          guide: The part's body
+        tools:
+          - name: set_part_body
+            description: >-
+              State what the part is and how large its face is, in
+              millimetres, with where the size was read. Each call replaces
+              the last. The elements already named are kept.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [class, w, h, description, source]
+              properties:
+                class: {type: string, minLength: 1, description: 'What the part is, one word from the closed list: port, psu, fan, led, blank, and the rest.'}
+                w: {type: number, exclusiveMinimum: 0, description: The width of the face in mm.}
+                h: {type: number, exclusiveMinimum: 0, description: The height of the face in mm.}
+                d: {type: number, exclusiveMinimum: 0, description: 'How far the part goes into the chassis, in mm, where a source states it.'}
+                description: {type: string, minLength: 1, description: What the part is, in a sentence.}
+                source: {type: string, minLength: 1, description: 'Where the size was read: the document, its page and the figure or table.'}
+                confidence: {type: string, enum: [datasheet, drawing, measured, photo-measured, estimated], description: 'How the size is known. Left out, it is `datasheet`.'}
+                kind: {type: string, enum: [component, module], description: '`module` for a part that seats in a bay and can be swapped. Left out, it is `component`, a part that is placed.'}
+                interface: {type: string, minLength: 1, description: 'For a receptacle: the interface it presents, such as rj45 or iec-c14.'}
+                attrs: {type: object, description: 'What the part states about itself, such as {media: osfp}.'}
+                color: {type: string, minLength: 1, description: 'The colour of the bare plate, as a hex colour. Left out, it is bare metal.'}
+          - name: set_part_element
+            description: >-
+              Name a box inside the face that a device or a person addresses:
+              the opening of a cage, a lamp, a latch. Calling it again with the
+              same id replaces that element.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [id, x, y, w, h]
+              properties:
+                id: {type: string, minLength: 1, description: 'A name for the element: lower-case letters, digits and hyphens.'}
+                x: {type: number, description: "The element's left edge, in mm from the left of the part."}
+                y: {type: number, description: "The element's top edge, in mm from the top of the part."}
+                w: {type: number, exclusiveMinimum: 0, description: The width in mm.}
+                h: {type: number, exclusiveMinimum: 0, description: The height in mm.}
+                class: {type: string, minLength: 1, description: '`cutout` for an opening a plug goes into. Left out for any other element.'}
+          - name: remove_part_elements
+            description: Take the named elements out of the part.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, description: The ids of the elements to remove.}
+          - name: drop_component
+            description: >-
+              Give up the part being built and go back to the stage that
+              opened the run. Nothing of the part stays in the proposal. Use
+              it for a part that was started by mistake.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: {type: string, minLength: 1, description: Why the part is not built.}
+        checks:
+          - id: part-stated
+            says: The part states its class, the size of its face and where the size was read.
+            part: [stated]
+          - id: part-file
+            says: The contract parses, fits the schema, every name in it is well formed, and it is not a shared part or one the library holds.
+            lint: [L0, L1, L2, shared, library-has, bad-path]
+          - id: part-class
+            says: The class is one of the closed list.
+            lint: [L51]
+          - id: part-sourced
+            says: The size says where it came from.
+            lint: [L92]
+          - id: part-backed
+            says: An opening the part draws is backed by a standard, unless the parts check marked the part "new standard needed".
+            lint: [L26]
+            unless: new-standard-needed
+        review:
+          shows:
+            - id: part-outline
+              says: The bare body of the part at its size, with each element in its place.
+            - id: part-figures
+              says: The class, the size and its source, and each element of the part.
+
+      - id: part-face
+        title: The part's face
+        produces: >-
+          The skin of the part: what it looks like from the front, drawn in
+          millimetres, with every element of the contract drawn under its id.
+        output:
+          - skins/default.svg
+        instructions:
+          guide: The part's face
+        tools:
+          - name: draw_part_shape
+            description: >-
+              Draw one shape on the face of the part. Shapes are drawn in the
+              order they were first made, the first at the back. Calling it
+              again with the same id replaces that shape and keeps its place
+              in the order. A shape with the id of an element is that
+              element's drawing, and one with the id `body` replaces the plain
+              plate.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [id, shape, x, y]
+              properties:
+                id: {type: string, minLength: 1, description: 'A name for the shape: lower-case letters, digits and hyphens.'}
+                shape: {type: string, enum: [rect, ellipse, path], description: 'A rectangle, an ellipse inside its box, or a path.'}
+                x: {type: number, description: 'The left edge of the box, or the point a path is drawn from, in mm from the left of the part.'}
+                y: {type: number, description: 'The top edge of the box, or the point a path is drawn from, in mm from the top of the part.'}
+                w: {type: number, exclusiveMinimum: 0, description: 'The width of the box in mm. Not for a path.'}
+                h: {type: number, exclusiveMinimum: 0, description: 'The height of the box in mm. Not for a path.'}
+                rx: {type: number, minimum: 0, description: 'The corner radius of a rectangle in mm.'}
+                path: {type: string, minLength: 1, description: 'For a path: SVG path data, in mm from the point `x`, `y`.'}
+                fill: {type: string, minLength: 1, description: 'The fill, as a hex colour, or `none`. Left out, it is `none` for a path and a dark grey for a box.'}
+                stroke: {type: string, minLength: 1, description: 'The colour of the outline, as a hex colour. Left out, there is none.'}
+                width: {type: number, exclusiveMinimum: 0, description: The width of the outline in mm.}
+          - name: print_part_text
+            description: >-
+              Print words on the face of the part, spelled as the part prints
+              them. Calling it again with the same id replaces that text.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [id, text, x, y]
+              properties:
+                id: {type: string, minLength: 1, description: 'A name for the text: lower-case letters, digits and hyphens.'}
+                text: {type: string, minLength: 1, description: The words, spelled as the part prints them.}
+                x: {type: number, description: The anchor point, in mm from the left of the part.}
+                y: {type: number, description: The baseline, in mm from the top of the part.}
+                size: {type: number, exclusiveMinimum: 0, description: 'The type size in mm. Left out, it is 2.'}
+                anchor: {type: string, enum: [start, middle, end], description: 'Which point of the words sits at `x`. Left out, it is `middle`.'}
+                rotate: {type: number, description: Degrees clockwise about the anchor.}
+                color: {type: string, minLength: 1, description: 'The colour of the ink, as a hex colour. Left out, it is white.'}
+          - name: move_part_drawing
+            description: >-
+              Move the named shapes and texts together by millimetres, right
+              and down. Use it when the person says something on the part is a
+              little off.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, description: The ids of the shapes and texts to move.}
+                dx: {type: number, description: Millimetres to the right. A negative number moves them left.}
+                dy: {type: number, description: Millimetres down. A negative number moves them up.}
+          - name: remove_part_drawing
+            description: Take the named shapes and texts off the face of the part.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, description: The ids of the shapes and texts to remove.}
+          - name: plain_part_face
+            description: >-
+              Say that the face of the part is a plain plate with nothing on
+              it, and why. It is refused while something is drawn, and drawing
+              something takes it back.
+            inputSchema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: {type: string, minLength: 1, description: 'How the sources show the face is plain.'}
+          - same: drop_component
+        checks:
+          - id: part-drawn
+            says: Something is drawn on the face, or the part says its face is plain.
+            part: [drawn]
+          - id: part-skin
+            says: The skin is the size the contract states, and draws every element the contract names.
+            lint: [L3, L4]
+          - id: part-print
+            says: Printed text is kept apart from the shapes, and no logo is drawn.
+            lint: [L38, L172]
+        review:
+          shows:
+            - id: part-drawing
+              says: The part as it is drawn, at its size.
+            - id: part-shapes
+              says: Each shape and each text on the face, in drawing order.
+
+stages:
+  - id: sources
+    title: The sources and the facts
+    produces: >-
+      The device's name in the library, its manufacturer and model, the facts
+      read from the documents with the document and page of each, the facts
+      that were not found listed as gaps, and the face-on figure aligned to
+      millimetres as the source underlay.
+    output:
+      - name
+      - manufacturer
+      - model
+      - profile
+    instructions:
+      guide: 'Before you draw anything: sort the sources'
+    tools:
+      - name: list_sources
+        description: >-
+          List the documents the person has given: the name of each, whether
+          it is a PDF or an image, and how many pages it has.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          properties: {}
+      - name: read_page
+        description: >-
+          Read the text of one page of a document. Use it to find the
+          dimensions, part numbers, power and airflow, and to find which page
+          holds a figure.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [document, page]
+          properties:
+            document: {type: string, minLength: 1, description: The document's name, as list_sources gives it.}
+            page: {type: integer, minimum: 1, description: 'The page, counted from 1.'}
+      - name: look_at_page
+        description: >-
+          Look at one page of a document, or at a region of it, as an image.
+          The answer says how many figure pixels the image shows and at what
+          reduction, so a point you pick on the image can be turned into
+          figure pixels. Look at a small region to place a point exactly.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [document, page]
+          properties:
+            document: {type: string, minLength: 1, description: The document's name, as list_sources gives it.}
+            page: {type: integer, minimum: 1, description: 'The page, counted from 1.'}
+            box:
+              type: array
+              description: 'The region to look at, [x0, y0, x1, y1] in figure pixels. Left out, the whole page.'
+      - name: set_device
+        description: >-
+          Name the device: who makes it, its model, and the folder it takes in
+          the library. Say whether it is a fixed device or a modular chassis.
+          The answer says when the library already holds it, which the
+          person is told and may carry on past. Call it again to correct it.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [vendor, name, manufacturer, model, form, document, page]
+          properties:
+            vendor: {type: string, minLength: 1, description: 'The vendor folder in the library: lower-case letters, digits and hyphens.'}
+            name: {type: string, minLength: 1, description: 'The device folder: the model in lower-case letters, digits and hyphens.'}
+            manufacturer: {type: string, minLength: 1, description: The manufacturer as the document prints it.}
+            model: {type: string, minLength: 1, description: The model as the document prints it.}
+            profile: {type: string, minLength: 1, description: 'The standards profile. Left out, it is `networking`.'}
+            form:
+              type: string
+              enum: [fixed, modular]
+              description: >-
+                `modular` for a chassis whose ports are on line cards or
+                modules that slide in. Power supply and fan bays alone leave a
+                device `fixed`.
+            document: {type: string, minLength: 1, description: The document the manufacturer and model were read from.}
+            page: {type: integer, minimum: 1, description: The page they are on.}
+            where: {type: string, minLength: 1, description: 'The table, row or figure on that page.'}
+      - name: set_fact
+        description: >-
+          State one fact read from a document, with the document and the page
+          it is on. Never state a figure you did not read: list it with
+          set_gap. Call it again for the same fact to correct it.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [fact, value, document, page]
+          properties:
+            fact:
+              type: string
+              enum: [part-numbers, width, height, depth, rack-units, weight, power, airflow]
+              description: Which fact this is.
+            value: {type: string, minLength: 1, description: 'The fact as the document states it, with its unit.'}
+            document: {type: string, minLength: 1, description: The document it was read from.}
+            page: {type: integer, minimum: 1, description: The page it is on.}
+            where: {type: string, minLength: 1, description: 'The table, row or figure on that page.'}
+      - name: set_gap
+        description: >-
+          List a fact no document states. A gap is shown to the person and is
+          never filled with a guess.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [fact, note]
+          properties:
+            fact:
+              type: string
+              enum: [part-numbers, width, height, depth, rack-units, weight, power, airflow]
+              description: Which fact was not found.
+            note: {type: string, minLength: 1, description: 'Where you looked, and why it is not there.'}
+      - name: cite_document
+        description: >-
+          Give a document its own title, as its first page prints it, and say
+          whether it is the vendor's datasheet or a guide. Give the web address
+          it was obtained from only when the person gave one: never make one
+          up. The proposal cites the document by this and holds no copy of it.
+          Call it again for the same document to correct it.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [document, title]
+          properties:
+            document: {type: string, minLength: 1, description: The document's name, as list_sources gives it.}
+            title: {type: string, minLength: 1, description: 'The title the document gives itself on its first page, not its file name.'}
+            kind:
+              type: string
+              enum: [datasheet, guide]
+              description: '`datasheet` for the vendor datasheet; `guide` for an installation guide, a manual or anything else. Left out, `guide`.'
+            link: {type: string, minLength: 1, description: 'The web address the person said the document came from. Left out when they gave none.'}
+      - name: choose_figure
+        description: >-
+          Choose the figure that shows the face this stage builds, on one page
+          of a document. It becomes the source underlay, and the underlay tools
+          work on it from then on. Say `angled` for a figure or photograph
+          seen from an angle: it is then used to count and order ports only.
+          Choosing again starts the underlay again.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [document, page, view]
+          properties:
+            document: {type: string, minLength: 1, description: The document the figure is in.}
+            page: {type: integer, minimum: 1, description: The page it is on.}
+            figure: {type: string, minLength: 1, description: 'The figure number or caption, where the page has several.'}
+            view:
+              type: string
+              enum: [face-on, angled]
+              description: Whether the face is drawn straight on or seen from an angle.
+      - name: no_figure
+        description: >-
+          Say that no document holds a figure of the face this stage builds.
+          The work goes on, and the face is marked as not checked against a
+          drawing.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason: {type: string, minLength: 1, description: What you looked through and found no figure in.}
+      - name: underlay_set_scale
+        description: >-
+          Fit the figure's scale on features of known size and prove it on one
+          more known size that the fit did not use. Points are in figure
+          pixels, x right and y down from the figure's top-left corner.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [fit, proof]
+          properties:
+            fit: {type: array, description: 'The fitted features, each {a: {x, y}, b: {x, y}, mm}: two points and the known size between them.'}
+            proof: {type: object, description: 'One more feature, {a, b, mm}, with other end points than every fitted one.'}
+      - name: underlay_measure
+        description: >-
+          Measure between two points of the figure, in millimetres. Positions
+          and sizes come from this answer and never from an estimate off the
+          picture.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [a, b]
+          properties:
+            a: {type: object, description: 'A point {x, y} in figure pixels.'}
+            b: {type: object, description: 'A point {x, y} in figure pixels.'}
+      - name: underlay_orthographic
+        description: >-
+          Check that the figure shows the face straight on. Give the outline
+          of the panel as you see it in the figure and the face's stated
+          width and height. A figure whose two axes disagree is marked for
+          counting only.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [box, width, height]
+          properties:
+            box: {type: array, description: 'The panel outline in the figure, [x0, y0, x1, y1] in figure pixels.'}
+            width: {type: number, exclusiveMinimum: 0, description: The face's stated width in mm.}
+            height: {type: number, exclusiveMinimum: 0, description: The face's stated height in mm.}
+      - name: underlay_set_origin
+        description: >-
+          Say which point of the figure is the face's top-left corner. The
+          model is drawn from that corner.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [x, y]
+          properties:
+            x: {type: number, description: Figure pixels from the left.}
+            y: {type: number, description: Figure pixels from the top.}
+      - name: underlay_shift
+        description: Move the figure under the model by millimetres, right and down.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          properties:
+            dx: {type: number, description: Millimetres to the right. A negative number moves it left.}
+            dy: {type: number, description: Millimetres down. A negative number moves it up.}
+      - name: underlay_rescale
+        description: >-
+          Draw the figure larger or smaller by a factor. The proof is run
+          again and its answer comes back.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [factor]
+          properties:
+            factor: {type: number, exclusiveMinimum: 0, description: '1.02 draws the figure 2% larger.'}
+            about: {type: object, description: 'The model point {x, y} in mm that stays still. Left out, the face corner.'}
+      - name: underlay_status
+        description: >-
+          How far the figure can be trusted: its scale, its proof, the
+          orthographic verdict, whether it may be measured and where it lies.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          properties: {}
+    checks:
+      - id: facts-stated
+        says: Each fact is stated with its document and page, or is listed as a gap.
+        facts: [part-numbers, width, height, depth, rack-units, power, airflow]
+      - id: fixed-device
+        says: The device is named and it is not a modular chassis.
+        device: [fixed]
+      - id: figure-settled
+        says: The face-on figure is aligned to millimetres, or marked for counting only, or there is none.
+        figure: [aligned, counted, none]
+    review:
+      shows:
+        - id: facts-table
+          says: The device and each fact with its document and page, and the gaps.
+        - id: figure-alignment
+          says: The figure chosen for the front face, with its scale in millimetres and what it may be used for.
+
+  - id: panel
+    title: The panel
+    produces: >-
+      The chassis width, height and depth in millimetres, the rack units, how
+      the device mounts, and the size of the front face.
+    output:
+      - chassis.width
+      - chassis.height
+      - chassis.depth
+      - chassis.ru
+      - chassis.mount
+      - views.front.size
+    instructions:
+      guide: 'Stage 1: the panel'
+    tools:
+      - name: set_panel
+        description: >-
+          State the chassis: the body between the ear folds, in millimetres,
+          never the 482.6 mm rack face. The front face is drawn at this width
+          and height. Call it again to correct a figure; each call replaces
+          the last.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [width, height, depth, source]
+          properties:
+            width:
+              type: number
+              exclusiveMinimum: 0
+              description: Chassis width in mm, between the ear folds.
+            height:
+              type: number
+              exclusiveMinimum: 0
+              description: Chassis height in mm.
+            depth:
+              type: number
+              exclusiveMinimum: 0
+              description: Chassis depth in mm.
+            ru:
+              type: number
+              exclusiveMinimum: 0
+              description: Rack units, for a device that mounts in a rack.
+            mount:
+              type: string
+              enum: [rack, rack-face, rack-side, din-rail, wall, ceiling, strand, pedestal, desktop]
+              description: How the device is installed. Left out, it is `rack`.
+            confidence:
+              type: string
+              enum: [datasheet, drawing, measured, photo-measured, estimated]
+              description: What kind of source the figures come from. Left out, it is `datasheet`.
+            source:
+              type: string
+              minLength: 1
+              description: >-
+                Where the figures come from: the document, the page and the
+                row or figure, and the ear extent you subtracted if the source
+                gave the rack face.
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: panel-lint
+        says: The file parses, fits the schema, is not drawn with its ears on, and says how it mounts.
+        lint: [L0, L1, L43, L125]
+    review:
+      shows:
+        - id: panel-over-underlay
+          says: The bare panel over the source underlay, with silkscreen left out.
+        - id: panel-figures
+          says: The chassis width, height and depth, the rack units and the source they come from.
+
+  - id: ears
+    title: The ears and the kits
+    produces: >-
+      For a rack device, whether its ears are built into the face or separate,
+      what the ears span, the positions they can put the faceplate at with the
+      one the device ships in, and each rail kit the device takes.
+    output:
+      - chassis.ears
+      - chassis.kits
+    instructions:
+      guide: 'After the panel: the ears and the kits'
+    tools:
+      - name: set_ears
+        description: >-
+          Say how the device's ears are made, and where they can put the
+          faceplate. `built-in` ears are the ends of a face as wide as the
+          rack; `separate` ears are brackets on a narrower body, and are never
+          drawn on the face. Give a position only as the guide names it, and
+          its `at` only when a source measures it. Each call replaces the
+          last. Only a rack device has ears.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ears, source]
+          properties:
+            ears:
+              type: string
+              enum: [built-in, separate, behind, none]
+              description: >-
+                `built-in`: one piece with a face 480 mm wide or more.
+                `separate`: brackets bolted or folded onto a narrower body.
+                `behind`: flanges folded back behind a body as wide as the
+                rack. `none`: the part is not bolted to the posts at all.
+            positions:
+              type: array
+              description: >-
+                The named places the ears can put the faceplate, each {name,
+                label, at, default, racks, part}. `name` is flush, recessed,
+                mid, rear or proud; `label` is the vendor's own words; `at` is
+                mm from the front of the faceplate back to the plane the ears
+                bolt to; `default: true` marks the one position the device
+                ships in; `racks` lists 4-post, 2-post or 2-post-centre when
+                the source restricts it; `part` is {kit, part} for a position
+                that needs a part of a listed kit.
+            h: {type: number, exclusiveMinimum: 0, description: 'The height the ears span in mm, only when they do not span the chassis height.'}
+            y: {type: number, minimum: 0, description: 'The bottom of the ears above the bottom of the chassis in mm, with `h`.'}
+            color: {type: string, minLength: 1, description: 'The colour of the ears, only when they are not silver.'}
+            source: {type: string, minLength: 1, description: 'The document, page and figure that shows the ears as they ship, and each position.'}
+      - name: add_kit
+        description: >-
+          List a rail, bracket or slide kit the device takes. The kit is one
+          the library holds, named by its ref; it is listed and never placed
+          on a face.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ref, supply]
+          properties:
+            ref: {type: string, minLength: 1, description: 'The kit in the library, namespace/name@major.'}
+            supply: {type: string, enum: [in-box, optional], description: '`in-box` when it ships with the device, `optional` when it is sold separately.'}
+            variant: {type: string, enum: [reversed], description: '`reversed` for a kit that mounts the device with its ports to the hot aisle.'}
+      - name: remove_kit
+        description: Take a kit off the device's list.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ref]
+          properties:
+            ref: {type: string, minLength: 1, description: The kit's ref, as it was listed.}
+    checks:
+      - id: ears-stated
+        says: A rack device says whether its ears are built into the face or separate, and the chassis width agrees.
+        ears: [stated]
+      - id: ears-lint
+        says: The positions hold together, at most one is the shipped one, and every kit listed is a kit the library holds.
+        lint: [L0, L1, L125, L160, L161, L162, L163, L164, L165]
+    review:
+      shows:
+        - id: ears-and-kits
+          says: How the ears are made, the positions they give with the shipped one marked, and the kits the device takes.
+        - id: ears-face
+          says: The front face as the ears leave it, over the source underlay.
+
+  - id: cutouts
+    title: The cutouts
+    produces: >-
+      Every opening in the metal of the front face, one cutout for each, at its
+      measured place and size and named after what will go in it.
+    output:
+      - views.front.panel.cutouts
+    instructions:
+      guide: 'Stage 2: the cutouts'
+    tools:
+      - name: set_cutout
+        description: >-
+          Add one opening to the face this stage builds, in millimetres from
+          the face's top-left corner. Calling it again with the same id replaces that
+          opening.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, x, y, w, h]
+          properties:
+            id: {type: string, minLength: 1, description: 'The name of what goes in the opening: lower-case letters, digits and hyphens.'}
+            x: {type: number, description: The opening's left edge, in mm from the left of the face.}
+            y: {type: number, description: The opening's top edge, in mm from the top of the face.}
+            w: {type: number, exclusiveMinimum: 0, description: Its width in mm.}
+            h: {type: number, exclusiveMinimum: 0, description: Its height in mm.}
+            shape: {type: string, enum: [rect, circle, d-sub, slot, octagon], description: 'Left out, it is `rect`.'}
+            rx: {type: number, minimum: 0, description: 'The corner radius of a `rect`, in mm.'}
+      - name: add_cutout_row
+        description: >-
+          Add a row of equal openings on one pitch, left to right: a ganged
+          block of ports is one opening for each port. They are named with the
+          prefix and a number that counts up.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [prefix, count, x, y, w, h, pitch]
+          properties:
+            prefix: {type: string, minLength: 1, description: 'What the openings are named after: `p` gives p1, p2, p3.'}
+            first: {type: integer, minimum: 0, description: 'The number of the first opening. Left out, it is 1.'}
+            count: {type: integer, minimum: 1, description: How many openings the row has.}
+            x: {type: number, description: The left edge of the first opening, in mm from the left of the face.}
+            y: {type: number, description: The top edge of the row, in mm from the top of the face.}
+            w: {type: number, exclusiveMinimum: 0, description: The width of one opening in mm.}
+            h: {type: number, exclusiveMinimum: 0, description: The height of one opening in mm.}
+            pitch: {type: number, exclusiveMinimum: 0, description: 'From the left edge of one opening to the left edge of the next, in mm.'}
+            shape: {type: string, enum: [rect, circle, d-sub, slot, octagon], description: 'Left out, it is `rect`.'}
+      - name: move_cutouts
+        description: >-
+          Move the named openings together by millimetres, right and down.
+          Use it when the person says a block is a little off.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the openings to move.}
+            dx: {type: number, description: Millimetres to the right. A negative number moves them left.}
+            dy: {type: number, description: Millimetres down. A negative number moves them up.}
+      - name: remove_cutouts
+        description: Take the named openings off the face.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the openings to remove.}
+      - name: no_cutouts
+        description: >-
+          Say that the face has no opening in its metal at all, and why: a
+          blank bezel, a face whose ports are all on the other side. It is refused
+          while the face has an opening, and adding one takes it back.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason: {type: string, minLength: 1, description: 'What shows the face is blank: the document, the page and the figure.'}
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: cutouts-file
+        says: The file parses and fits the schema.
+        lint: [L0, L1]
+      - id: cutouts-stated
+        says: The face has its openings, or says with a reason that it has none.
+        cutouts: [stated]
+      - id: cutouts-apart
+        says: No two openings overlap.
+        lint: [L39]
+        severity: error
+      - id: cutouts-on-face
+        says: Every opening lies on the face, inside its edges.
+        lint: [L150]
+    review:
+      shows:
+        - id: cutouts-over-underlay
+          says: Every opening over the source underlay, with silkscreen left out.
+        - id: cutouts-count
+          says: How many openings there are, and each one's name, place and size.
+
+  - id: silkscreen
+    title: The silkscreen
+    produces: >-
+      Everything printed on the metal of the front face: each legend and each
+      printed line or symbol, at its measured place, saying which opening it
+      belongs to.
+    output:
+      - views.front.silkscreen
+    instructions:
+      guide: 'Stage 3: the silkscreen'
+    tools:
+      - name: set_legend
+        description: >-
+          Print one legend on the face this stage builds, in millimetres from
+          the face's top-left corner. `x` and `y` are where the text is anchored: the
+          baseline, at the start, middle or end of the words. Calling it again
+          with the same id replaces that legend.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, text, x, y, for]
+          properties:
+            id: {type: string, minLength: 1, description: 'A name for the legend: lower-case letters, digits and hyphens.'}
+            text: {type: string, minLength: 1, description: The words, spelled as the panel prints them.}
+            x: {type: number, description: The anchor point, in mm from the left of the face.}
+            y: {type: number, description: The baseline, in mm from the top of the face.}
+            for: {description: 'The id of the opening the legend labels, or a list of ids for a legend that labels several. `chassis` for printing about the whole unit, such as the model name.'}
+            size: {type: number, exclusiveMinimum: 0, description: 'The type size in mm. Left out, the renderer uses its own.'}
+            anchor: {type: string, enum: [start, middle, end], description: 'Which point of the words sits at `x`. Left out, it is `middle`.'}
+            rotate: {type: number, description: 'Degrees clockwise about the anchor, for printing that runs sideways: 90 reads top to bottom, -90 bottom to top.'}
+            color: {type: string, minLength: 1, description: 'The colour of the ink, only when it is not the usual white.'}
+      - name: add_legend_row
+        description: >-
+          Print a row of numbers on one pitch, left to right: the port numbers
+          under a block of ports. Each legend is named with the prefix and its
+          number, prints that number, and labels the opening named with the
+          owner prefix and the same number.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [prefix, owner, count, x, y, pitch]
+          properties:
+            prefix: {type: string, minLength: 1, description: 'What the legends are named after: `n` gives n1, n2, n3.'}
+            owner: {type: string, minLength: 1, description: 'What the openings they label are named after: `p` labels p1, p2, p3.'}
+            first: {type: integer, minimum: 0, description: 'The first number. Left out, it is 1.'}
+            count: {type: integer, minimum: 1, description: How many legends the row has.}
+            x: {type: number, description: The anchor point of the first legend, in mm from the left of the face.}
+            y: {type: number, description: The baseline of the row, in mm from the top of the face.}
+            pitch: {type: number, exclusiveMinimum: 0, description: 'From one anchor point to the next, in mm.'}
+            size: {type: number, exclusiveMinimum: 0, description: The type size in mm.}
+            anchor: {type: string, enum: [start, middle, end], description: 'Left out, it is `middle`: a number centred on its port.'}
+      - name: set_mark
+        description: >-
+          Print a line or a symbol on the face: a leader between two
+          things, a bracket round a block, an arrow. Calling it again with the
+          same id replaces that mark.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, path, x, y, for]
+          properties:
+            id: {type: string, minLength: 1, description: 'A name for the mark: lower-case letters, digits and hyphens.'}
+            path: {type: string, minLength: 1, description: 'The line as SVG path data, in mm from the point `x`, `y`: `M 0 0 H 15` is a line 15 mm to the right of it.'}
+            x: {type: number, description: 'The point the path is drawn from, in mm from the left of the face.'}
+            y: {type: number, description: 'The point the path is drawn from, in mm from the top of the face.'}
+            for: {description: 'The id of the opening the mark belongs to, a list of ids for a mark that joins several, or `chassis`.'}
+            filled: {type: boolean, description: 'True for a solid shape. Left out, the path is drawn as a line.'}
+            width: {type: number, exclusiveMinimum: 0, description: The width of the line in mm.}
+      - name: move_legends
+        description: >-
+          Move the named legends and marks together by millimetres, right and
+          down. Use it when the person says a row of printing is a little off.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the legends and marks to move.}
+            dx: {type: number, description: Millimetres to the right. A negative number moves them left.}
+            dy: {type: number, description: Millimetres down. A negative number moves them up.}
+      - name: remove_legends
+        description: Take the named legends and marks off the face.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the legends and marks to remove.}
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: silkscreen-file
+        says: The file parses, fits the schema, and every name in it is well formed.
+        lint: [L0, L1, L2]
+      - id: silkscreen-owned
+        says: Every legend and mark says which opening of this face it belongs to, or that it is about the whole unit.
+        legends: [owned]
+      - id: silkscreen-on-metal
+        says: Nothing is printed inside an opening, where there is no metal to print on.
+        lint: [L39]
+        severity: error
+      - id: silkscreen-says-what-for
+        says: A mark says what it annotates.
+        lint: [L42]
+    review:
+      shows:
+        - id: legends-over-underlay
+          says: The front face with its printing, over the source underlay.
+        - id: legends-list
+          says: Each legend and mark, what it prints, where, and what it belongs to.
+
+  - id: components
+    title: The components
+    produces: >-
+      The part that goes in each opening of the front face and the module in
+      each bay, taken from the library through the parts check, each in its
+      group and numbered, with a shared candidate built for any shared part
+      the library lacks.
+    output:
+      - views.front.components
+    instructions:
+      guide: 'Stage 4: the components'
+    tools:
+      - name: check_parts
+        description: >-
+          Run the parts check on the parts list of this face. The answer sorts
+          every line: in the library with the exact ref to place, a new vendor
+          component, a shared candidate, or unsure with a short list to pick
+          from. Nothing in the answer stops the work. Call it again when the
+          list changes; each call replaces the last answer.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [list]
+          properties:
+            list:
+              type: string
+              minLength: 1
+              description: >-
+                The parts list as plain text. A `vendor:` line and a `model:`
+                line, then one line for each kind of port or part, its fields
+                separated by `|`, such as `- port: sfp | count: 48 | rows: 2 |
+                form: ganged | face: front` or `- part: common/fan-40mm |
+                count: 4 | face: rear`.
+      - name: build_component
+        description: >-
+          Start the side run that builds a part the library lacks: a line the
+          parts check answered as `new-vendor-component` or `shared-candidate`.
+          The part is built in the vendor's namespace through stages of its
+          own, its body and then its face, each with a stage review. This
+          stage waits while the run is open. Once the part's last stage is
+          approved the work is back here, and the part is placed like any
+          other. Calling it for a part whose run was left unfinished goes back
+          into that run.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ref]
+          properties:
+            ref: {type: string, minLength: 1, description: 'The part, exactly as the parts check wrote it: namespace/name@major.'}
+      - name: set_group
+        description: >-
+          Declare a group for the parts of one family: the vendor's word for
+          its members, what the family is for, and the number its members
+          count from. Calling it again with the same id replaces that group.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, term, role]
+          properties:
+            id: {type: string, minLength: 1, description: 'The name of the family: lower-case letters, digits and hyphens, such as `sfp28` or `mgmt`.'}
+            term: {type: string, minLength: 1, description: "The vendor's word for one member: Port, Slot, LED."}
+            role: {type: string, enum: [traffic, fabric, management, service, indicator, furniture, stack-control], description: What the family is for.}
+            origin: {type: integer, minimum: 0, description: 'The number the members count from. Left out, it is 1.'}
+            attrs: {type: object, description: 'What every member shares, such as {media: sfp28, speed: 25g}.'}
+            mixed: {type: string, minLength: 1, description: 'For a block that spans media: the job its members do together.'}
+            description: {type: string, minLength: 1, description: What the family is, in a sentence.}
+      - name: place_component
+        description: >-
+          Place one part on the face this stage builds, under the id of the
+          opening it goes in. With no `x` and `y` a library part is centred in that opening.
+          Calling it again with the same id replaces that part.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, ref]
+          properties:
+            id: {type: string, minLength: 1, description: 'The id of the opening the part goes in. A part that bolts onto the metal and has no opening takes a name of its own.'}
+            ref: {type: string, minLength: 1, description: 'The part, exactly as the parts check wrote it: namespace/name@major.'}
+            x: {type: number, description: "The part's left edge before any turn, in mm from the left of the face."}
+            y: {type: number, description: "The part's top edge before any turn, in mm from the top of the face."}
+            rotate: {type: number, description: 'Degrees clockwise about the centre of the part.'}
+            group: {type: string, minLength: 1, description: The id of the group the part joins.}
+            number: {type: integer, minimum: 0, description: "The part's number in its group, as the panel prints it."}
+            for: {description: 'For a lamp or a button: the id of the part it belongs to, a list of ids, or `chassis`.'}
+            attrs: {type: object, description: 'What this one part states that its group does not.'}
+      - name: fill_cutouts
+        description: >-
+          Place the same library part in each of the named openings, centred,
+          under the id of the opening: a block of ports in one call. The parts
+          are numbered in the order the ids are given.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids, ref]
+          properties:
+            ids: {type: array, description: 'The ids of the openings to fill, in the order the panel numbers them.'}
+            ref: {type: string, minLength: 1, description: 'The part, exactly as the parts check wrote it: namespace/name@major.'}
+            rotate: {type: number, description: 'Degrees clockwise about the centre of each part: 180 for the lower row of a belly-to-belly pair.'}
+            group: {type: string, minLength: 1, description: The id of the group the parts join.}
+            first: {type: integer, minimum: 0, description: 'The number of the first part in its group. Left out, it is 1.'}
+      - name: set_bay
+        description: >-
+          Add a bay to the face this stage builds: a slot that a power supply
+          or a fan tray slides into, at its measured place and size in
+          millimetres from the face's top-left corner. Name the library
+          modules the slot accepts and the one the device ships with in it,
+          each exactly as the parts check wrote it. Calling it again with the
+          same id replaces that bay.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [id, x, y, w, h, accepts]
+          properties:
+            id: {type: string, minLength: 1, description: 'The name of the slot: lower-case letters, digits and hyphens, such as `psu-1` or `fan-3`.'}
+            x: {type: number, description: The slot's left edge, in mm from the left of the face.}
+            y: {type: number, description: The slot's top edge, in mm from the top of the face.}
+            w: {type: number, exclusiveMinimum: 0, description: Its width in mm.}
+            h: {type: number, exclusiveMinimum: 0, description: Its height in mm.}
+            accepts: {type: array, description: 'The modules the slot takes, each namespace/name@major.'}
+            default: {type: string, minLength: 1, description: 'The module the device ships with in this slot, one of `accepts`. Left out, the slot is drawn as an empty frame.'}
+            group: {type: string, minLength: 1, description: The id of the group the bay joins.}
+            number: {type: integer, minimum: 0, description: "The bay's number in its group, as the panel prints it."}
+      - name: move_components
+        description: >-
+          Move the named parts and bays together by millimetres, right and
+          down. Use it when the person says a part is a little off.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the parts and bays to move.}
+            dx: {type: number, description: Millimetres to the right. A negative number moves them left.}
+            dy: {type: number, description: Millimetres down. A negative number moves them up.}
+      - name: remove_components
+        description: Take the named parts and bays off the face.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [ids]
+          properties:
+            ids: {type: array, description: The ids of the parts and bays to remove.}
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: components-file
+        says: The files parse and fit the schema, every part placed is one the library or the proposal holds, and no shared part comes with the proposal.
+        lint: [L0, L1, L3, L5, shared, library-has, bad-path]
+      - id: components-parts-checked
+        says: Every part placed is one the parts check answered, and each part the library lacks is built before it is placed.
+        parts: [checked]
+      - id: components-in-cutouts
+        says: Every part sits centred in an opening of its own, and no opening is left with nothing in it.
+        lint: [L39]
+      - id: components-on-face
+        says: Every part lies on the face, inside its edges.
+        lint: [L150]
+      - id: components-grouped
+        says: Every part is in a declared group, and a port says what media it takes.
+        lint: [L17, L18]
+      - id: components-by-their-legends
+        says: Every legend names a part that is there and sits beside it, and no part covers a legend.
+        lint: [L14, L21]
+      - id: components-backed
+        says: Every opening a part of the proposal draws is backed by a standard, unless the parts check marked the part "new standard needed".
+        lint: [L26]
+        unless: new-standard-needed
+    review:
+      shows:
+        - id: components-over-underlay
+          says: The front face with every part in its opening, over the source underlay.
+        - id: components-list
+          says: Each part, the library part it is, its group and number, and each shared candidate with what it stands in for.
+
+  # ---- the rear face: the same stages again, after the front (#1996) -------------
+  - id: rear-panel
+    face: rear
+    title: The rear face and its figure
+    produces: >-
+      The rear face at the size of the chassis, and the face-on figure of the
+      rear aligned to millimetres as its own source underlay, or the statement
+      that no document shows the rear.
+    output:
+      - views.rear.size
+    instructions:
+      guide: 'After the front: the rear face'
+    tools:
+      - same: list_sources
+      - same: read_page
+      - same: look_at_page
+      - same: choose_figure
+      - same: no_figure
+      - name: leave_face_out
+        description: >-
+          Say that no document shows a face at all, so it is left out: it is
+          never copied from another face or drawn from memory. The proposal
+          can then only be finished at maturity `draft`, and the device lists
+          the gap with what would close it. Choosing a figure for the face, or
+          stating it, takes this back.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [face, reason, note, wanted]
+          properties:
+            face: {type: string, enum: [rear, top, bottom, left, right], description: The face that is left out.}
+            reason:
+              type: string
+              enum: [vendor-silent, needs-photo, needs-drawing]
+              description: >-
+                `vendor-silent` when the vendor publishes no view of the face,
+                `needs-photo` or `needs-drawing` when one exists and was not
+                among the documents given.
+            note: {type: string, minLength: 1, description: 'What was looked at and what it did not show: the documents and the pages.'}
+            wanted: {type: string, minLength: 1, description: 'What would close the gap: the kind of drawing or photograph, of which face.'}
+      - same: underlay_set_scale
+      - same: underlay_measure
+      - same: underlay_orthographic
+      - same: underlay_set_origin
+      - same: underlay_shift
+      - same: underlay_rescale
+      - same: underlay_status
+    checks:
+      - id: rear-figure-settled
+        says: The rear's figure is aligned to millimetres, or marked for counting only, or there is none, or the rear is left out because no document shows it.
+        figure: [aligned, counted, none, left-out]
+      - id: rear-panel-file
+        says: The file parses and fits the schema.
+        lint: [L0, L1]
+    review:
+      shows:
+        - id: figure-alignment
+          says: The figure chosen for the rear face, with its scale in millimetres and what it may be used for.
+        - id: panel-over-underlay
+          says: The bare rear face over its source underlay, with silkscreen left out.
+
+  - id: rear-cutouts
+    face: rear
+    title: The rear cutouts
+    produces: >-
+      Every opening in the metal of the rear face, one cutout for each, at its
+      measured place and size and named after what will go in it.
+    output:
+      - views.rear.panel.cutouts
+    instructions:
+      guide: 'Stage 2: the cutouts'
+    tools:
+      - same: set_cutout
+      - same: add_cutout_row
+      - same: move_cutouts
+      - same: remove_cutouts
+      - same: no_cutouts
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: rear-cutouts-file
+        says: The file parses and fits the schema.
+        lint: [L0, L1]
+      - id: rear-cutouts-stated
+        says: The rear face has its openings, or says with a reason that it has none.
+        cutouts: [stated]
+      - id: rear-cutouts-apart
+        says: No two openings overlap.
+        lint: [L39]
+        severity: error
+      - id: rear-cutouts-on-face
+        says: Every opening lies on the face, inside its edges.
+        lint: [L150]
+    review:
+      shows:
+        - id: cutouts-over-underlay
+          says: Every opening of the rear face over its source underlay, with silkscreen left out.
+        - id: cutouts-count
+          says: How many openings the rear face has, and each one's name, place and size.
+
+  - id: rear-silkscreen
+    face: rear
+    title: The rear silkscreen
+    produces: >-
+      Everything printed on the metal of the rear face: each legend and each
+      printed line or symbol, at its measured place, saying what it belongs to.
+    output:
+      - views.rear.silkscreen
+    instructions:
+      guide: 'Stage 3: the silkscreen'
+    tools:
+      - same: set_legend
+      - same: add_legend_row
+      - same: set_mark
+      - same: move_legends
+      - same: remove_legends
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: rear-silkscreen-file
+        says: The file parses, fits the schema, and every name in it is well formed.
+        lint: [L0, L1, L2]
+      - id: rear-silkscreen-on-metal
+        says: Nothing is printed inside an opening, where there is no metal to print on.
+        lint: [L39]
+        severity: error
+      - id: rear-silkscreen-says-what-for
+        says: A mark says what it annotates.
+        lint: [L42]
+    review:
+      shows:
+        - id: legends-over-underlay
+          says: The rear face with its printing, over its source underlay.
+        - id: legends-list
+          says: Each legend and mark of the rear face, what it prints, where, and what it belongs to.
+
+  - id: rear-components
+    face: rear
+    title: The rear components
+    produces: >-
+      The part in each opening of the rear face and the module in each bay,
+      taken from the library through the parts check, each in its group and
+      numbered.
+    # `groups` is the device's, and the rear adds its own (the supplies, the
+    # fans), so it is this stage's: the last one that writes it. A group the
+    # front made is not the rear's to change: the tool refuses it.
+    output:
+      - groups
+      - views.rear.components
+    instructions:
+      guide: 'Stage 4: the components'
+    tools:
+      - same: check_parts
+      - same: build_component
+      - same: set_group
+      - same: place_component
+      - same: fill_cutouts
+      - same: set_bay
+      - same: move_components
+      - same: remove_components
+      - same: underlay_measure
+      - same: underlay_status
+    checks:
+      - id: rear-components-file
+        says: The files parse and fit the schema, every part placed is one the library or the proposal holds, and no shared part comes with the proposal.
+        lint: [L0, L1, L3, L5, shared, library-has, bad-path]
+      - id: rear-components-parts-checked
+        says: Every part placed is one the parts check answered, and each shared candidate placed has its contract and skin.
+        parts: [checked]
+      - id: rear-components-in-cutouts
+        says: Every part sits centred in an opening of its own, and no opening is left with nothing in it.
+        lint: [L39]
+      - id: rear-components-on-face
+        says: Every part and every bay lies on the face, inside its edges.
+        lint: [L150]
+      - id: rear-components-grouped
+        says: Every part is in a declared group, and a port says what media it takes.
+        lint: [L17, L18]
+      - id: rear-components-by-their-legends
+        says: Every legend names a part or a bay that is there and sits beside it, and no part covers a legend.
+        lint: [L14, L21]
+      - id: rear-components-backed
+        says: Every opening a part of the proposal draws is backed by a standard, unless the parts check marked the part "new standard needed".
+        lint: [L26]
+        unless: new-standard-needed
+    review:
+      shows:
+        - id: components-over-underlay
+          says: The rear face with every part in its opening and every module in its bay, over its source underlay.
+        - id: components-list
+          says: Each part and each bay of the rear face, the library part it is, its group and number.
+
+  # ---- the whole device (#1996) --------------------------------------------------
+  - id: faces
+    face: all
+    title: The other four faces
+    produces: >-
+      The top, bottom, left and right faces, each at its size from the chassis
+      and each stated to have nothing documented on it, with where that was
+      looked for, or left out with the gap that says what is missing.
+    output:
+      - views.top
+      - views.bottom
+      - views.left
+      - views.right
+    instructions:
+      guide: 'Every face'
+    tools:
+      - name: state_face
+        description: >-
+          State one of the four remaining faces: top, bottom, left or right.
+          Its size comes from the chassis. `empty` is the sentence that says
+          the face was looked for and nothing on it is documented, and names
+          the documents and pages that were searched. A face a document does
+          show detail on is not empty: draw it in the file, or leave it out.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [face, empty]
+          properties:
+            face: {type: string, enum: [top, bottom, left, right], description: The face being stated.}
+            empty: {type: string, minLength: 40, description: 'Where the face was looked for and that nothing on it is documented, in a sentence.'}
+      - same: leave_face_out
+      - same: list_sources
+      - same: read_page
+      - same: look_at_page
+    checks:
+      - id: faces-stated
+        says: Each of the top, bottom, left and right faces is stated, or is left out with what is missing.
+        faces: [top, bottom, left, right]
+      - id: faces-file
+        says: The file parses and fits the schema, and a face that says it is empty has nothing drawn on it.
+        lint: [L0, L1, L60]
+    review:
+      shows:
+        - id: faces-list
+          says: Each of the four faces, its size, and where it was looked for or why it is left out.
+
+  - id: audit
+    face: all
+    title: The audit
+    produces: >-
+      The whole device checked against its sources: every port named beside
+      the document and page that shows it, and the proposal finished as a
+      clean proposal at maturity `modelled`, or at `draft` with what is
+      missing stated.
+    output:
+      - maturity
+      - gaps
+    instructions:
+      guide: 'Gate 5: audit against the source, twice'
+    tools:
+      - name: cite_ports
+        description: >-
+          Name the source of one or more ports: the document, the page and
+          the figure, callout or table row that shows them. Walk the source's
+          numbered callouts and its port table, and cite each port from what
+          you find there, a block of ports in one call. A port no source
+          shows is not cited: say so to the person.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [face, ids, document, page]
+          properties:
+            face: {type: string, enum: [front, rear], description: The face the ports are on.}
+            ids: {type: array, description: 'The ids of the ports, as they were placed.'}
+            document: {type: string, minLength: 1, description: The document that shows them.}
+            page: {type: integer, minimum: 1, description: The page they are on.}
+            where: {type: string, minLength: 1, description: 'The figure and callout, or the table and row.'}
+      - name: finish_proposal
+        description: >-
+          Say how the proposal is finished. `modelled` when all six faces are
+          built or stated from the sources. `draft` when a face is left out or
+          something else is missing, with the sentence that says what. It is
+          refused as `modelled` while a face is left out.
+        inputSchema:
+          type: object
+          additionalProperties: false
+          required: [maturity]
+          properties:
+            maturity: {type: string, enum: [modelled, draft], description: How far the device has been taken.}
+            missing: {type: string, minLength: 1, description: 'For a `draft` with no face left out: what is missing, in a sentence.'}
+      - same: list_sources
+      - same: read_page
+      - same: look_at_page
+    checks:
+      - id: audit-ports-cited
+        says: Every port is named beside the document and page that shows it.
+        ports: [cited]
+      - id: audit-clean
+        says: The proposal says how it is finished and lints with no error at maturity modelled, with all six faces there unless it is a draft that says what is missing.
+        proposal: [finished, clean]
+    review:
+      shows:
+        - id: ports-by-name
+          says: Every port by its name, the part it is, and the document and page that shows it.
+        - id: faces-beside-sources
+          says: Each face beside its source at matched scale.
+        - id: device-3d
+          says: The device in 3D, as a rack would show it.
+        - id: proposal-state
+          says: How the proposal is finished, what is missing, and which faces were not checked against a drawing.

@@ -77,19 +77,161 @@ each face a gap names, `maturity` is `draft`.
 
 ## The gates, and what each one proves
 
-You do not start a stage until the gate before it has passed. The guide has
-the detail; this is the order and the question each gate answers.
+You do not start a stage until the gate before it has passed.
 
-| gate | after | the question | how you answer it |
-|---|---|---|---|
-| 1 | the panel | Can this figure be measured at all, and is the panel the right shape? | Compare the figure's pixel aspect with the datasheet width and height, then overlay your panel rendered `--without silkscreen`. |
-| 1b | the ears and the kits (a `rack` device only) | Does the device ship in the position marked `default`, and is every kit it takes listed with the newest range? | Lint: L125 and L160 to L165 clean, and L155 to L159 for a kit you wrote. Put the `default` position beside the rack-mounting figure, and each kit range beside the newest source that gives it. |
-| 2 | the cutouts | Is every hole there, on the right pitch? | Overlay again and count. L39 checks fit, overlap and empty openings. |
-| 3 | the silkscreen | Is every printed legend present, spelled as printed, beside what it names? | Render with silkscreen and compare. L14 passes. |
-| 4 | the components | Does the whole file hold together? | Lint clean (below) with `./build.sh --device <model>`; render with and without silkscreen; open the viewer and read the tree; set the `maturity` the sources earn and lint again; read the capability level and its `blocked:` reason. |
-| 4b | the build | Does every connector the change adds have a mate, or a sentence saying none can exist? | `part_conformance.py --scan --refs <model>` finds nothing without a record (a mate, an `unmated:` sentence, or a row in `library/conformance-exceptions.yaml`), and `spec/tests/test_port_usable_records.py` passes. Only C19 to C22 and their records; state the scan's counts in the pull request. |
-| 5 | everything | Is it the device, and is it finished? | Walk the callouts and the spec table by name, walk the L27 and L29 warnings, then put the render beside the reference at matched scale, for every face that has one. |
-| Submit | the branch | Can a maintainer merge it on green? | The eight steps below, each with its check. |
+**A gate that is a build stage is not described here.** What the stage asks,
+its checks and what its stage review shows are the stage's definition, and
+`stage.mjs status` prints them (the next section). The stage review is the
+gate. For those gates this table gives only the order. The other gates are not
+build stages, and each states its own question.
+
+| gate | after | where its question and its checks are |
+|---|---|---|
+| 0 | the sources and the facts | `stage.mjs status` in that stage. |
+| 1 | the panel | `stage.mjs status` in that stage. |
+| 1b | the ears and the kits | `stage.mjs status` in that stage. |
+| 1b | a kit you wrote | Does the kit's contract hold together? Lint: L155 to L159 clean. Put each kit range beside the newest source that gives it. |
+| 2 | the cutouts | `stage.mjs status` in that stage. |
+| 3 | the silkscreen | `stage.mjs status` in that stage. |
+| 4 | the components | `stage.mjs status` in that stage. |
+| 4r | the rear face and its figure | `stage.mjs status` in that stage. |
+| 4r | the rear cutouts | `stage.mjs status` in that stage. |
+| 4r | the rear silkscreen | `stage.mjs status` in that stage. |
+| 4r | the rear components | `stage.mjs status` in that stage. |
+| 4f | the other four faces | `stage.mjs status` in that stage. |
+| 4a | the whole file | Does the whole file hold together? The audit stage's checks answer it for a device built in stages: `stage.mjs status` in that stage lists them. For a file revised outside the stages, `./build.sh --device <model>` lints and renders it: read what lint says (below), then the capability level and its `blocked:` reason. |
+| 4b | the build | Does every connector the change adds have a mate, or a sentence saying none can exist? `part_conformance.py --scan --refs <model>` finds nothing without a record (a mate, an `unmated:` sentence, or a row in `library/conformance-exceptions.yaml`), and `spec/tests/test_port_usable_records.py` passes. Only C19 to C22 and their records; state the scan's counts in the pull request. |
+| 5 | the audit | `stage.mjs status` in that stage. |
+| Submit | the branch | Can a maintainer merge it on green? The eight steps below, each with its check. |
+
+`status` also prints `rules`: what every agent connection is told, the page's
+AI included. Follow them as you follow the stage.
+
+## Build in stages, and stop at each stage review
+
+A device is built one **build stage** at a time, and each stage ends in a
+**stage review** by the person you are working for. The Add a device page
+follows the same procedure from the same definition
+([ADR 0004](../../../docs/adr/0004-the-skill-and-the-page-follow-one-staged-procedure.md)).
+
+**This skill does not say what a stage asks.** The stages are defined once, in
+`spec/schemas/build-stages.yaml`, and each one's instructions are a section of
+the guide. Read them from the command, every time, and never from memory:
+
+```sh
+node spec/tools/stage.mjs start   --record <record.json>
+node spec/tools/stage.mjs status  --record <record.json>     # the open stage: instructions, tools, checks, what its review shows
+```
+
+Keep the record in the session's scratch directory. It is the build's state: an
+action record that every call replays.
+
+For each stage, in the order `status` opens them:
+
+1. **Do what the open stage's instructions say.** Make the edit either way:
+   call the stage's tool (`stage.mjs call --record <record.json> <tool> '<json>'`),
+   or edit `device.yaml` yourself. To edit the file, write it out first with
+   `stage.mjs files --record <record.json> --out library`.
+2. **Submit the stage.** `stage.mjs submit --record <record.json>` after a tool
+   call, or `stage.mjs submit --record <record.json> --from library` after you
+   edited the file. It runs the stage's checks. When they fail it lists the
+   failures: fix them and submit again. After the attempt limit the review
+   opens with the failures listed, and it cannot be approved.
+3. **Write the review page.** When `submit` answers with a `review`, run
+   `stage.mjs review --record <record.json> --out <review.html>`
+   and give the person the page's path. It shows what the stage's definition
+   lists, drawn by the code the site uses: for a stage that draws, the model
+   over the source underlay. With no figure that can be measured, the page
+   says the face is not checked against a drawing.
+4. **Stop and wait for the answer in the chat.** Do not start the next stage,
+   and do not edit anything, until the person answers. The command refuses a
+   tool and a second submission while a review is open.
+5. **Give the verdict as they gave it.** `stage.mjs verdict --record <record.json> approve`,
+   or `stage.mjs verdict --record <record.json> notes "<their words>"`. Never
+   approve for them. Notes send you back into the same stage: make the change
+   they named, then go to step 2.
+
+**The first stage names the device and holds the source underlay.** Nothing
+about the device is given to `start`: the first stage's tools state it, and
+each fact you state names the document and the page you read it on. A fact you
+did not find is listed as a gap. Never write a figure you did not read.
+
+You read the documents with your own tools. The stage's reading tools are for
+the page, which holds the visitor's files, and here they answer that the
+documents are not held.
+
+The source underlay is the figure a stage is compared against, scaled to
+millimetres. Render the page that holds the face-on figure to a PNG, then name
+it on the call that chooses the figure:
+
+```sh
+node spec/tools/stage.mjs call --record <record.json> --figure <page.png> choose_figure '<json>'
+```
+
+The rear face has a figure of its own. Name it the same way, with `--figure`,
+on the call that chooses the figure in the stage that opens the rear.
+
+From then on the stage's `underlay_` tools work on that figure, and every call
+is in the record. `status` lists them with their arguments. When no document
+holds a face-on figure, say so with the stage's tool for that and carry on.
+
+**The components stage reads the build.** Its parts check runs over the index
+in `library/dist`, so run `./build.sh` once before that stage. When a tool's
+answer carries a `say` about a shared candidate, tell the person once, in the
+chat, that a shared candidate may be redrawn after the proposal is submitted.
+The review page of that stage says it too.
+
+**A component the library lacks is built in a side run.** The parts check answers
+such a part as `new-vendor-component` or `shared-candidate`. Do not write it
+outside the stages. In the components stage, call the tool `status` lists for
+starting a part's run, with the ref the parts check wrote. `status` then shows
+the part's own stage, and steps 1 to 5 above apply to it unchanged: do what the
+stage says, submit, write the review page, stop, give the verdict. To write
+the part's files by hand, put them where `status` lists them under `runs`,
+below `library/components/`, and submit with `--from library`. When the part's
+last stage is approved, `status` shows the components stage again: place the
+part there. A stage of a built part is reopened with
+`stage.mjs reopen --record <record.json> <stage> --part <ref>`, on the
+person's word only.
+
+**An approved stage is protected.** Its tools are refused. A hand edit cannot
+be refused, so check it: run
+`stage.mjs check --record <record.json> --from library` before the Submit
+steps. `submit` runs the same check, so a later stage is not submitted over a
+changed output of an approved one. It exits 1 and names what moved. Put the
+value back; if it has to change, say so to the person, because only the person
+reopens a stage.
+
+**Reopening.** When the person says an approved stage is wrong, run
+`stage.mjs reopen --record <record.json> <stage>`. Never run it on your own
+judgement. The stage opens again and the stages after it stay approved. Make
+the change, submit and write the review page as before. The page lists how the
+stages after it answered when their checks were run again. When the person
+approves, only the ones that fail come back, in order: `verdict` names them as
+`returned`, and `status` shows each stage's state. The figure's alignment is
+corrected this way after the first stage is approved: reopen that stage and
+use its `underlay_` tools.
+
+**Once you edit the file, keep editing the file.** After a hand edit is
+submitted, a tool that writes `device.yaml` is refused, because it would write
+the whole file from the tools' own figures and lose the edit. The tools that
+measure still work.
+
+**The check with no record.** The record stays in the scratch directory and is
+not committed. To run the check somewhere the record is not, write the pins
+and give them to the Python check:
+
+```sh
+node spec/tools/stage.mjs pins --record <record.json> --out <pins.json>
+python3 -m portrayal.proposal_stages --check <pins.json> --library library
+```
+
+The pins hold what each approved stage's review showed and no path of your
+machine. The check needs no Node and exits 1 when an approved output changed.
+Nothing commits the pins, so CI does not run it.
+
+A stage that `status` does not open yet has no definition: for it, follow the
+guide and the gates above as before.
 
 **Lint clean means no warning that is new.** A clean tree reports thousands of
 warnings, so the number is not the test. The last line of the run is: it reads
@@ -120,6 +262,52 @@ of its rules are the ones most often broken, each with its check:
 - **Ears are not drawn and `common/rack-ear@1` is not placed on a new device.**
   A generic ear is drawn from `chassis.ears` only when a viewer asks. Check:
   the default build shows no ears.
+
+## Taking in a proposal from the Add a device page
+
+A visitor who builds a device on the site's Add a device page sends a zip,
+attached to a device-request issue. It was built by the same stages, with the
+same stage reviews, so it is not built again: it is replayed, read and then
+submitted like any other device. Only a maintainer does this.
+
+The zip holds the proposal's files laid out as the library lays them out
+(`devices/`, `components/`), `record.json` (the action record they were built
+by), `submission.json` and `SUBMISSION.md` (what the page says about the
+proposal). It holds `chat.json` (what was said on the page) only when the
+sender chose to include it, and `SUBMISSION.md` says which. It holds no vendor
+document: each source is cited by title, page and figure.
+
+1. **Unzip it outside the checkout**, in the session's scratch directory. It
+   is a stranger's file: read it, run nothing from it.
+2. **Replay the record into the checkout.**
+
+   ```sh
+   node spec/tools/stage.mjs replay --record <unzipped>/record.json --proposal <unzipped> --out library
+   ```
+
+   It builds the record again with no model and no document, and compares the
+   result with the zip's files. Check: it exits 0 and answers `"same": true`,
+   and the device is under `library/devices/`. On exit 1 it names each file
+   that differs: do not copy those files in by hand, ask the contributor for
+   the zip the page made. On exit 2 the record is of another format, and the
+   message says which.
+3. **Read `SUBMISSION.md` before the files.** It lists what a maintainer owes
+   the proposal:
+   - each **shared candidate**: a part built in the vendor's namespace in place
+     of a shared component the library lacks. Write the shared part, swap it in and
+     delete the candidate;
+   - each **new standard needed**: a port whose standard the library does not
+     list. Add the standard first;
+   - each face marked **Not checked against a drawing**: compare it with a
+     source yourself, at matched scale, before it is merged;
+   - a proposal finished at `draft`, with what it says is missing. It stays
+     `draft` until that is filled.
+4. **Find the sources.** The citations give each document's title, its link
+   when the contributor gave one, the page, the figure and the marks its scale
+   was fitted and proved on. Stage them as any intake does.
+5. **Carry on from Gate 5**, then run the Submit steps below. The contributor
+   agreed to nothing by sending a zip: ask them for the `Signed-off-by` line
+   as step 7 says, and never write it for them.
 
 ## Submit: the steps after Gate 5
 

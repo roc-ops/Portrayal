@@ -2,6 +2,7 @@
 // #1946). Re-exported by `@portrayal/kit/proposal`; see the README there.
 //
 //   const r = await renderProposal(files, { config: 'base' });
+//   const bare = await renderProposal(files, { without: ['silkscreen'] });
 //   r.faces     {front: svg, rear: svg, ...}  the chosen configuration, banded
 //   r.dist      {path: text}                  an overlay build, for the viewer
 //   createViewer(el, { dist: proposalDist(r, '/dist/') }).load(r.device, r.config)
@@ -14,14 +15,19 @@ import { renderOn } from './proposal-render-engine.js';
 import { distResolver } from './dist.js';
 
 /**
- * Draw a proposal. `options` are lintProposal's, plus `config`: the
- * configuration to draw (default: the device's default).
+ * Draw a proposal. `options` are lintProposal's, plus `config`, the
+ * configuration to draw (default: the device's default), and `without`, the
+ * layers to leave out: `['silkscreen']` draws the punched panel with nothing
+ * printed on it, as render.py's `--without silkscreen` does. A stage review
+ * compares that bare panel with the figure (#1993, #1995).
  */
 export async function renderProposal(files, options = {}) {
   const config = options.config ?? null;
   if (config !== null && typeof config !== 'string') throw new TypeError('renderProposal: config must be a configuration name');
-  return callTools('renderProposal', 'render', 'render', files, options, { config },
-    engine => renderOn(engine, files, config));
+  const without = options.without ?? [];
+  if (!Array.isArray(without) || without.some(w => typeof w !== 'string')) throw new TypeError('renderProposal: without must be a list of layer names');
+  return callTools('renderProposal', 'render', 'render', files, options, { config, without },
+    engine => renderOn(engine, files, config, without));
 }
 
 const dataUrl = (path, text) =>

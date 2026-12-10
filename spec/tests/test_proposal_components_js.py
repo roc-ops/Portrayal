@@ -133,12 +133,14 @@ def test_the_contract_is_linted_with_the_component_rules(linted, tmp_path):
     assert l97 and all((p["box"], p["path"]) == ("component", CONTRACT_PATH) for p in l97), r["problems"]
 
 
+@pytest.mark.heavy
 def test_a_new_vendor_psu_is_drawn_from_its_skin(drawn):
     rear = drawn["skin"]["faces"]["rear"]
     assert rear.count(SKIN_LATCH) >= 2, "both supplies drawn from the pasted skin"
     assert NO_SKIN not in rear
 
 
+@pytest.mark.heavy
 def test_a_new_vendor_psu_with_no_skin_is_drawn_as_its_outline_labelled_no_skin_yet(drawn):
     r = drawn["no-skin"]
     rear = r["faces"]["rear"]
@@ -158,12 +160,13 @@ def test_a_file_in_a_shared_namespace_is_refused_with_an_explanation(linted):
         ("skin", "components/common/psu-650w/v1/skins/default.svg")]
     for p in refused:
         assert p["severity"] == "error"
-        assert "common/" in p["message"] and "pull request" in p["message"]
+        assert "common/" in p["message"] and "shared candidate" in p["message"]
         assert p["meaning"] and p["hint"]
     # refused, so not in the overlay: the device's ref to it does not resolve
     assert any(p["rule"] == "L5" and p["box"] == "device" for p in r["problems"]), r["problems"]
 
 
+@pytest.mark.heavy
 def test_a_refused_file_does_not_stop_the_drawing(drawn):
     r = drawn["shared"]
     assert [(p["rule"], p["path"]) for p in r["problems"]] == [("shared", "common/fan-9/v1/contract.yaml")]
@@ -183,6 +186,7 @@ def test_a_part_the_library_has_is_set_aside_and_the_visitor_is_told(linted):
     assert errors(r) == []
 
 
+@pytest.mark.heavy
 def test_the_viewer_indexes_never_meet_the_set_aside_part(drawn):
     """The proposal's own components.json holds its new part and not the one
     the library has, so the kit's layered index does not report a clash."""
@@ -210,10 +214,9 @@ LIBRARY = {"components": [{"ns": "std", "name": "sfp", "major": "v1"},
 
 
 def test_the_box_pairs_are_one_per_new_vendor_component_and_none_for_the_library():
-    answer = {"format": 1, "lines": [
+    answer = {"format": 2, "lines": [
         {"group": "new-vendor-component", "ref": "example/psu-650w@1"},
-        {"group": "in-library", "ref": "cisco/nxa-pac-1100w@1"},
-        {"group": "new-shared-component", "ref": None}]}
+        {"group": "in-library", "ref": "cisco/nxa-pac-1100w@1"}]}
     device = ("views:\n  rear:\n    components:\n      bays:\n"
               "        - {id: psu-1, accepts: [example/psu-650w@1, cisco/nxa-pac-1100w@1], default: example/psu-650w@1}\n"
               "        - {id: fan-1, default: example/fan-x@2}\n"
@@ -233,9 +236,22 @@ def test_the_box_pairs_are_one_per_new_vendor_component_and_none_for_the_library
 
 
 def test_the_box_pairs_from_the_parts_answer_alone():
-    answer = {"format": 1, "lines": [{"group": "new-vendor-component", "ref": "acme/psu-9@1"}]}
+    answer = {"format": 2, "lines": [{"group": "new-vendor-component", "ref": "acme/psu-9@1"}]}
     r = helper({"answer": answer})
     assert [x["ref"] for x in r] == ["acme/psu-9@1"]
+
+
+def test_a_shared_candidate_gets_a_box_pair_in_the_vendor_namespace_only():
+    """ADR 0003: the candidate is a vendor component, so it has boxes; the
+    shared part it stands in for never does, whatever an answer says."""
+    answer = {"format": 2, "lines": [
+        {"group": "shared-candidate", "ref": "acme/fan-120mm@1", "candidateFor": "common/fan-120mm"},
+        {"group": "shared-candidate", "ref": None, "candidateFor": "osfp-xd"},
+        {"group": "shared-candidate", "ref": "common/fan-120mm@1", "candidateFor": "common/fan-120mm"}]}
+    r = helper({"answer": answer})
+    assert r == [{"ref": "acme/fan-120mm@1", "from": ["parts"],
+                  "contract": {"box": "component", "path": "acme/fan-120mm/v1/contract.yaml"},
+                  "skin": {"box": "skin", "path": "acme/fan-120mm/v1/skins/default.svg"}}]
 
 
 # ---- the presenter's fallback: the same call, pointed at a local server ------

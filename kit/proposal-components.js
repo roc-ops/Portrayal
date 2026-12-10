@@ -6,12 +6,13 @@
 //             contract: { box: 'component', path: 'acme/psu-9/v1/contract.yaml' },
 //             skin:     { box: 'skin',      path: 'acme/psu-9/v1/skins/default.svg' } }]
 //
-// A ref is listed when the parts answer marks it `new-vendor-component`
-// (`from: 'parts'`), or when a device or layout box names it and it is
+// A ref is listed when the parts answer marks it `new-vendor-component` or
+// `shared-candidate` (`from: 'parts'`), or when a device or layout box names it and it is
 // neither in a shared namespace nor in `library.components` (`from:
 // 'device'`). One entry per ref, sorted by ref. A ref in a shared namespace is
-// never listed: a shared component cannot come with a proposal; the parts
-// check reports it as `new-shared-component`. Without `library`, a device's
+// never listed: a shared component cannot come with a proposal. The parts
+// check answers a missing one with a shared candidate (ADR 0003), a vendor
+// component, and that is what gets the boxes. Without `library`, a device's
 // refs are not read (nothing says which are new).
 import { SHARED_NAMESPACES } from './proposal-parts.js';
 
@@ -39,7 +40,7 @@ export function componentBoxes({ answer = null, files = [], library = null } = {
     if (!e.from.includes(from)) e.from.push(from);
   };
   for (const line of answer?.lines || []) {
-    if (line.group === 'new-vendor-component') add(line.ref, 'parts');
+    if (line.group === 'new-vendor-component' || line.group === 'shared-candidate') add(line.ref, 'parts');
   }
   if (library?.components) {
     const have = new Set(library.components.map(key));

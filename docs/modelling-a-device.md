@@ -1019,7 +1019,9 @@ paths.
   explains the printing.
 
 **Gate 3.** Render with silkscreen, compare to the reference. Every legend is
-present, spelled as printed, next to its cutout. Make L14 pass before moving on.
+present, spelled as printed, next to its cutout. L14 tests each `for:` against
+the parts placed on the face, so it can pass only once stage 4 has placed
+them: make it pass there, before Gate 4.
 
 ## Stage 4: the components
 
@@ -1290,6 +1292,80 @@ element's or bay's id. L105 checks both. The worked example in the library is
 the FELT-B, which numbers the ports of its 18 cages 1 to 36: a CSFP takes both
 ports of a cage and an SFP only the odd one, and the module type exports 36.
 
+### A component the library lacks: the side run
+
+The parts check sorts a component the library does not hold into one of two
+groups. A `new-vendor-component` is one only this vendor makes, such as its own
+power supply. A `shared-candidate` stands in for a shared component or a
+standard the library lacks (ADR 0003). Both are drawn in the vendor's namespace, held
+to the vendor component rules, and both are built the same way: in a **side
+run**, a short run of stages inside the components stage.
+
+1. Start the run for the part by the ref the parts check wrote. The components
+   stage waits while the run is open.
+2. Build the part in its own two stages, the body and then the face. Each ends
+   in a stage review, as a stage of the device does.
+3. When the face is approved the work is back in the components stage. Place
+   the part by its ref like any library part. It travels with the proposal as
+   a contract and a skin.
+
+A shared candidate keeps its marks through the run. The person is told once
+that it may be redrawn after the proposal is submitted.
+
+Build one part at a time. A part started by mistake is dropped with its reason,
+and nothing of it stays in the proposal. Only the person reopens an approved
+stage of a part.
+
+#### The part's body
+
+The body is the contract: what the part is, how large its face is, and where
+that size was read. Nothing is drawn yet. The review shows the bare outline at
+its size, so a wrong size is caught before anything is drawn on it.
+
+1. **State the class.** It is one word from the closed list in
+   `spec/schemas/power-roles.yaml`: `port`, `psu`, `fan`, `led`, `blank` and
+   the rest. Do not invent one.
+2. **State the size of the face in millimetres, with its source.** Width and
+   height are the faceplate as it shows in the panel. Depth is how far the part
+   goes into the chassis. Read each from a dimensioned drawing or measure it on
+   the aligned figure. A size nobody states is `estimated` and says so.
+3. **Say whether it is placed or seated.** A part that bolts on or is punched
+   into the panel is a `component`. A part that slides into an opening and can
+   be swapped, a power supply or a fan tray, is a `module`.
+4. **Name each element a device or a person addresses.** An element is a box
+   inside the face with an id: the `opening` of a cage, a lamp, a latch. Every
+   element is drawn in the next stage under the same id.
+   The class `cutout` is for the opening a plug goes into, and an opening is
+   backed by a standard. So it belongs on a shared candidate the parts check
+   marked "new standard needed", where no standard exists yet. A vendor part
+   that carries a standard connector composes the library's part for it
+   (`parts:`), which is written in the contract by hand.
+5. **A receptacle names its `interface`.** Leave it out for a part nothing
+   plugs into. What an occupant `mates`, and the point it aligns on, is written
+   in the contract by hand.
+
+The stage does not pass until the part states its class and size, the contract
+fits the schema, the class is a known one and the size has a source.
+
+#### The part's face
+
+The face is the skin: what the part looks like from the front, drawn in
+millimetres from its own top-left corner.
+
+1. **Draw what the source shows, in order from the back to the front.** The
+   body is already there as a plain plate. Add the recesses, the frames and
+   the lamps as shapes, each with an id.
+2. **Draw every element under its own id.** An element the contract names and
+   the skin does not draw fails the stage.
+3. **Print the words the part prints.** Printed text is kept apart from the
+   shapes, as the panel's silkscreen is. Spell a legend as the part prints it.
+4. **Do not draw a maker's logo.** A product name in plain text is fine.
+5. **Say so when the face is plain.** A blank filler has nothing on it. State
+   that with the reason, so an empty drawing is never taken for a finished one.
+
+Colours are plain fills. A finish a buyer chooses is a field of the contract,
+not a second skin, and it is written by hand after the run.
+
 ### Every port is usable
 
 A connector is a part that presents an interface, and the part that plugs into
@@ -1392,6 +1468,34 @@ after every structural addition, not just at the end: rules see what is
 declared, so a collision is only visible once both sides exist. Adding the rear
 bays to one router immediately surfaced fifteen rivets sitting on the fan
 modules.
+
+## After the front: the rear face
+
+The rear face is built once the front is finished, in the same order and to
+the same gates: its outline, its cutouts, its silkscreen, then its components.
+Nothing of the front is changed while the rear is built.
+
+The rear has no ears step. The ears and the kits belong to the chassis, not to
+a face, and were stated once after the front's panel. The rear's size is the
+chassis's too, so its first step proves the rear's figure and sets no size.
+
+- **The rear has a figure of its own.** Find the face-on rear view, scale it on
+  features of known size and prove it on one more, exactly as the front's was.
+  The front figure's scale proves nothing about a figure on another page.
+- **The rear is drawn as you see it standing behind the unit.** Its width and
+  height are the chassis width and height, measured from the top-left corner of
+  the face as it is seen from behind. The supply on your left is the one the
+  front calls the right-hand one, so number parts as the rear's own legends do.
+- **A slot a supply or a fan tray slides into is a bay, not a placement.** Give
+  the bay the slot's measured place and size, the modules it `accepts`, and a
+  `default:` for the module the unit ships with (rule 9 of the components).
+  A bay is drawn with its module in it, so it needs no cutout under it.
+- **A fixed power inlet, a ground stud and a label are placements**, each in an
+  opening of its own where the metal has one.
+- **A rear no document shows is left out, and the device says so.** Do not
+  copy the front, and do not draw a rear from memory of a similar model. The
+  device is then `draft` and not `modelled`, with a gap that says the rear has
+  no source and what kind of source would close it.
 
 ## Gate 4b: every port is usable
 

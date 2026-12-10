@@ -13077,6 +13077,79 @@ def _id_corpus_facts(section, data, sha):
     return facts
 
 
+# THE SAME MEMO, KEPT ON DISK. The digest cache above answers only for a file
+# set it has seen whole, so one edited file (a proposal linted again after each
+# edit) used to parse the whole library again. This file holds what each file
+# contributes, keyed as the memo is, under a name that carries the code and the
+# parser, so an entry is as pure as the memo's and can no more go stale.
+_ID_CORPUS_FACTS_KEEP = 20000       # entries kept; the file is rewritten whole
+
+
+def _id_corpus_facts_path(cache_dir):
+    code = _ID_CORPUS_CODE
+    if code is None:
+        raise OSError("lint.py's source could not be read at import")
+    parser = f"{yaml.__version__}\0{_manifest._Loader.__name__}"
+    name = hashlib.sha256(
+        f"portrayal-id-facts\0{_ID_CORPUS_CACHE_FORMAT}\0{code}\0{parser}".encode()).hexdigest()
+    return Path(cache_dir) / f"id-facts-{name}.json"
+
+
+def _id_corpus_facts_load(cache_dir):
+    """Fill the memo from disk, never over an entry this process computed.
+    Returns the keys the file held; anything unreadable or misshapen is
+    ignored whole."""
+    try:
+        with open(_id_corpus_facts_path(cache_dir), "rb") as fh:
+            doc = json.loads(fh.read().decode("utf-8"))
+        rows = {}
+        for k, v in doc.items():
+            section, _, sha = k.partition(":")
+            if (section not in ("components", "devices") or len(sha) != 64
+                    or not isinstance(v, list) or not all(type(x) is str for x in v)):
+                return set()
+            rows[(section, sha)] = tuple(v)
+    except Exception:
+        return set()
+    for key, facts in rows.items():
+        _ID_CORPUS_FACTS.setdefault(key, facts)
+    return set(rows)
+
+
+def _id_corpus_facts_store(cache_dir, files, held):
+    """Add what `files` contributed and the disk did not hold. Atomic, as the
+    digest entries are; two writers racing each leave a whole file, and the
+    entry one of them loses is computed again. Every failure is swallowed."""
+    rows = {(s, sha): _ID_CORPUS_FACTS.get((s, sha))
+            for s, _n, _rel, _f, data, sha in files if data is not None}
+    rows = {k: v for k, v in rows.items() if v is not None}
+    if not rows or set(rows) <= held:
+        return
+    tmp = None
+    try:
+        path = _id_corpus_facts_path(cache_dir)
+        # the library's own files first in, so a long run of edits prunes
+        # yesterday's drafts and not the library
+        keep = {k: _ID_CORPUS_FACTS[k] for k in held if k in _ID_CORPUS_FACTS and k not in rows}
+        keep.update(rows)
+        if len(keep) > _ID_CORPUS_FACTS_KEEP:
+            keep = rows
+        payload = json.dumps({f"{s}:{sha}": list(v) for (s, sha), v in keep.items()},
+                             separators=(",", ":"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".id-corpus-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp, path)
+        tmp = None
+    except Exception:
+        return
+    finally:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
 def _id_corpus_prime(lib_roots):
     """Fill the per-file memo for `lib_roots` and nothing else: no answer is
     computed, no in-process or disk entry is written."""
@@ -13237,7 +13310,10 @@ def _id_corpus(lib_roots):
         _ID_VOCAB_CACHE[key] = hit
         _id_corpus_trace("hit", lib_roots, files, parsed0, t0)
         return hit
+    held = _id_corpus_facts_load(cache_dir) if digest is not None else set()
     result = _id_corpus_compute(files)
+    if digest is not None:
+        _id_corpus_facts_store(cache_dir, files, held)
     # a file that vanished mid-walk is a tree being changed under us: answer
     # from what was read, as before, but do not record it for anyone else
     if digest is not None and all(data is not None for *_, data, _sha in files):
