@@ -274,7 +274,7 @@ def test_the_test_extra_covers_what_the_suite_imports_at_collection():
     takes the whole suite down rather than skipping one file, which is how the
     second run of this workflow died on numpy."""
     extra = _pyproject()["project"]["optional-dependencies"]
-    names = {d.split(">")[0].split("=")[0].strip() for d in extra["test"]}
+    names = {re.split(r"[<>=!~ ]", d, maxsplit=1)[0] for d in extra["test"]}
     assert {"pytest", "pytest-xdist", "pillow", "numpy"} <= names, names
     # pyyaml and jsonschema arrive as core dependencies, not as test extras
     core = {d.split(">")[0].split("=")[0].strip()
