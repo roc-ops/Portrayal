@@ -89,3 +89,17 @@ Run them from the checkout you changed. `build.sh` and `publish.sh` make the
 tools import this checkout's `portrayal`. When you call a tool directly, put
 `spec/tools` on `PYTHONPATH` first, or an editable install elsewhere on the
 machine answers instead.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for roc-ops/Portrayal (use the `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels (needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

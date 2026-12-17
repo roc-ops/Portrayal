@@ -26,6 +26,7 @@
 import {faceUrl} from './faces.js';
 import {jdist, readIndex, fetchDist} from '../../dist.js';
 import {seatFace} from '../../swap.js';
+import {scrubSvg} from '../../svg-inert.js';
 import {paintFields} from '../../fields.js';
 import {readSvg, portsOf} from '../../zones.js';
 import {loadSlots} from '../catalog.js';
@@ -212,6 +213,7 @@ async function build({ref, cfg, view, swaps, fields, turned, ends}, domDoc, dist
   if (hasSwaps || hasFields) {
     const win = windowOf(domDoc);
     const root = new win.DOMParser().parseFromString(text, 'image/svg+xml').documentElement;
+    scrubSvg(root);   // a face goes into the page: scrubbed, as every face read is (#1975)
     if (hasSwaps) {
       const idx = await jdist(distAt(`${ref}.configs.json`));
       const list = await components(distAt);
@@ -242,6 +244,7 @@ async function build({ref, cfg, view, swaps, fields, turned, ends}, domDoc, dist
 function withProjectedPaths(text, ports, domDoc) {
   if (!text.includes('data-of=')) return ports;
   const root = new (windowOf(domDoc).DOMParser)().parseFromString(text, 'image/svg+xml').documentElement;
+  scrubSvg(root);   // a face goes into the page: scrubbed, as every face read is (#1975)
   const of = new Map([...root.querySelectorAll('[data-of][id]')].filter(n => !n.hasAttribute('data-path')).map(n => [n.id, n.getAttribute('data-of')]));
   return ports.map(p => (of.has(p.id) && (p.path == null || p.path === p.id) ? {...p, path: of.get(p.id), projected: true} : p));
 }

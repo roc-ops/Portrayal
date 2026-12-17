@@ -36,6 +36,10 @@ export class Node {
     c.parentNode = this;
     return c;
   }
+  replaceChildren(...nodes) {
+    for (const c of [...this.children]) c.remove();
+    for (const n of nodes) this.appendChild(n);
+  }
   remove() {
     const p = this.parentNode;
     if (!p) return;
@@ -80,7 +84,11 @@ function parseSel(s) {
 }
 
 export function build(spec) {
-  return new Node(spec.a || {}, (spec.c || []).map(build), spec.t || 'g');
+  const n = new Node(spec.a || {}, (spec.c || []).map(build), spec.t || 'g');
+  // `ns`: the element's namespaceURI, for code that tells an SVG element from
+  // an XHTML one (svg-inert.js); absent means none was modelled
+  if (spec.ns) n.namespaceURI = spec.ns;
+  return n;
 }
 
 export function toSpec(n) {

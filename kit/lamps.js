@@ -28,6 +28,7 @@
 // A quad is tagged with the lamp's path like every other mesh, so a pulled
 // module takes its lamps with it.
 
+import { setSvg } from './svg-inert.js';
 import * as THREE from 'three';
 import { nodeTools, rasterSource, canvasTex, tiltOf, tiltTools, tiltGroupIn, unproject,
          withoutLampColors } from './relief.js';
@@ -76,7 +77,7 @@ export function phaseSvg(text, t) {
 export function openDoc(text) {
   const div = document.createElement('div');
   div.style.cssText = 'position:absolute;left:-10000px;top:0;width:1000px;visibility:hidden';
-  div.innerHTML = text;
+  setSvg(div, text);                     // parsed inert (svg-inert.js)
   document.body.appendChild(div);
   return {svg: div.querySelector('svg'), div, close: () => div.remove()};
 }

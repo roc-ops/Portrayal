@@ -46,6 +46,14 @@ def test_the_namespaces_ship_too():
     assert load("vendors.json")["namespaces"], "namespaces were dropped"
 
 
+def test_every_standard_in_the_registry_ships():
+    """The kit's parts check (#1951) reads standards.json to tell a known
+    standard from a new one, and for the pitch of a ganged or single form."""
+    src = yaml.safe_load((ROOT / "spec/schemas/standards.yaml").read_text())
+    assert src["standards"], "no standard in the registry; this test proved nothing"
+    assert load("standards.json")["standards"] == src["standards"]
+
+
 def test_every_listing_on_disk_is_published():
     on_disk = {f"{f.parents[1].name}/{f.parent.name}"
                for f in ROOT.glob("library/devices/*/*/listing.yaml")}

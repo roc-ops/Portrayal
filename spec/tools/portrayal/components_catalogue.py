@@ -24,6 +24,7 @@ from portrayal import libwalk
 # pure-Python parser made it the slowest walk in the build's index pass
 # (about 16 s against about 3 s, every contract and manifest read once).
 from portrayal.manifest import load_yaml, mates_of, offers
+from portrayal.proposal_components import SHARED
 
 REF = re.compile(r"\b([a-z0-9-]+)/([a-z0-9-]+)@(\d+)\b")
 
@@ -196,8 +197,7 @@ def build(library):
             "parts": composers.get(ref, 0),
             "what": first_sentence(doc.get("description")),
         })
-    order = ["std", "common", "generic"] + sorted(
-            k for k in groups if k not in ("std", "common", "generic"))
+    order = list(SHARED) + sorted(k for k in groups if k not in SHARED)
     lines = [
         "# Component catalogue",
         "",

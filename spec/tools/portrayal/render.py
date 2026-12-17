@@ -350,6 +350,51 @@ def bay_size(bay):
 MAX_BAY_DEPTH = 3
 
 
+# WHAT A STATE MAY PUT IN A <style>. Its colours and rate are written into the
+# face's CSS as given (`--led-color: {color};`), and a <style> in an inline SVG
+# styles the whole page: `color: '#2c5; } body { display: none } x {'` from a
+# pasted proposal hid the page around it (#1975 review). Render does not wait
+# for lint, so it refuses the characters that end a declaration or a rule.
+_CSS_BREAKS = set(";{}<>\\\n\r@*\"'")   # `*` and quotes: `red/*` comments out the rest of the face
+
+
+def _css_safe(st):
+    beh = st.get("behavior")
+    obj = beh if isinstance(beh, dict) else {}
+    values = [st.get("color"), obj.get("color"), obj.get("rate")]
+    values += [p.get("color") for p in (obj.get("phases") or ()) if isinstance(p, dict)]
+    for v in values:
+        if v is None or isinstance(v, (int, float)) and not isinstance(v, bool):
+            continue
+        # a list or a mapping used to crash further on (unhashable), a 500 on the server
+        if not isinstance(v, str):
+            raise ValueError(f"state colour or rate {v!r:.60} is not a single value")
+        if _CSS_BREAKS & set(v):
+            raise ValueError(f"state colour or rate {v[:60]!r} holds a character that would end the CSS "
+                             f"it is written into")
+
+
+# THE NAMES A STATE RULE IS BUILT FROM. A state's name, a lamp segment, an
+# instance id and a component ref are written into CSS SELECTORS (`#{id}.state-
+# {name}`, `[data-seg='{s}']`, `g[data-ref^='{ns}/{name}@']`), and a selector is
+# where `a,body{display:none}b` turns one rule into a rule for the whole page
+# (#1975 review). The schema's segment pattern already says what each may be;
+# render does not wait for lint, so it holds them to it here.
+_CSS_NAME = {
+    "state": re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z"),
+    "segment": re.compile(r"[a-z0-9]+(-[a-z0-9]+)*\Z"),
+    "id": re.compile(r"[A-Za-z0-9_-]+\Z"),
+    "ref": re.compile(r"[a-z0-9-]+/[a-z0-9-]+\Z"),
+}
+
+
+def _css_name(kind, value):
+    if not isinstance(value, str) or not _CSS_NAME[kind].match(value):
+        raise ValueError(f"a {kind} name {str(value)[:60]!r} goes into the face's CSS and may only be "
+                         f"lower-case letters, digits and hyphens")
+    return value
+
+
 def state_style(st, vocabulary=()):
     """(color, alt, mode, lit, rate, phases) for one state, or None if it needs
     no CSS.
@@ -371,6 +416,7 @@ def state_style(st, vocabulary=()):
     """
     if not isinstance(st, dict):
         return None
+    _css_safe(st)
     beh = st.get("behavior")
     obj = {} if isinstance(beh, str) else (beh or {})
     mode = beh if isinstance(beh, str) else obj.get("mode", "solid")
@@ -469,8 +515,8 @@ def state_rule(sel_color, sel_anim, color, alt, mode, segments=None,
                 f"{period:g}s linear infinite; }}")
     if segments:
         lit, vocabulary = segments
-        on = " ,".join(f"{sel_color} [data-seg='{s}']" for s in lit)
-        off = " ,".join(f"{sel_color} [data-seg='{s}']"
+        on = " ,".join(f"{sel_color} [data-seg='{_css_name('segment', s)}']" for s in lit)
+        off = " ,".join(f"{sel_color} [data-seg='{_css_name('segment', s)}']"
                         for s in vocabulary if s not in lit)
         if on:
             out += f"\n    {on} {{ opacity: 1; }}"
@@ -1913,6 +1959,11 @@ def instance_group(lib, ref, inst_id, at, label, attrs, group, rel_pos, skin_nam
     comp_name = ref.split("/")[-1].split("@")[0]
     if skin_overrides and comp_name in skin_overrides:
         skin_name = skin_overrides[comp_name]
+    # the name becomes a file name under the part's skins folder, so it is a plain
+    # segment: `../../elsewhere/x` would read any .svg on the machine into the face
+    if not isinstance(skin_name, str) or not _CSS_NAME["segment"].match(skin_name):
+        raise ValueError(f"{ref}: a skin name {str(skin_name)[:60]!r} names a file and may only be "
+                         f"lower-case letters, digits and hyphens")
     # BY COMPONENT NAME, AND THEN BY THIS INSTANCE. `component-attrs` was keyed by
     # the component alone, which says a true thing about every copy of a part and
     # cannot say anything about one of them. The ASR 9001-S is the same metal as
@@ -1965,7 +2016,7 @@ def instance_group(lib, ref, inst_id, at, label, attrs, group, rel_pos, skin_nam
         # One skin means no choice to make, so make it. More than one is a real
         # question and the error now asks it by name.
         declared = [n for n in (contract.get("skins") or [])
-                    if (skins / f"{n}.svg").exists()]
+                    if isinstance(n, str) and _CSS_NAME["segment"].match(n) and (skins / f"{n}.svg").exists()]
         if len(declared) == 1 and skin_name == "default":
             skin_file = skins / f"{declared[0]}.svg"
         else:
@@ -4997,7 +5048,7 @@ def render_view(device, view_name, view, lib, include=(), config_name="default",
     if palette or inst_palette:
         kf_name = seq_css_name
         extra = "".join(
-            state_rule(f"g[data-ref^='{comp}@'] .state-{name}",
+            state_rule(f"g[data-ref^='{_css_name('ref', comp)}@'] .state-{_css_name('state', name)}",
                        f"g[data-ref^='{comp}@'] .state-{name}", *style,
                        seq_name=kf_name(comp, name))
             for (comp, name), style in sorted(palette.items()))
@@ -5010,7 +5061,9 @@ def render_view(device, view_name, view, lib, include=(), config_name="default",
         # would blink the bezel along with the lamp, so it is aimed at the lamps.
         def sels(ids, name):
             color, anim = [], []
+            _css_name("state", name)
             for i, is_lamp in ids:
+                _css_name("id", i)
                 color.append(f"#{i}.state-{name}" if is_lamp
                              else f"#{i}.state-{name}, #{i} .state-{name}")
                 anim.append(f"#{i}.state-{name}" if is_lamp

@@ -59,15 +59,23 @@ def load_standards(schemas: pathlib.Path):
     return yaml.safe_load((schemas / "standards.yaml").read_text())["standards"]
 
 
-def contract_for(library: pathlib.Path, ref: str):
-    """`std/qsfp-dd@1` -> its contract, or None."""
+def contract_for(library, ref: str):
+    """`std/qsfp-dd@1` -> its contract, or None.
+
+    `library` is one root, or a list of them read in order: a proposal on the
+    Add a device page (#1950) expands against the library and then its own new
+    vendor components, and the first root that holds the ref answers, so the
+    library wins (ADR 0002)."""
     try:
         ns, rest = ref.split("/", 1)
         name, major = rest.split("@")
     except ValueError:
         return None
-    hits = sorted((library / "components" / ns / name).glob(f"v{major}/contract.yaml"))
-    return yaml.safe_load(hits[-1].read_text()) if hits else None
+    for root in (library if isinstance(library, (list, tuple)) else [library]):
+        hits = sorted((pathlib.Path(root) / "components" / ns / name).glob(f"v{major}/contract.yaml"))
+        if hits:
+            return yaml.safe_load(hits[-1].read_text())
+    return None
 
 
 def aperture_of(library, standards, ref, depth=0):

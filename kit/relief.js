@@ -10,6 +10,7 @@
 // rather than threaded through every signature, so the function bodies are the
 // same code that has been running in the device viewer.
 
+import { setSvg } from './svg-inert.js';
 import { paintFields, unpaintFields, paintAdjustments } from './fields.js';
 import { paintDisplays } from './displays.js';
 import { boundLamps, expandStates } from './states.js';
@@ -2046,7 +2047,7 @@ export function applyNodeStates(root, scope) {
 export function restyleText(text, scope, view) {
   if (!text) return text;
   const div = document.createElement('div');
-  div.innerHTML = text;
+  setSvg(div, text);                     // parsed inert (svg-inert.js)
   applyNodeStates(div, scope);
   applyNodeFields(div, scope);
   // what a display shows goes in after the states, whose glyph classes it sets
@@ -2740,7 +2741,7 @@ export function markPositionFields(root) {
 export async function extractRelief(url, scope, {back = false, view = null} = {}) {
   const div = document.createElement('div');
   div.style.cssText = 'position:absolute;left:-10000px;top:0;width:1000px;visibility:hidden';
-  div.innerHTML = await svgSource(url, scope);
+  setSvg(div, await svgSource(url, scope));   // parsed inert (svg-inert.js)
   document.body.appendChild(div);
   const svg = div.querySelector('svg');
   // A PROJECTION IS FLAT. A part seated on one face may be drawn again on

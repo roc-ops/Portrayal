@@ -30,6 +30,12 @@
 // bare option above the groups. Most of the library is in that state and will
 // be for a while; the taxonomy is harvested as devices are touched, not
 // backfilled as a migration.
+// EVERY STRING HERE COMES FROM devices.json, and a proposal's build merges its
+// own entries into it (dist.js): a pasted `manufacturer: '<img onerror=...>'`
+// ran on load (#1975 review). Not shell.js's esc, which imports this module.
+const escHtml = s => String(s ?? '').replace(/[&<>"']/g,
+  c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+
 const groupLabel = p => [p?.line, p?.family].filter(Boolean).join(' · ');
 export const deviceLabel = d =>
   d._label ? d._label
@@ -167,8 +173,7 @@ export function createDevicePicker({mount, devices, value, onchange, listings, l
       vendor = live.has(cur?.manufacturer) ? cur.manufacturer
              : [...live].sort(cmp)[0] || cur?.manufacturer || vendors[0] || '';
 
-    ven.innerHTML = vendors.map(v =>
-      `<option value="${v.replace(/"/g, '&quot;')}">${v}</option>`).join('');
+    ven.innerHTML = vendors.map(v => `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join('');
     ven.value = vendor;
 
     const list = all.filter(d => d.manufacturer === vendor && hit.has(d));
@@ -179,12 +184,12 @@ export function createDevicePicker({mount, devices, value, onchange, listings, l
       groups.get(g).push(d);
     }
     const opt = d =>
-      `<option value="${d._key}">${deviceLabel(d).replace(/</g, '&lt;')}</option>`;
+      `<option value="${escHtml(d._key)}">${escHtml(deviceLabel(d))}</option>`;
     // ungrouped first, so the groups read as a block rather than being split by
     // whichever devices happen to have no portfolio words yet
     let html = (groups.get('') || []).map(opt).join('');
     for (const g of [...groups.keys()].filter(Boolean).sort(cmp))
-      html += `<optgroup label="${g.replace(/"/g, '&quot;')}">`
+      html += `<optgroup label="${escHtml(g)}">`
             + groups.get(g).map(opt).join('') + `</optgroup>`;
     if (kept && cur.manufacturer === vendor)
       html = `<optgroup label="current selection">${opt(cur)}</optgroup>` + html;
@@ -202,7 +207,7 @@ export function createDevicePicker({mount, devices, value, onchange, listings, l
 
     root.querySelector('.none')?.remove();
     if (!hits.length) root.insertAdjacentHTML('beforeend',
-      `<span class="none">no device matches \u201c${q.value.replace(/</g, '&lt;')}\u201d</span>`);
+      `<span class="none">no device matches \u201c${escHtml(q.value)}\u201d</span>`);
   }
 
   const pick = key => {

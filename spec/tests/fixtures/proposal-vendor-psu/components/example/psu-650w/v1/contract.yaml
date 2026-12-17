@@ -1,0 +1,30 @@
+# A TEST FIXTURE, not a product: a made-up vendor PSU that a proposal brings
+# with it (#1953). spec/tests/test_proposal_components_js.py lints and draws
+# it with its skin and without one.
+format: 1
+kind: module
+name: psu-650w
+version: 1.0.0
+class: psu
+behaviour: fills
+profile: networking
+description: >-
+  Example 650 W hot-swap supply, made up for the proposal tests: a dark face
+  with a pull handle, a latch, a status lamp and a C14 inlet.
+size: {w: 73.5, h: 40.0}
+size-confidence: {w: estimated, h: estimated}
+attrs: {power-output-w: 650, input: ac}
+provenance:
+  size: estimated - test fixture, the CRPS 1U face; no document states it
+  power: estimated - test fixture, invented; no datasheet states it
+elements:
+  latch: {at: [65.0, 1.5], size: [7.0, 6.0], class: latch}
+  handle: {at: [1.0, 17.5], size: [40.0, 5.0], class: handle}
+  status-led:
+    at: [66.5, 30.0]
+    size: [3.0, 3.0]
+    class: led
+    states: ['off', {name: ok, color: '#22c55e'}, {name: fault, color: '#eab308'}]
+parts:
+  - {ref: std/c14-inlet@1, id: inlet, at: [42.0, 10.0], rotate: 90}
+skins: [default]

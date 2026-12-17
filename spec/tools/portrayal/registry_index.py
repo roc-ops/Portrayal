@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Publish the two source-tree files a consumer needs to export DCIM YAML.
+"""Publish the source-tree registries a consumer needs without a checkout:
+the two the DCIM YAML export reads, and the standards registry the kit's parts
+check reads (#1951).
 
 Everything else the exporter reads already ships: <device>.source.json is the
 whole device manifest, and components.json carries the five
@@ -66,6 +68,16 @@ def main() -> int:
     (out / "listings.json").write_text(json.dumps({
         "format": 1, "listings": listings}, indent=1, sort_keys=True))
 
+    # THE STANDARDS REGISTRY (#1951) ships whole as well. The parts check in
+    # the kit (`partsCheck`, @portrayal/kit/proposal) sorts a parts list with no
+    # checkout: it needs every standard key, to tell a known standard from a new
+    # one (which blocks), and the `pitch` / `row-pitch` a port line's ganged or
+    # single form is drawn at.
+    std = yaml.safe_load((Path(args.schemas) / "standards.yaml").read_text()) or {}
+    (out / "standards.json").write_text(json.dumps({
+        "format": 1, "standards": std.get("standards") or {}},
+        indent=1, sort_keys=True))
+
     # THE RACK PRODUCTS (#935) ship whole too, and for the same reason: they are
     # source-tree files, read by a consumer that has no checkout. racks_index.py
     # writes them; this is where the build already walks the library for such
@@ -73,6 +85,7 @@ def main() -> int:
     racks = racks_index.build([Path(r) for r in args.library], out, args.schemas)
 
     print(f"compiled {len(vendors)} vendor(s) -> {out}/vendors.json"
+          f", {len(std.get('standards') or {})} standard(s) -> {out}/standards.json"
           f", {len(listings)} listing(s) -> {out}/listings.json"
           f" and {len(racks)} rack product(s) -> {out}/rack-products.json")
     return 0

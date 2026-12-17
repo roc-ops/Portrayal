@@ -25,6 +25,7 @@ import { nestedBays, applyOverrides, applyOccupantOverrides, applyRearOverrides,
          builtTurns, turnOverrides, acceptTurns, decodeTurns, seatTurn, turnable,
          slotOptions, slotResolver, spanWhy, coveredBy, slotWidth } from './swap.js';
 import { jdist, faceFile, distResolver, readIndex, fetchDist } from './dist.js';
+import { inertSvg } from './svg-inert.js';
 import { paintFields, unpaintFields, fieldRows, fieldAccepts, decodeFields, drawnField,
          adjustmentsOf, adjustmentAccepts, paintAdjustments } from './fields.js';
 import { paintDisplays } from './displays.js';
@@ -622,7 +623,7 @@ export function createShell(opts = {}) {
     if (heading) {
       const row = document.createElement('div');
       row.className = 'node grp face';
-      row.innerHTML = `<span class="tw">▾</span><span class="nm">${heading}</span>`
+      row.innerHTML = `<span class="tw">▾</span><span class="nm">${esc(heading)}</span>`
         + `<span class="cls">${roots.length}</span>`;
       box.appendChild(row);
     }
@@ -637,7 +638,7 @@ export function createShell(opts = {}) {
         if (!n.el) {
           row.classList.add('grp');
           row.innerHTML = `<span class="tw">▾</span>`
-            + `<span class="nm">${n.group}</span>`
+            + `<span class="nm">${esc(n.group)}</span>`
             + `<span class="cls">${n.kids.length}</span>`;
           into.appendChild(row);
           const kids = document.createElement('div');
@@ -665,10 +666,10 @@ export function createShell(opts = {}) {
         if (isBay && !occupied) row.classList.add('empty');
         const xref = xrefOf(n.el);
         row.innerHTML = `<span class="tw">${n.kids.length ? '▸' : ''}</span>`
-          + `<span class="nm">${labelFor(n)}${isBay && !occupied ? ' — open' : ''}</span>`
+          + `<span class="nm">${esc(labelFor(n))}${isBay && !occupied ? ' — open' : ''}</span>`
           + (xref.length ? `<span class="xref" title="in another view of this device">`
-                           + `→ ${xref.join(', ')}</span>` : '')
-          + `<span class="cls">${cls}</span>`;
+                           + `→ ${esc(xref.join(', '))}</span>` : '')
+          + `<span class="cls">${esc(cls)}</span>`;
         // `behaviour` already says whether this part comes out and how - `mounts`
         // for a bolted cover, `fills` for a module, `occupies` for an optic. A part
         // that says nothing does not come out, so it gets no control.
@@ -1157,7 +1158,7 @@ export function createShell(opts = {}) {
     const ref = e.dataset.ref || e.querySelector('[data-ref]')?.dataset.ref;
     const bay = bayFor(path);
 
-    let html = `<h2>${cls || 'node'}</h2><div class="row"><span>path</span><code>${path}</code></div>`;
+    let html = `<h2>${esc(cls || 'node')}</h2><div class="row"><span>path</span><code>${esc(path)}</code></div>`;
     // WHAT THE CHOSEN NOS CALLS IT (#712). A listing names the device's own
     // ports, so only a port at the top of the drawing is looked up - a port on
     // a seated module has a path of its own and no listing rule reaches it.
@@ -1173,7 +1174,7 @@ export function createShell(opts = {}) {
     }
     for (const to of state.far || [])
       html += `<div class="row"><span>fibre to</span><a href="#" data-go="${esc(to)}"><code>${esc(to)}</code></a></div>`;
-    if (ref) html += `<div class="row"><span>component</span><code>${ref.split(':')[0]}</code></div>`;
+    if (ref) html += `<div class="row"><span>component</span><code>${esc(ref.split(':')[0])}</code></div>`;
 
     // Why nothing lit up. A region is allowed to name a part of the device that
     // the manifest has no box for - "front air intake" is a real thing to say
@@ -1187,7 +1188,7 @@ export function createShell(opts = {}) {
     else if (e.dataset.extent === 'derived')
       html += `<div class="row"><span>extent</span>derived from members</div>`;
     if (e.dataset.members)
-      html += `<div class="row"><span>members</span><code>${e.dataset.members}</code></div>`;
+      html += `<div class="row"><span>members</span><code>${esc(e.dataset.members)}</code></div>`;
 
     const cage = cageFor(path);
     if (bay) {
@@ -1199,7 +1200,7 @@ export function createShell(opts = {}) {
       const opts = ['<option value="">— open —</option>']
         .concat(bay.accepts.map(a => {
           const why = a === cur ? null : spanWhy(bay.id, a, spanCtx);
-          return `<option value="${a}"${a === cur ? ' selected' : ''}${why ? ` disabled title="${esc(why)}"` : ''}>${a}</option>`;
+          return `<option value="${esc(a)}"${a === cur ? ' selected' : ''}${why ? ` disabled title="${esc(why)}"` : ''}>${esc(a)}</option>`;
         }));
       if (by) {
         const card = spanCtx.holds(by);
@@ -1801,8 +1802,8 @@ export function createShell(opts = {}) {
       fetch: async view => {
         const r = await fetchDist(distAt(faceFile(state.meta, state.cfg, view)));
         if (!r.ok) return null;
-        const doc = new DOMParser().parseFromString(await r.text(), 'image/svg+xml');
-        return document.importNode(doc.documentElement, true);
+        // through svg-inert: importNode alone fires an <image onerror> (#1975 review)
+        return inertSvg(await r.text());
       },
       delta: swapDelta,
       // the mounted face may have arrived for this view while it loaded
@@ -1921,8 +1922,11 @@ export function createShell(opts = {}) {
     stillNewest(gen);
     const txt = await res.text();
     stillNewest(gen);
-    const doc = new DOMParser().parseFromString(txt, 'image/svg+xml');
-    const svg = document.importNode(doc.documentElement, true);
+    // THROUGH svg-inert, NOT A BARE PARSE: a proposal's build comes here too
+    // (proposalDist), and an imported <image onerror> or <script> runs in the
+    // page (#1975 review). A library face loses nothing to the scrub.
+    const svg = inertSvg(txt);
+    if (!svg) throw new Error(`${file}: not an SVG drawing`);
     // EXACTLY ONE DRAWING: the host was emptied when this load started, and
     // anything a load since then mounted is not this one's to keep
     el.svgHost.replaceChildren(svg);
@@ -1978,7 +1982,7 @@ export function createShell(opts = {}) {
   function crumbs() {
     const c = el.crumb;
     if (state.module) {
-      c.innerHTML = `<button id="back">← chassis</button> <b>${state.module}</b>`;
+      c.innerHTML = `<button id="back">← chassis</button> <b>${esc(state.module)}</b>`;
       c.querySelector('#back').onclick = () => { state.module = null; quiet(loadStage()); };
     } else {
       c.innerHTML = `<b>${esc(state.meta.model)}</b> · ${esc(state.cfg)} · ${esc(state.view)}`;
@@ -2013,9 +2017,9 @@ export function createShell(opts = {}) {
     el.cfg.innerHTML = state.meta.configs
       // the kind beside the name, so a reader can tell the bare chassis from a
       // SKU from an illustration without opening device.yaml (#66)
-      .map(c => `<option value="${c.name}"${c.name === state.cfg ? ' selected' : ''}>${c.name}${c.kind ? ` · ${c.kind}` : ''}</option>`).join('');
+      .map(c => `<option value="${esc(c.name)}"${c.name === state.cfg ? ' selected' : ''}>${esc(c.name)}${c.kind ? ` · ${esc(c.kind)}` : ''}</option>`).join('');
     el.view.innerHTML = state.meta.views
-      .map(v => `<option value="${v}"${v === state.view ? ' selected' : ''}>${v}</option>`).join('');
+      .map(v => `<option value="${esc(v)}"${v === state.view ? ' selected' : ''}>${esc(v)}</option>`).join('');
     if (picker && picker.value !== name) picker.value = name;
     syncCfgBays();
     emit('device', name, state.meta);

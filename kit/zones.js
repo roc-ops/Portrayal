@@ -6,6 +6,7 @@
 // anything else that has to put a connectable shape over a picture of a face.
 // It reads the compiled SVG and nothing else.
 
+import { setSvg } from './svg-inert.js';
 import { toSvg } from './marks.js';
 import { fetchDist } from './dist.js';
 
@@ -71,7 +72,7 @@ function layoutZones(text, zones) {
   if (typeof document === 'undefined' || !zones.length) return;
   const div = document.createElement('div');
   div.style.cssText = 'position:absolute;left:-10000px;top:0;width:1000px;visibility:hidden';
-  div.innerHTML = text;
+  setSvg(div, text);                     // parsed inert (svg-inert.js)
   document.body.append(div);
   try {
     const svg = div.querySelector('svg');
