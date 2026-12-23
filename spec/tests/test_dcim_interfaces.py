@@ -300,6 +300,25 @@ def test_a_bare_rj45_the_device_gives_a_speed_is_an_ethernet_port():
     assert dx.iface_type(_pl("std/rj45@2"), {}, "management") is None
 
 
+# --- 5GBASE-T ----------------------------------------------------------------
+
+def test_a_5g_copper_port_on_a_device_exports_as_5gbase_t():
+    """`5g` is in the closed set, and `5gbase-t` is TYPE_5GE_FIXED in both targets
+    (netbox-community/netbox netbox/dcim/choices.py at a6106e35, nautobot/nautobot
+    nautobot/dcim/choices.py at 400a01e0). With no row the port typed as nothing
+    and fell out of both exports."""
+    assert dx.iface_type(_pl("common/rj45-eth@1"), {"speed": "5g"},
+                         "traffic") == "5gbase-t"
+
+
+def test_a_card_rj45_stating_5g_is_not_gigabit():
+    """A card types from PART_MEDIA, a second table. With no row there the jack
+    fell to FAMILY_PART's answer for Ethernet, 1000base-t."""
+    part = {"ref": "common/rj45-eth@1", "id": "x",
+            "attrs": {"media": "rj45", "speed": "5g"}}
+    assert dx.route_part(part, {}) == ("network", {"name": "x", "type": "5gbase-t"})
+
+
 # --- one spelling per rate (#512) --------------------------------------------
 
 def test_the_rj45_table_has_one_row_per_rate():

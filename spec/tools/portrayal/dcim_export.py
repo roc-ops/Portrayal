@@ -140,6 +140,10 @@ IFACE_TYPE = {
     # a rate the cage makers' documents do not state (standards.yaml `sfp-dd`).
     ("sfp-dd", "100g"): "100gbase-x-sfpdd",
     ("rj45", "10g"): "10gbase-t",
+    # 5GBASE-T is TYPE_5GE_FIXED in both targets (netbox-community/netbox netbox/
+    # dcim/choices.py at a6106e35, nautobot/nautobot nautobot/dcim/choices.py at
+    # 400a01e0).
+    ("rj45", "5g"): "5gbase-t",
     ("rj45", "2.5g"): "2.5gbase-t",
     ("rj45", "1g"): "1000base-t",           # a 10/100/1000 port is `1g`, so 1000base-t
     # A 10/100 JACK IS FAST ETHERNET, and upstream names it. The ASR 9001's and
@@ -972,6 +976,9 @@ PART_MEDIA = {
     # dell/rj45-port-14g of which two are 10GBASE-T, and no housing, ref or
     # family fallback can tell them apart. #287.
     ("rj45", "10g"): "10gbase-t",
+    # WITHOUT IT A CARD'S 5G JACK IS WRONG, NOT MISSING: it falls to FAMILY_PART's
+    # 1000base-t. See IFACE_TYPE for the slug.
+    ("rj45", "5g"): "5gbase-t",
     ("rj45", "1g"): "1000base-t",
     # AN MRJ21 IS SIX COPPER GIGABIT PORTS BEHIND ONE CONNECTOR. Neither library has
     # an MRJ21 type, and needs none: an interface type names the signal, and each
