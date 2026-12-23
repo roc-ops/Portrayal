@@ -1,0 +1,750 @@
+format: 1
+kind: device
+name: fortigate-701g
+version: 0.1.0
+maturity: modelled
+manufacturer: Fortinet
+model: FortiGate 701G
+portfolio: {line: FortiGate, family: FortiGate 700G Series}
+description: >-
+  Fortinet FortiGate 701G is a fixed 1RU next-generation firewall with onboard storage. The front carries
+  eight 5G RJ45 ports, WAN1, WAN2 and LAN1 to LAN6. It also carries 16 Gigabit SFP slots, LAN7 to LAN22.
+  X1 to X4 are 10G SFP+ slots and X5 to X8 are 25G SFP28 slots. A 2.5G HA port, a Gigabit management port,
+  an RJ45 console and two USB ports are at the left. A hardware switch at the right decides whether
+  unsigned firmware can load. The rear carries two AC inlets, two earth studs and the exhaust of five fans.
+  The supplies and the fans are built in, so there are no bays.
+profile: networking
+provenance:
+  sources:
+    confidence: datasheet
+    note: >-
+      FortiGate 700G Series Data Sheet, FG-700G-DAT-R15-20260929 (September 29, 2026), page 7 (vector
+      drawings of the front and the rear, interface list) and page 8 (specification table); the R10 issue
+      of February 3, 2026 carries the same drawings and is the copy the positions were measured in.
+      FortiGate 700G Series QuickStart Guide, FG-700G-Series-QSG-20260928, for the box contents, the
+      callouts, the rack brackets and the LED table. FCC filing TVE-111T17B, External Photos
+      (C251268), EUT photos 1 to 10, which are of an FG-701G. FortiOS Hardware Acceleration guide,
+      "FortiGate 700G and 701G fast path architecture", for the port speeds and the interface names.
+  gate-1:
+    confidence: drawing
+    note: >-
+      The datasheet's front and rear elevations are vector art. Front: 0.9235 pt per mm across the 432 mm
+      body and 0.9136 down its 44.45, 1.1 percent apart; rear the same. The SFP cage pitch then reads
+      14.285 mm against the registry's 14.25, so the drawing is orthographic and was measured. Positions
+      are good to about 0.5 mm. The X5 to X8 block is drawn about 4.5 percent larger than the others
+      (pitch 14.99); it is placed at the registry pitch from its own left edge.
+  chassis:
+    confidence: datasheet
+    note: >-
+      R15 page 8: "Height x Width x Length (mm) 44.45 x 432 x 342", 7.72 lbs (3.5 kg), "Rack Mount, 1RU".
+      The FCC photographs of the lid and the underside, taken beside a steel rule, agree with 432 x 342 in
+      proportion within 1 percent.
+  front-layout:
+    confidence: drawing
+    note: >-
+      Read off the datasheet's front elevation at the scale in gate-1, and checked by count and order against
+      FCC photos 7 and 8. The rows of the SFP blocks are drawn 15.73 mm apart, kept as drawn. The RJ45
+      columns are 14.95 mm apart. Odd numbers are on the upper row. The cages above and below share one lamp
+      strip with two triangles in each column: the left points down to the lower port, the right up to
+      the upper.
+  status-lamps:
+    confidence: borrowed
+    note: >-
+      The four lamps are drawn 2.0 mm square. The library's square lamp, common/led-sq@1, is 3.0, so each is
+      centred on the drawn lamp and stands 0.5 mm proud of it on every side.
+  led-states:
+    confidence: datasheet
+    note: >-
+      QuickStart Guide, LED table (pages 8 and 9). LINK/ACT is the left lamp of a jack and SPEED the right.
+      The upper row is turned 180 degrees, so there the left lamp is the component's led-b. WAN and LAN1 to
+      LAN6: green 5G, amber 2.5G, 1G and 100M. HA: green 2.5G, amber 1G and 100M. MGMT: green 1G, amber 100M.
+      SFP, SFP+ and SFP28: one lamp, green for link, flashing for activity.
+  usb:
+    confidence: photo-measured
+    note: >-
+      R15 page 7: "2x USB-A 3.0 Port". The connectors stand on end. The datasheet draws the blue tongue at the
+      left and FCC photo 7 shows it at the right; the photograph of the hardware is followed. A dark slot
+      under each connector is in both; no document names it.
+  signed-firmware:
+    confidence: datasheet
+    note: >-
+      QuickStart Guide: H blocks unsigned firmware and is the default; L allows it with a warning. Drawn as
+      fortinet/signed-firmware-switch@1, a part of its own, off the same elevation.
+  bluetooth:
+    confidence: photo-measured
+    note: >-
+      The unit in the FCC photographs carries a white antenna above SIGNED FIRMWARE, and a button and a lamp
+      boxed BLE beside the USB ports. The datasheet drawing has none of the three, and both issues of the
+      specification table print a dash for Bluetooth Low Energy. The product is drawn as the datasheet
+      has it, without them.
+  rear-layout:
+    confidence: drawing
+    note: >-
+      Read off the datasheet's rear elevation. The vent is a lattice of 5.8 x 5.7 mm openings, 7.02 by
+      7.08 mm apart, 30 columns by five rows, broken by the notch of the lid screw and by the five fan legends.
+      The drawing prints placeholders on the rating label ("XXX-XXX VAC"); the words are read from
+      FCC photo 9: "100-240 VAC", "6A 50/60Hz EACH". Of the caution label only its English lines are drawn.
+      The seal over the right case screw in FCC photo 10 is not drawn, because it carries the brand mark.
+  earth:
+    confidence: photo-measured
+    note: >-
+      FCC photos 9 and 10 show a threaded stud with a serrated nut on a bare plate beside each inlet. No
+      document gives a thread, so the nominal common/ground-screw@1 stands on each axis and claims no size.
+  built-in-power-and-fans:
+    confidence: datasheet
+    note: >-
+      R15 page 8: "Default dual non-swappable AC PSU for 1+1 Redundancy". The rear panel prints FAN1 to FAN5
+      and no fan module or handle is shown, so the supplies and the fans are part of the chassis, not bays.
+  power:
+    confidence: datasheet
+    note: >-
+      R15 page 8, FG-701G column: 240 W average, 295 W maximum, 1006 BTU/h, 100-240 VAC, 50/60 Hz,
+      6A at 100 VAC. The rating label in FCC photo 9 also prints 6A.
+  airflow:
+    confidence: datasheet
+    note: >-
+      R15 page 8: "Forced Airflow Side and Front to Back". The air enters at the front and at both sides and
+      leaves at the rear, so front-to-back is stated and the side intake is drawn on the left and right faces.
+  lid:
+    confidence: photo-measured
+    note: >-
+      FCC photo 1, a straight view beside a steel rule, 1.405 px per mm across and 1.40 down. The lid
+      carries the brand mark, reserved as logo-zone, and the seam of the front bezel. The paper
+      "Connect to Configure" sticker is meant to be removed and is not drawn.
+  underside:
+    confidence: photo-measured
+    note: >-
+      FCC photo 2, at 1.382 px per mm across and 1.357 down: eight larger screws, 20 small fixings and
+      one label, which the filing has blanked. Good to about 2 mm. The rubber feet come loose in the box and are
+      not drawn.
+  sides:
+    confidence: photo-measured
+    note: >-
+      The left side is read off FCC photo 6, at 2.006 px per mm along the 342 mm and 2.002 down the 44.45,
+      which agree, so it is close to orthographic. It has two fields of round holes, 4.2 mm across on
+      a staggered lattice, four bracket holes and one screw. The label near the rear is drawn blank because
+      it holds one unit's serial number. The right side is the mirror of the left without the label: FCC
+      photo 4 shows the same counts at the same places, within 3 mm in an oblique view.
+  ears:
+    confidence: datasheet
+    note: >-
+      QuickStart Guide: two mounting brackets and eight screws in the box, and a figure that fixes them to the
+      front end of the sides. No setback is dimensioned, so the position is named flush and carries no figure.
+      The brackets are not drawn.
+  interfaces:
+    confidence: datasheet
+    note: >-
+      The FortiOS Hardware Acceleration guide's NP7 port list for the 700G and 701G prints wan1, wan2, lan1 to
+      lan22 and x1 to x8. HA and MGMT are not in that list, because they do not reach the NP7; their names are
+      taken in the same lower case.
+  platform:
+    confidence: borrowed
+    note: >-
+      Fortinet publishes neither the CPU nor the memory. Both come from one FG-701G's own output of the FortiOS
+      command `get hardware status`, as published by yurisk.info and by forti.blog. A later hardware revision may
+      differ.
+  colour:
+    confidence: drawing
+    note: >-
+      The fills of the datasheet's vector art: #f1f2f2 for the body and #f9f9fa for the front plate. The FCC
+      photographs show the same off-white.
+attrs:
+  physical:
+    weight-note: 3.5 kg (7.72 lb), datasheet
+    mounting-hardware: two rack brackets with eight screws, four rubber feet (QuickStart Guide)
+  power:
+    power-max-w: 295
+    power-typical-w: 240
+    power-input-ac: 100-240 VAC, 50/60 Hz
+    power-current-max: 6 A at 100 VAC
+    psu-redundancy: 1+1, two built-in supplies
+    heat-dissipation-btu-hr: 1006
+  thermal:
+    airflow: side and front to back
+    fans: five, built in
+  environmental:
+    storage-temp-c: -35 to 70
+    humidity: 10 to 90 percent non-condensing
+    altitude: up to 3048 m (10 000 ft)
+    acoustic-noise: 59 dBA
+  platform:
+    cpu: AMD Ryzen Embedded 5900E, 12 cores
+    memory: 64 GB
+    storage: two 480 GB SSD
+    asic: one NP7 network processor and one CP10 content processor
+    tpm: built in
+    software: FortiOS
+  performance:
+    firewall-throughput: 164 / 163 / 145 Gbps (1518 / 512 / 64 byte UDP)
+    ips-throughput: 38 Gbps
+    ngfw-throughput: 29 Gbps
+    threat-protection-throughput: 26 Gbps
+    ipsec-vpn-throughput: 55 Gbps
+    packets-per-second: 217.5 Mpps
+    concurrent-sessions: 28 million (TCP)
+    new-sessions-per-second: 700 000 (TCP)
+  features:
+    optics-sfp: 1G SX, LX, RJ45, and 10 km and 40 km BiDi (datasheet ordering table)
+    optics-sfp-plus: 10G SR, LR, ER, ZR, RJ45, 30 km BiDi and active DAC; 1G SX, LX and RJ45
+    optics-sfp28: 25G SR, LR and passive DAC of 1, 3 and 5 m; the slots also run at 10G
+  management:
+    console: RJ45 serial
+    oob: one 10/100/1000 RJ45 (MGMT)
+    usb: two USB-A 3.0
+  compliance:
+    product-compliance: FCC Part 15 Class A, RCM, VCCI, CE, UL/cUL, CB
+    certification: USGv6/IPv6
+  lifecycle:
+    eol: none-announced
+chassis:
+  width: 432.0
+  height: 44.45
+  depth: 342.0
+  ru: 1
+  weight-kg: 3.5
+  color: '#f1f2f2'
+  airflow: front-to-back
+  power: ac
+  ears:
+    positions:
+    - {name: flush, default: true}
+gaps:
+- what: operating-temperature
+  scope: [front]
+  reason: sources-disagree
+  note: >-
+    The datasheet of September 29, 2026 prints 0 to 45 C and the QuickStart Guide of September 28, 2026 prints
+    0 to 40 C. Neither is filed as an attribute.
+  wanted: A statement from Fortinet of which limit applies to the FG-701G.
+- what: front-hole
+  scope: [front]
+  reason: vendor-silent
+  note: >-
+    A 1.8 mm hole left of the USB ports has no legend. The datasheet and the QuickStart Guide draw it and
+    neither numbers it. It is drawn as a hole and no function is claimed.
+  wanted: The document that names the hole, or a photograph of what is behind it.
+- what: usb-slots
+  scope: [front]
+  reason: vendor-silent
+  note: >-
+    A dark slot stands under each USB port in the drawing and in the photograph. No document read says what
+    it is for.
+  wanted: The document that names the slots.
+- what: earth-thread
+  scope: [rear]
+  reason: vendor-silent
+  note: >-
+    The QuickStart Guide asks for an earth connection and gives no thread or lug size. The studs are drawn at the
+    nominal size of common/ground-screw@1.
+  wanted: The thread of the two earth studs.
+- what: bracket-setback
+  scope: [front]
+  reason: needs-drawing
+  note: >-
+    The QuickStart Guide shows the brackets at the front end of the sides and gives no dimension.
+  wanted: A dimensioned drawing of the brackets on the chassis.
+- what: dc-model
+  scope: [base]
+  reason: needs-drawing
+  note: >-
+    The FCC filing also names an FG-701G-DC. The datasheet does not list it, and it has another rear panel, so
+    it is not a configuration here.
+  wanted: A Fortinet document for the FG-701G-DC.
+groups:
+  rj45:
+    term: Port
+    role: traffic
+    index-origin: 1
+    attrs: {media: rj45, speed: 5g, speeds: [100m, 1g, 2.5g, 5g]}
+    description: the eight 5G RJ45 ports; 1 and 2 are WAN1 and WAN2, 3 to 8 are LAN1 to LAN6
+  sfp:
+    term: Port
+    role: traffic
+    index-origin: 1
+    attrs: {media: sfp, speed: 1g}
+    description: the 16 Gigabit SFP slots, LAN7 to LAN22; the first is position 1
+  sfp-plus:
+    term: Port
+    role: traffic
+    index-origin: 1
+    attrs: {media: sfp-plus, speed: 10g, speeds: [1g, 10g]}
+    description: the four 10G SFP+ slots, X1 to X4; X1 and X2 are the FortiLink ports by default
+  sfp28:
+    term: Port
+    role: traffic
+    index-origin: 1
+    attrs: {media: sfp28, speed: 25g, speeds: [10g, 25g]}
+    description: the four 25G SFP28 slots, X5 to X8; the first is position 1
+  sfp-leds:
+    term: LED
+    role: indicator
+    index-origin: 1
+    description: the link and activity triangles between the cages, one for each slot
+  mgmt:
+    term: Port
+    role: management
+    index-origin: 1
+    mixed: >-
+      the HA port, the management Ethernet port, the RJ45 serial console and the two USB ports
+  status-leds:
+    term: LED
+    role: indicator
+    index-origin: 1
+    description: the STATUS, ALARM, HA and POWER lamps
+  controls:
+    term: Switch
+    role: management
+    index-origin: 1
+    description: the signed firmware switch
+  inlets:
+    term: Inlet
+    role: service
+    index-origin: 1
+    description: the AC inlets PWR1 and PWR2 of the two built-in supplies
+    attrs:
+      redundancy: '1+1'
+      redundancy-note: '1+1 - datasheet, "Default dual non-swappable AC PSU for 1+1 Redundancy"'
+  grounding:
+    term: Stud
+    role: service
+    index-origin: 1
+    description: the two earth studs, one beside each inlet
+  furniture:
+    term: Item
+    role: furniture
+    index-origin: 1
+    description: the printed earth symbols and the case screws
+views:
+  front:
+    size: {w: 432, h: 44.45}
+    panel:
+      decor:
+      - {id: faceplate, kind: faceplate, at: [2.73, 2.92], size: [425.8, 38.5], rx: 3.0, fill: '#f9f9fa'}
+      - {id: plate-rj45, kind: jack-plate, at: [89.62, 11.14], size: [62, 25.9], rx: 0.4, fill: '#d5d6d8', stroke: '#57585a', stroke-width: 0.4}
+      - {id: plate-ha-mgmt, kind: jack-plate, at: [69.83, 10.93], size: [17, 26.7], rx: 0.4, fill: '#d5d6d8', stroke: '#57585a', stroke-width: 0.4}
+      - {id: plate-console, kind: jack-plate, at: [48.53, 23.4], size: [16.1, 14], rx: 0.4, fill: '#d5d6d8', stroke: '#57585a', stroke-width: 0.4}
+      - {id: cage-block-1, kind: cage-plate, at: [158.7, 11], size: [57.4, 26.4], fill: '#57585a'}
+      - {id: cage-strip-1, kind: lamp-band, at: [158.7, 21.54], size: [57.4, 5.33], fill: '#a9abad'}
+      - {id: cage-block-2, kind: cage-plate, at: [222.98, 11], size: [57.4, 26.4], fill: '#57585a'}
+      - {id: cage-strip-2, kind: lamp-band, at: [222.98, 21.54], size: [57.4, 5.33], fill: '#a9abad'}
+      - {id: cage-block-3, kind: cage-plate, at: [286.99, 11], size: [28.9, 26.4], fill: '#57585a'}
+      - {id: cage-strip-3, kind: lamp-band, at: [286.99, 21.54], size: [28.9, 5.33], fill: '#a9abad'}
+      - {id: cage-block-4, kind: cage-plate, at: [329.17, 11], size: [28.9, 26.4], fill: '#57585a'}
+      - {id: cage-strip-4, kind: lamp-band, at: [329.17, 21.54], size: [28.9, 5.33], fill: '#a9abad'}
+      - {id: vent-1, at: [153.74, 11.24], size: [2.8, 26.18], pattern: motif, pattern-pitch: [4.54, 4.66], pattern-offset: [153.74, 11.24],
+         pattern-cells: [[[0, 0], [2.8, 0], [2.8, 2.9], [0, 2.9]]], vent: 1.0}
+      - {id: vent-2, at: [218.24, 11.24], size: [2.8, 26.18], pattern: motif, pattern-pitch: [4.54, 4.66], pattern-offset: [218.24, 11.24],
+         pattern-cells: [[[0, 0], [2.8, 0], [2.8, 2.9], [0, 2.9]]], vent: 1.0}
+      - {id: vent-3, at: [281.99, 11.24], size: [2.8, 26.18], pattern: motif, pattern-pitch: [4.54, 4.66], pattern-offset: [281.99, 11.24],
+         pattern-cells: [[[0, 0], [2.8, 0], [2.8, 2.9], [0, 2.9]]], vent: 1.0}
+      - {id: vent-4, at: [318.64, 11.24], size: [2.8, 26.18], pattern: motif, pattern-pitch: [4.54, 4.66], pattern-offset: [318.64, 11.24],
+         pattern-cells: [[[0, 0], [2.8, 0], [2.8, 2.9], [0, 2.9]]], vent: 1.0}
+      - {id: vent-5, at: [322.95, 11.24], size: [2.8, 26.18], pattern: motif, pattern-pitch: [4.54, 4.66], pattern-offset: [322.95, 11.24],
+         pattern-cells: [[[0, 0], [2.8, 0], [2.8, 2.9], [0, 2.9]]], vent: 1.0}
+      - {id: vent-6, at: [363.53, 11], size: [30.06, 26.18], pattern: motif, pattern-pitch: [4.54, 4.66], pattern-offset: [363.53, 11],
+         pattern-cells: [[[0, 0], [2.8, 0], [2.8, 2.9], [0, 2.9]]], vent: 1.0}
+      - {id: usb-shell-1, kind: port-shell, at: [30.47, 23.6], size: [5.5, 13], rx: 0.4, fill: '#a7a9ac', stroke: '#57585a', stroke-width: 0.2}
+      - {id: usb-shell-2, kind: port-shell, at: [38.72, 23.6], size: [5.5, 13], rx: 0.4, fill: '#a7a9ac', stroke: '#57585a', stroke-width: 0.2}
+      - {id: usb-slot-1, kind: recess, at: [30.32, 38.37], size: [5.8, 1.82], rx: 0.4, fill: '#17191c'}
+      - {id: usb-slot-2, kind: recess, at: [38.57, 38.37], size: [5.8, 1.82], rx: 0.4, fill: '#17191c'}
+      - {id: front-hole, kind: hole, at: [22.62, 29.33], size: [1.8, 1.8], rx: 0.9, fill: '#0a0b0c'}
+      cutouts:
+      - {id: led-status, at: [14.8, 21.76], size: [3, 3], shape: rect}
+      - {id: led-alarm, at: [14.8, 25.61], size: [3, 3], shape: rect}
+      - {id: led-ha, at: [14.8, 29.46], size: [3, 3], shape: rect}
+      - {id: led-power, at: [14.8, 33.31], size: [3, 3], shape: rect}
+      - {id: usb-1, at: [30.98, 24.07], size: [4.5, 12], shape: rect}
+      - {id: usb-2, at: [39.23, 24.07], size: [4.5, 12], shape: rect}
+      - {id: console, at: [48.7, 23.73], size: [15.8, 13.2], shape: rect}
+      - {id: ha, at: [71.9, 13], size: [12.7, 11], shape: rect}
+      - {id: mgmt, at: [71.9, 24.59], size: [12.7, 11], shape: rect}
+      - {id: wan1, at: [91.66, 12.98], size: [12.7, 11], shape: rect}
+      - {id: wan2, at: [91.66, 24.2], size: [12.7, 11], shape: rect}
+      - {id: lan1, at: [106.61, 12.98], size: [12.7, 11], shape: rect}
+      - {id: lan2, at: [106.61, 24.2], size: [12.7, 11], shape: rect}
+      - {id: lan3, at: [121.56, 12.98], size: [12.7, 11], shape: rect}
+      - {id: lan4, at: [121.56, 24.2], size: [12.7, 11], shape: rect}
+      - {id: lan5, at: [136.51, 12.98], size: [12.7, 11], shape: rect}
+      - {id: lan6, at: [136.51, 24.2], size: [12.7, 11], shape: rect}
+      - {id: lan7, at: [158.88, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan7, at: [169.19, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan8, at: [158.88, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan8, at: [160.4, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan9, at: [173.13, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan9, at: [183.44, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan10, at: [173.13, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan10, at: [174.65, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan11, at: [187.38, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan11, at: [197.69, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan12, at: [187.38, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan12, at: [188.9, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan13, at: [201.63, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan13, at: [211.94, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan14, at: [201.63, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan14, at: [203.15, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan15, at: [223.16, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan15, at: [233.47, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan16, at: [223.16, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan16, at: [224.68, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan17, at: [237.41, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan17, at: [247.72, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan18, at: [237.41, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan18, at: [238.93, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan19, at: [251.66, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan19, at: [261.98, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan20, at: [251.66, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan20, at: [253.18, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan21, at: [265.91, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan21, at: [276.23, 23.2], size: [2.25, 2], shape: rect}
+      - {id: lan22, at: [265.91, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-lan22, at: [267.43, 23.2], size: [2.25, 2], shape: rect}
+      - {id: x1, at: [287.18, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-x1, at: [297.48, 23.2], size: [2.25, 2], shape: rect}
+      - {id: x2, at: [287.18, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-x2, at: [288.68, 23.2], size: [2.25, 2], shape: rect}
+      - {id: x3, at: [301.43, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-x3, at: [311.73, 23.2], size: [2.25, 2], shape: rect}
+      - {id: x4, at: [301.43, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-x4, at: [302.93, 23.2], size: [2.25, 2], shape: rect}
+      - {id: x5, at: [329.35, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-x5, at: [339.68, 23.2], size: [2.25, 2], shape: rect}
+      - {id: x6, at: [329.35, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-x6, at: [330.88, 23.2], size: [2.25, 2], shape: rect}
+      - {id: x7, at: [343.6, 11.14], size: [14.25, 10.4], shape: rect}
+      - {id: led-x7, at: [353.93, 23.2], size: [2.25, 2], shape: rect}
+      - {id: x8, at: [343.6, 26.87], size: [14.25, 10.4], shape: rect}
+      - {id: led-x8, at: [345.12, 23.2], size: [2.25, 2], shape: rect}
+      - {id: signed-firmware, at: [400.96, 31.97], size: [21.46, 8.8], shape: rect}
+    silkscreen:
+    - {at: [13.9, 23.88], text: 'STATUS', font-size: 2.0, anchor: end, fill: '#231f20', for: led-status}
+    - {at: [13.9, 27.73], text: 'ALARM', font-size: 2.0, anchor: end, fill: '#231f20', for: led-alarm}
+    - {at: [13.9, 31.58], text: 'HA', font-size: 2.0, anchor: end, fill: '#231f20', for: led-ha}
+    - {at: [13.9, 35.43], text: 'POWER', font-size: 2.0, anchor: end, fill: '#231f20', for: led-power}
+    - {at: [33.23, 21.99], text: 'USB', font-size: 2.3, anchor: middle, fill: '#231f20', for: usb-1}
+    - {at: [41.48, 21.99], text: 'USB', font-size: 2.3, anchor: middle, fill: '#231f20', for: usb-2}
+    - {at: [56.6, 22.01], text: 'CONSOLE', font-size: 2.3, anchor: middle, fill: '#231f20', for: console}
+    - {at: [78.25, 9.64], text: 'HA', font-size: 2.3, anchor: middle, fill: '#231f20', for: ha}
+    - {at: [78.25, 40.65], text: 'MGMT', font-size: 2.3, anchor: middle, fill: '#231f20', for: mgmt}
+    - {at: [98.01, 9.64], text: 'WAN1', font-size: 2.3, anchor: middle, fill: '#231f20', for: wan1}
+    - {at: [98.01, 40.65], text: 'WAN2', font-size: 2.3, anchor: middle, fill: '#231f20', for: wan2}
+    - {at: [112.96, 9.64], text: 'LAN1', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan1}
+    - {at: [112.96, 40.65], text: 'LAN2', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan2}
+    - {at: [127.91, 9.64], text: 'LAN3', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan3}
+    - {at: [127.91, 40.65], text: 'LAN4', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan4}
+    - {at: [142.86, 9.64], text: 'LAN5', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan5}
+    - {at: [142.86, 40.65], text: 'LAN6', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan6}
+    - {at: [166, 9.8], text: 'LAN7', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan7}
+    - {at: [166, 40.5], text: 'LAN8', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan8}
+    - {at: [180.25, 9.8], text: 'LAN9', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan9}
+    - {at: [180.25, 40.5], text: 'LAN10', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan10}
+    - {at: [194.5, 9.8], text: 'LAN11', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan11}
+    - {at: [194.5, 40.5], text: 'LAN12', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan12}
+    - {at: [208.75, 9.8], text: 'LAN13', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan13}
+    - {at: [208.75, 40.5], text: 'LAN14', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan14}
+    - {at: [230.28, 9.8], text: 'LAN15', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan15}
+    - {at: [230.28, 40.5], text: 'LAN16', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan16}
+    - {at: [244.53, 9.8], text: 'LAN17', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan17}
+    - {at: [244.53, 40.5], text: 'LAN18', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan18}
+    - {at: [258.78, 9.8], text: 'LAN19', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan19}
+    - {at: [258.78, 40.5], text: 'LAN20', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan20}
+    - {at: [273.03, 9.8], text: 'LAN21', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan21}
+    - {at: [273.03, 40.5], text: 'LAN22', font-size: 2.3, anchor: middle, fill: '#231f20', for: lan22}
+    - {at: [294.31, 9.8], text: 'X1', font-size: 2.3, anchor: middle, fill: '#231f20', for: x1}
+    - {at: [294.31, 40.5], text: 'X2', font-size: 2.3, anchor: middle, fill: '#231f20', for: x2}
+    - {at: [308.56, 9.8], text: 'X3', font-size: 2.3, anchor: middle, fill: '#231f20', for: x3}
+    - {at: [308.56, 40.5], text: 'X4', font-size: 2.3, anchor: middle, fill: '#231f20', for: x4}
+    - {at: [336.48, 9.8], text: 'X5', font-size: 2.3, anchor: middle, fill: '#231f20', for: x5}
+    - {at: [336.48, 40.5], text: 'X6', font-size: 2.3, anchor: middle, fill: '#231f20', for: x6}
+    - {at: [350.73, 9.8], text: 'X7', font-size: 2.3, anchor: middle, fill: '#231f20', for: x7}
+    - {at: [350.73, 40.5], text: 'X8', font-size: 2.3, anchor: middle, fill: '#231f20', for: x8}
+    - {at: [297.4, 8.45], path: 'M 1.75 0 H 0.68 A 0.68 0.68 0 0 0 0.68 1.36 H 1.75 A 0.68 0.68 0 0 0 2.43 0.68 M 2.35 1.36 H 3.42 A 0.68 0.68 0 0 0 3.42 0 H 2.35 A 0.68 0.68 0 0 0 1.67 0.68', filled: false, stroke-width: 0.38, fill: '#00586f', for: x1}
+    - {at: [297.4, 39], path: 'M 1.75 0 H 0.68 A 0.68 0.68 0 0 0 0.68 1.36 H 1.75 A 0.68 0.68 0 0 0 2.43 0.68 M 2.35 1.36 H 3.42 A 0.68 0.68 0 0 0 3.42 0 H 2.35 A 0.68 0.68 0 0 0 1.67 0.68', filled: false, stroke-width: 0.38, fill: '#00586f', for: x2}
+    - {at: [19.58, 17.74], text: 'FortiGate 701G', font-size: 4.4, anchor: start, fill: '#808181', for: chassis}
+    - {at: [411.69, 26.07], text: 'SIGNED', font-size: 2.3, anchor: middle, fill: '#231f20', for: signed-firmware}
+    - {at: [411.69, 29.07], text: 'FIRMWARE', font-size: 2.3, anchor: middle, fill: '#231f20', for: signed-firmware}
+    components:
+      placements:
+      - {ref: common/led-sq@1, id: led-status, at: [14.8, 21.76], group: status-leds, rel-pos: 1, for: chassis,
+         states: ['off', {name: normal, color: '#22c55e'}, {name: booting, color: '#22c55e', behavior: blinking}, {name: major-alarm, color: '#ef4444'}]}
+      - {ref: common/led-sq@1, id: led-alarm, at: [14.8, 25.61], group: status-leds, rel-pos: 2, for: chassis,
+         states: ['off', {name: major-alarm, color: '#ef4444'}, {name: minor-alarm, color: '#f59e0b'}]}
+      - {ref: common/led-sq@1, id: led-ha, at: [14.8, 29.46], group: status-leds, rel-pos: 3, for: chassis,
+         states: ['off', {name: ha-normal, color: '#22c55e'}, {name: ha-failover, color: '#ef4444'}]}
+      - {ref: common/led-sq@1, id: led-power, at: [14.8, 33.31], group: status-leds, rel-pos: 4, for: chassis,
+         states: ['off', {name: power-on, color: '#22c55e'}, {name: checking-pfr, color: '#22c55e', behavior: blinking}, {name: power-error, color: '#ef4444', behavior: blinking}]}
+      - {ref: std/usb-a@1, id: usb-1, at: [27.23, 27.82], group: mgmt, rel-pos: 4, rotate: 90, attrs: {usb: '3.0'}}
+      - {ref: std/usb-a@1, id: usb-2, at: [35.48, 27.82], group: mgmt, rel-pos: 5, rotate: 90, attrs: {usb: '3.0'}}
+      - {ref: std/rj45@2, id: console, at: [48.7, 23.73], group: mgmt, rel-pos: 3, attrs: {media: rj45-serial, role: console}}
+      - {ref: common/rj45-ganged-eth@1, id: ha, at: [71.9, 13], group: mgmt, rel-pos: 1, rotate: 180, attrs: {media: rj45, speed: 2.5g, speeds: [10m, 100m, 1g, 2.5g], role: ha},
+         states: {led-b: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-a: ['off', {name: speed-2-5g, color: '#22c55e'}, {name: speed-1g-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: mgmt, at: [71.9, 24.59], group: mgmt, rel-pos: 2, attrs: {media: rj45, speed: 1g, speeds: [10m, 100m, 1g], role: mgmt},
+         states: {led-a: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-b: ['off', {name: speed-1g, color: '#22c55e'}, {name: speed-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: wan1, at: [91.66, 12.98], group: rj45, rel-pos: 1, rotate: 180, attrs: {role: wan},
+         states: {led-b: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-a: ['off', {name: speed-5g, color: '#22c55e'}, {name: speed-2-5g-1g-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: wan2, at: [91.66, 24.2], group: rj45, rel-pos: 2, attrs: {role: wan},
+         states: {led-a: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-b: ['off', {name: speed-5g, color: '#22c55e'}, {name: speed-2-5g-1g-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: lan1, at: [106.61, 12.98], group: rj45, rel-pos: 3, rotate: 180, attrs: {role: lan},
+         states: {led-b: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-a: ['off', {name: speed-5g, color: '#22c55e'}, {name: speed-2-5g-1g-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: lan2, at: [106.61, 24.2], group: rj45, rel-pos: 4, attrs: {role: lan},
+         states: {led-a: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-b: ['off', {name: speed-5g, color: '#22c55e'}, {name: speed-2-5g-1g-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: lan3, at: [121.56, 12.98], group: rj45, rel-pos: 5, rotate: 180, attrs: {role: lan},
+         states: {led-b: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-a: ['off', {name: speed-5g, color: '#22c55e'}, {name: speed-2-5g-1g-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: lan4, at: [121.56, 24.2], group: rj45, rel-pos: 6, attrs: {role: lan},
+         states: {led-a: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-b: ['off', {name: speed-5g, color: '#22c55e'}, {name: speed-2-5g-1g-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: lan5, at: [136.51, 12.98], group: rj45, rel-pos: 7, rotate: 180, attrs: {role: lan},
+         states: {led-b: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-a: ['off', {name: speed-5g, color: '#22c55e'}, {name: speed-2-5g-1g-100m, color: '#f59e0b'}]}}
+      - {ref: common/rj45-ganged-eth@1, id: lan6, at: [136.51, 24.2], group: rj45, rel-pos: 8, attrs: {role: lan},
+         states: {led-a: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}],
+                  led-b: ['off', {name: speed-5g, color: '#22c55e'}, {name: speed-2-5g-1g-100m, color: '#f59e0b'}]}}
+      - {ref: std/sfp-ganged@1, id: lan7, at: [158.88, 11.14], group: sfp, rel-pos: 1}
+      - {ref: common/led-arrow-sm@1, id: led-lan7, at: [169.19, 23.2], group: sfp-leds, rel-pos: 1, skin: up, for: lan7,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan8, at: [158.88, 26.87], group: sfp, rel-pos: 2, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-lan8, at: [160.4, 23.2], group: sfp-leds, rel-pos: 2, skin: down, for: lan8,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan9, at: [173.13, 11.14], group: sfp, rel-pos: 3}
+      - {ref: common/led-arrow-sm@1, id: led-lan9, at: [183.44, 23.2], group: sfp-leds, rel-pos: 3, skin: up, for: lan9,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan10, at: [173.13, 26.87], group: sfp, rel-pos: 4, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-lan10, at: [174.65, 23.2], group: sfp-leds, rel-pos: 4, skin: down, for: lan10,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan11, at: [187.38, 11.14], group: sfp, rel-pos: 5}
+      - {ref: common/led-arrow-sm@1, id: led-lan11, at: [197.69, 23.2], group: sfp-leds, rel-pos: 5, skin: up, for: lan11,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan12, at: [187.38, 26.87], group: sfp, rel-pos: 6, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-lan12, at: [188.9, 23.2], group: sfp-leds, rel-pos: 6, skin: down, for: lan12,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan13, at: [201.63, 11.14], group: sfp, rel-pos: 7}
+      - {ref: common/led-arrow-sm@1, id: led-lan13, at: [211.94, 23.2], group: sfp-leds, rel-pos: 7, skin: up, for: lan13,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan14, at: [201.63, 26.87], group: sfp, rel-pos: 8, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-lan14, at: [203.15, 23.2], group: sfp-leds, rel-pos: 8, skin: down, for: lan14,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan15, at: [223.16, 11.14], group: sfp, rel-pos: 9}
+      - {ref: common/led-arrow-sm@1, id: led-lan15, at: [233.47, 23.2], group: sfp-leds, rel-pos: 9, skin: up, for: lan15,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan16, at: [223.16, 26.87], group: sfp, rel-pos: 10, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-lan16, at: [224.68, 23.2], group: sfp-leds, rel-pos: 10, skin: down, for: lan16,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan17, at: [237.41, 11.14], group: sfp, rel-pos: 11}
+      - {ref: common/led-arrow-sm@1, id: led-lan17, at: [247.72, 23.2], group: sfp-leds, rel-pos: 11, skin: up, for: lan17,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan18, at: [237.41, 26.87], group: sfp, rel-pos: 12, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-lan18, at: [238.93, 23.2], group: sfp-leds, rel-pos: 12, skin: down, for: lan18,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan19, at: [251.66, 11.14], group: sfp, rel-pos: 13}
+      - {ref: common/led-arrow-sm@1, id: led-lan19, at: [261.98, 23.2], group: sfp-leds, rel-pos: 13, skin: up, for: lan19,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan20, at: [251.66, 26.87], group: sfp, rel-pos: 14, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-lan20, at: [253.18, 23.2], group: sfp-leds, rel-pos: 14, skin: down, for: lan20,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan21, at: [265.91, 11.14], group: sfp, rel-pos: 15}
+      - {ref: common/led-arrow-sm@1, id: led-lan21, at: [276.23, 23.2], group: sfp-leds, rel-pos: 15, skin: up, for: lan21,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: lan22, at: [265.91, 26.87], group: sfp, rel-pos: 16, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-lan22, at: [267.43, 23.2], group: sfp-leds, rel-pos: 16, skin: down, for: lan22,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: x1, at: [287.18, 11.14], group: sfp-plus, rel-pos: 1}
+      - {ref: common/led-arrow-sm@1, id: led-x1, at: [297.48, 23.2], group: sfp-leds, rel-pos: 17, skin: up, for: x1,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: x2, at: [287.18, 26.87], group: sfp-plus, rel-pos: 2, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-x2, at: [288.68, 23.2], group: sfp-leds, rel-pos: 18, skin: down, for: x2,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: x3, at: [301.43, 11.14], group: sfp-plus, rel-pos: 3}
+      - {ref: common/led-arrow-sm@1, id: led-x3, at: [311.73, 23.2], group: sfp-leds, rel-pos: 19, skin: up, for: x3,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: x4, at: [301.43, 26.87], group: sfp-plus, rel-pos: 4, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-x4, at: [302.93, 23.2], group: sfp-leds, rel-pos: 20, skin: down, for: x4,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: x5, at: [329.35, 11.14], group: sfp28, rel-pos: 1}
+      - {ref: common/led-arrow-sm@1, id: led-x5, at: [339.68, 23.2], group: sfp-leds, rel-pos: 21, skin: up, for: x5,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: x6, at: [329.35, 26.87], group: sfp28, rel-pos: 2, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-x6, at: [330.88, 23.2], group: sfp-leds, rel-pos: 22, skin: down, for: x6,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: x7, at: [343.6, 11.14], group: sfp28, rel-pos: 3}
+      - {ref: common/led-arrow-sm@1, id: led-x7, at: [353.93, 23.2], group: sfp-leds, rel-pos: 23, skin: up, for: x7,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: std/sfp-ganged@1, id: x8, at: [343.6, 26.87], group: sfp28, rel-pos: 4, rotate: 180}
+      - {ref: common/led-arrow-sm@1, id: led-x8, at: [345.12, 23.2], group: sfp-leds, rel-pos: 24, skin: down, for: x8,
+         states: ['off', {name: link, color: '#22c55e'}, {name: activity, color: '#22c55e', behavior: blinking}]}
+      - {ref: fortinet/signed-firmware-switch@1, id: signed-firmware, at: [400.96, 31.97], group: controls, rel-pos: 1, for: chassis}
+    regions:
+    - {id: logo-zone, at: [8.2, 7.2], size: {w: 54.0, h: 6.0}, label: Vendor logo; not drawn}
+  rear:
+    size: {w: 432, h: 44.45}
+    panel:
+      decor:
+      - {id: rear-panel, kind: faceplate, at: [9.45, 4.52], size: [412.9, 37.34], rx: 1.5, fill: '#ecedee', stroke: '#8f9193', stroke-width: 0.2}
+      - {id: vent-top-a, at: [135.54, 5.56], size: [61.96, 5.7], pattern: motif, pattern-pitch: [7.02, 7.08], pattern-offset: [135.54, 5.56],
+         pattern-cells: [[[0, 0], [5.8, 0], [5.8, 5.7], [0, 5.7]]], vent: 1.0}
+      - {id: vent-top-a-cut, kind: hole, at: [198.67, 5.56], size: [3.8, 5.7], vent: 1.0, fill: '#17191c'}
+      - {id: vent-top-b-cut, kind: hole, at: [227.83, 5.56], size: [4.4, 5.7], vent: 1.0, fill: '#17191c'}
+      - {id: vent-top-b, at: [233.82, 5.56], size: [111.1, 5.7], pattern: motif, pattern-pitch: [7.02, 7.08], pattern-offset: [233.82, 5.56],
+         pattern-cells: [[[0, 0], [5.8, 0], [5.8, 5.7], [0, 5.7]]], vent: 1.0}
+      - {id: vent-mid, at: [135.54, 12.63], size: [209.38, 19.85], pattern: motif, pattern-pitch: [7.02, 7.08], pattern-offset: [135.54, 12.63],
+         pattern-cells: [[[0, 0], [5.8, 0], [5.8, 5.7], [0, 5.7]]], vent: 1.0}
+      - {id: vent-low-1, at: [135.54, 33.86], size: [33.88, 5.7], pattern: motif, pattern-pitch: [7.02, 7.08], pattern-offset: [135.54, 33.86],
+         pattern-cells: [[[0, 0], [5.8, 0], [5.8, 5.7], [0, 5.7]]], vent: 1.0}
+      - {id: vent-low-2, at: [177.66, 33.86], size: [33.88, 5.7], pattern: motif, pattern-pitch: [7.02, 7.08], pattern-offset: [177.66, 33.86],
+         pattern-cells: [[[0, 0], [5.8, 0], [5.8, 5.7], [0, 5.7]]], vent: 1.0}
+      - {id: vent-low-3, at: [219.78, 33.86], size: [33.88, 5.7], pattern: motif, pattern-pitch: [7.02, 7.08], pattern-offset: [219.78, 33.86],
+         pattern-cells: [[[0, 0], [5.8, 0], [5.8, 5.7], [0, 5.7]]], vent: 1.0}
+      - {id: vent-low-4, at: [261.9, 33.86], size: [33.88, 5.7], pattern: motif, pattern-pitch: [7.02, 7.08], pattern-offset: [261.9, 33.86],
+         pattern-cells: [[[0, 0], [5.8, 0], [5.8, 5.7], [0, 5.7]]], vent: 1.0}
+      - {id: vent-low-5, at: [304.02, 33.86], size: [33.88, 5.7], pattern: motif, pattern-pitch: [7.02, 7.08], pattern-offset: [304.02, 33.86],
+         pattern-cells: [[[0, 0], [5.8, 0], [5.8, 5.7], [0, 5.7]]], vent: 1.0}
+      - {id: notch, kind: seam, at: [202.53, 4.52], size: [25.12, 6.91], rx: 1.0, stroke: '#8f9193', stroke-width: 0.2}
+      - {id: inlet-bezel-1, kind: inlet-plate, at: [34.63, 10.19], size: [32.04, 23.31], rx: 2.0, fill: '#2b2d30'}
+      - {id: earth-plate-1, kind: recess, at: [17.04, 24], size: [12.88, 17.86], fill: '#b4b8bc'}
+      - {id: inlet-bezel-2, kind: inlet-plate, at: [383.11, 10.19], size: [32.04, 23.31], rx: 2.0, fill: '#2b2d30'}
+      - {id: earth-plate-2, kind: recess, at: [361.16, 24], size: [12.88, 17.86], fill: '#b4b8bc'}
+      - {id: caution-label, kind: label-plate, at: [67.86, 10.5], size: [37.11, 11.76], rx: 0.6, fill: '#f5ec42'}
+      - {id: rating-label, kind: label-plate, at: [68.65, 23.96], size: [20.76, 7.13], rx: 0.8, fill: '#fdfdfd', stroke: '#c4c6c8', stroke-width: 0.15}
+      cutouts:
+      - {id: pwr1, at: [36.6, 11.85], size: [28, 20], shape: rect}
+      - {id: pwr2, at: [385.08, 11.85], size: [28, 20], shape: rect}
+    silkscreen:
+    - {at: [173.25, 39.07], text: 'FAN1', font-size: 2.5, anchor: middle, fill: '#231f20', for: chassis}
+    - {at: [215.44, 39.07], text: 'FAN2', font-size: 2.5, anchor: middle, fill: '#231f20', for: chassis}
+    - {at: [257.63, 39.07], text: 'FAN3', font-size: 2.5, anchor: middle, fill: '#231f20', for: chassis}
+    - {at: [299.82, 39.07], text: 'FAN4', font-size: 2.5, anchor: middle, fill: '#231f20', for: chassis}
+    - {at: [342.01, 39.07], text: 'FAN5', font-size: 2.5, anchor: middle, fill: '#231f20', for: chassis}
+    - {at: [50.6, 7.43], text: 'PWR1', font-size: 2.8, anchor: middle, fill: '#231f20', for: pwr1}
+    - {at: [399.08, 7.76], text: 'PWR2', font-size: 2.8, anchor: middle, fill: '#231f20', for: pwr2}
+    - {at: [86.4, 14.61], text: 'CAUTION/ATTENTION', font-size: 2.2, anchor: middle, fill: '#231f20', for: chassis}
+    - {at: [86.4, 17.2], text: 'SHOCK HAZARD. DISCONNECT ALL POWER SOURCES.', font-size: 1.1, anchor: middle, fill: '#231f20', for: chassis}
+    - {at: [79.03, 26.84], text: '100-240 VAC', font-size: 1.8, anchor: middle, fill: '#231f20', for: chassis}
+    - {at: [79.03, 29.32], text: '6A 50/60Hz EACH', font-size: 1.8, anchor: middle, fill: '#231f20', for: chassis}
+    components:
+      placements:
+      - {ref: std/c14-inlet@1, id: pwr1, at: [36.6, 11.85], group: inlets, rel-pos: 1}
+      - {ref: common/ground-screw@1, id: earth-1, at: [20.66, 31.35], group: grounding, rel-pos: 1}
+      - {ref: common/ground-symbol@1, id: earth-symbol-1, at: [32.93, 35.9], group: furniture, rel-pos: 1, for: earth-1}
+      - {ref: std/c14-inlet@1, id: pwr2, at: [385.08, 11.85], group: inlets, rel-pos: 2}
+      - {ref: common/ground-screw@1, id: earth-2, at: [364.78, 31.35], group: grounding, rel-pos: 2}
+      - {ref: common/ground-symbol@1, id: earth-symbol-2, at: [377.05, 35.9], group: furniture, rel-pos: 2, for: earth-2}
+      - {ref: common/screw-head@1, id: case-screw-1, at: [4.43, 19.1], group: furniture, rel-pos: 3}
+      - {ref: common/screw-head@1, id: case-screw-2, at: [213.26, 4.6], group: furniture, rel-pos: 4}
+      - {ref: common/screw-head@1, id: case-screw-3, at: [423.4, 18.6], group: furniture, rel-pos: 5}
+  top:
+    size: {w: 432, h: 342}
+    panel:
+      decor:
+      - {id: bezel-seam, kind: seam, at: [0, 322.7], size: [432, 0.4], fill: '#b9bbbd'}
+    regions:
+    - {id: logo-zone, at: [82.6, 183.0], size: {w: 267.0, h: 32.0}, label: Vendor logo; not drawn}
+  bottom:
+    size: {w: 432, h: 342}
+    panel:
+      decor:
+      - {id: rating-label, kind: label-plate, at: [162.08, 170.97], size: [107.8, 72.2], fill: '#dedcd2'}
+      - {id: bezel-seam, kind: seam, at: [0, 323], size: [432, 0.4], fill: '#b9bbbd'}
+      - {id: fixing-1, kind: hole, at: [82.84, 45.33], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-2, kind: hole, at: [229.22, 45.92], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-3, kind: hole, at: [337.11, 45.47], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-4, kind: hole, at: [162.79, 80.33], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-5, kind: hole, at: [203.68, 94.33], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-6, kind: hole, at: [12.36, 153.73], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-7, kind: hole, at: [76.98, 153.95], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-8, kind: hole, at: [352.81, 154.91], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-9, kind: hole, at: [416.85, 154.91], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-10, kind: hole, at: [13.73, 203.76], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-11, kind: hole, at: [68.94, 203.76], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-12, kind: hole, at: [336.24, 213.34], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-13, kind: hole, at: [12.87, 265.74], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-14, kind: hole, at: [68.51, 265.66], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-15, kind: hole, at: [143.98, 277.82], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-16, kind: hole, at: [277.34, 301.04], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-17, kind: hole, at: [11.2, 308.04], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-18, kind: hole, at: [416.7, 307.37], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-19, kind: hole, at: [103.39, 316.81], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+      - {id: fixing-20, kind: hole, at: [209.61, 317.4], size: [2.2, 2.2], rx: 1.1, fill: '#4a4d50'}
+    components:
+      placements:
+      - {ref: common/screw-head@1, id: base-screw-1, at: [18.24, 38.58], group: furniture, rel-pos: 11}
+      - {ref: common/screw-head@1, id: base-screw-2, at: [61.22, 38.88], group: furniture, rel-pos: 12}
+      - {ref: common/screw-head@1, id: base-screw-3, at: [366.36, 38.73], group: furniture, rel-pos: 13}
+      - {ref: common/screw-head@1, id: base-screw-4, at: [410.07, 38.58], group: furniture, rel-pos: 14}
+      - {ref: common/screw-head@1, id: base-screw-5, at: [18.39, 132.54], group: furniture, rel-pos: 15}
+      - {ref: common/screw-head@1, id: base-screw-6, at: [61.22, 132.69], group: furniture, rel-pos: 16}
+      - {ref: common/screw-head@1, id: base-screw-7, at: [365.57, 133.65], group: furniture, rel-pos: 17}
+      - {ref: common/screw-head@1, id: base-screw-8, at: [409.56, 133.65], group: furniture, rel-pos: 18}
+  left:
+    size: {w: 342, h: 44.45}
+    panel:
+      decor:
+      - {id: vent-rear-a, at: [61.5, 24.3], size: [69.91, 9.71], pattern: motif, pattern-pitch: [9.39, 5.51], pattern-offset: [61.5, 24.3],
+         pattern-cells: [[[4.2, 2.1], [3.92, 3.15], [3.15, 3.92], [2.1, 4.2], [1.05, 3.92], [0.28, 3.15], [0, 2.1], [0.28, 1.05], [1.05, 0.28], [2.1, 0], [3.15, 0.28], [3.92, 1.05]]], vent: 1.0}
+      - {id: vent-rear-b, at: [66.1, 21.54], size: [69.91, 15.22], pattern: motif, pattern-pitch: [9.39, 5.51], pattern-offset: [66.1, 21.54],
+         pattern-cells: [[[4.2, 2.1], [3.92, 3.15], [3.15, 3.92], [2.1, 4.2], [1.05, 3.92], [0.28, 3.15], [0, 2.1], [0.28, 1.05], [1.05, 0.28], [2.1, 0], [3.15, 0.28], [3.92, 1.05]]], vent: 1.0}
+      - {id: vent-front-a, at: [201.7, 5.05], size: [88.68, 31.75], pattern: motif, pattern-pitch: [9.39, 5.51], pattern-offset: [201.7, 5.05],
+         pattern-cells: [[[4.2, 2.1], [3.92, 3.15], [3.15, 3.92], [2.1, 4.2], [1.05, 3.92], [0.28, 3.15], [0, 2.1], [0.28, 1.05], [1.05, 0.28], [2.1, 0], [3.15, 0.28], [3.92, 1.05]]], vent: 1.0}
+      - {id: vent-front-b, at: [206.4, 7.8], size: [79.3, 26.24], pattern: motif, pattern-pitch: [9.39, 5.51], pattern-offset: [206.4, 7.8],
+         pattern-cells: [[[4.2, 2.1], [3.92, 3.15], [3.15, 3.92], [2.1, 4.2], [1.05, 3.92], [0.28, 3.15], [0, 2.1], [0.28, 1.05], [1.05, 0.28], [2.1, 0], [3.15, 0.28], [3.92, 1.05]]], vent: 1.0}
+      - {id: bezel-seam, kind: seam, at: [323, 0], size: [0.4, 44.45], fill: '#b9bbbd'}
+      - {id: bracket-hole-1, kind: hole, at: [304.6, 7.2], size: [3.2, 3.2], rx: 1.6, fill: '#17191c'}
+      - {id: bracket-hole-2, kind: hole, at: [304.6, 34.8], size: [3.2, 3.2], rx: 1.6, fill: '#17191c'}
+      - {id: bracket-hole-3, kind: hole, at: [331.3, 7.2], size: [3.2, 3.2], rx: 1.6, fill: '#17191c'}
+      - {id: bracket-hole-4, kind: hole, at: [331.3, 34.8], size: [3.2, 3.2], rx: 1.6, fill: '#17191c'}
+      - {id: serial-label, kind: label-plate, at: [6.5, 4], size: [33.4, 22.5], fill: '#fdfdfd', stroke: '#c4c6c8', stroke-width: 0.15}
+    components:
+      placements:
+      - {ref: common/screw-head@1, id: left-screw, at: [315.7, 37.1], group: furniture, rel-pos: 6}
+  right:
+    size: {w: 342, h: 44.45}
+    panel:
+      decor:
+      - {id: vent-rear-a, at: [210.59, 24.3], size: [69.91, 9.71], pattern: motif, pattern-pitch: [9.39, 5.51], pattern-offset: [210.59, 24.3],
+         pattern-cells: [[[4.2, 2.1], [3.92, 3.15], [3.15, 3.92], [2.1, 4.2], [1.05, 3.92], [0.28, 3.15], [0, 2.1], [0.28, 1.05], [1.05, 0.28], [2.1, 0], [3.15, 0.28], [3.92, 1.05]]], vent: 1.0}
+      - {id: vent-rear-b, at: [205.99, 21.54], size: [69.91, 15.22], pattern: motif, pattern-pitch: [9.39, 5.51], pattern-offset: [205.99, 21.54],
+         pattern-cells: [[[4.2, 2.1], [3.92, 3.15], [3.15, 3.92], [2.1, 4.2], [1.05, 3.92], [0.28, 3.15], [0, 2.1], [0.28, 1.05], [1.05, 0.28], [2.1, 0], [3.15, 0.28], [3.92, 1.05]]], vent: 1.0}
+      - {id: vent-front-a, at: [51.62, 5.05], size: [88.68, 31.75], pattern: motif, pattern-pitch: [9.39, 5.51], pattern-offset: [51.62, 5.05],
+         pattern-cells: [[[4.2, 2.1], [3.92, 3.15], [3.15, 3.92], [2.1, 4.2], [1.05, 3.92], [0.28, 3.15], [0, 2.1], [0.28, 1.05], [1.05, 0.28], [2.1, 0], [3.15, 0.28], [3.92, 1.05]]], vent: 1.0}
+      - {id: vent-front-b, at: [56.3, 7.8], size: [79.3, 26.24], pattern: motif, pattern-pitch: [9.39, 5.51], pattern-offset: [56.3, 7.8],
+         pattern-cells: [[[4.2, 2.1], [3.92, 3.15], [3.15, 3.92], [2.1, 4.2], [1.05, 3.92], [0.28, 3.15], [0, 2.1], [0.28, 1.05], [1.05, 0.28], [2.1, 0], [3.15, 0.28], [3.92, 1.05]]], vent: 1.0}
+      - {id: bezel-seam, kind: seam, at: [18.6, 0], size: [0.4, 44.45], fill: '#b9bbbd'}
+      - {id: bracket-hole-1, kind: hole, at: [34.2, 7.2], size: [3.2, 3.2], rx: 1.6, fill: '#17191c'}
+      - {id: bracket-hole-2, kind: hole, at: [34.2, 34.8], size: [3.2, 3.2], rx: 1.6, fill: '#17191c'}
+      - {id: bracket-hole-3, kind: hole, at: [7.5, 7.2], size: [3.2, 3.2], rx: 1.6, fill: '#17191c'}
+      - {id: bracket-hole-4, kind: hole, at: [7.5, 34.8], size: [3.2, 3.2], rx: 1.6, fill: '#17191c'}
+    components:
+      placements:
+      - {ref: common/screw-head@1, id: right-screw, at: [22.7, 37.1], group: furniture, rel-pos: 7}
+interfaces:
+- {physical: 'wan{n}', name: 'wan{n}', range: 1-2}
+- {physical: 'lan{n}', name: 'lan{n}', range: 1-22}
+- {physical: 'x{n}', name: 'x{n}', range: 1-8}
+- {physical: ha, name: ha}
+- {physical: mgmt, name: mgmt}
+configurations:
+  base:
+    kind: base
+    description: >-
+      FG-701G - the firewall as sold, with two built-in AC supplies and 960 GB of onboard storage. The box
+      also holds two SFP SX transceivers, which are not seated here.
+    default: true
+    part-numbers:
+      FG-701G: {}
+datasheet:
+  title: 'FortiGate 700G Series Data Sheet (Fortinet, FG-700G-DAT-R15-20260929)'
+  url: https://files.forti.blog/hardware/fortigate/fortigate-700g-series-r15-20260929.pdf
+  sha256: 3f43c9de41c998ee265e33063cfbd9a6d151887d47c70c75e8d4a5e23389584d
+references:
+- title: 'FortiGate 700G Series Data Sheet, earlier issue (Fortinet, FG-700G-DAT-R10-20260203)'
+  sha256: 3ad2b5347a4ce00e99706a10b47429e3f5a73d75a320001598e209142dde13b6
+- title: 'FortiGate 700G Series QuickStart Guide (Fortinet, FG-700G-Series-QSG-20260928; https://docs.fortinet.com/document/fortigate/hardware/fortigate-700g-series-quickstart-guide)'
+  sha256: 19afef067d4d5d4186297fde55cad641b4bdac482bfbc1bd697b9f2cc34b8f86
+- title: 'FCC ID TVE-111T17B, External Photos, C251268 (Eurofins E&E Wireless Taiwan; exhibit 8125162)'
+  sha256: 49ea082745bfc86f5a16a646d65dfff261bcce116baeb059fd750d62cdc26f1b
+- title: 'FortiOS 8.0.3 Hardware Acceleration, FortiGate 700G and 701G fast path architecture (https://docs.fortinet.com/document/fortigate/8.0.3/hardware-acceleration/336816/fortigate-700g-and-701g-fast-path-architecture)'
+- title: 'Fortigate Firewalls Hardware table (yurisk.info, community, not the maker; https://yurisk.info/2021/03/14/Fortigate-Firewalls-Hardware-CPU-model-and-number-Memory-size-datasheet-table/)'

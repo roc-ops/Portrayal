@@ -1,0 +1,48 @@
+format: 1
+kind: component
+name: signed-firmware-switch
+version: 1.0.0
+class: button
+profile: networking
+description: >-
+  Signed firmware switch of the Fortinet FortiGate 700G series. A small recessed switch stands between an L mark and
+  an H mark, under a bracket with two screws. H blocks unsigned firmware and is the default. L allows it with a warning.
+attrs:
+  function: signed firmware
+provenance:
+  sources: >-
+    drawing - FortiGate 700G Series Data Sheet, FG-700G-DAT-R10-20260203, page 7, front elevation; what the
+    two marks mean is the FortiGate 700G Series QuickStart Guide, FG-700G-Series-QSG-20260928. FCC filing
+    TVE-111T17B, External Photos, EUT photo 8 shows the same part on an FG-701G.
+  size: >-
+    drawing - read off the vector elevation at 0.9235 pt per mm across and 0.9136 down: the bracket is 21.46 wide
+    and 8.8 high, its screws 4.85 across and the switch opening 2.5 across.
+  position: >-
+    NOT DRAWN. The opening is a plain dark disc in the drawing and in the photograph, so no picture held shows
+    which way the switch is set or how its actuator looks.
+size:
+  w: 21.46
+  h: 8.8
+size-confidence: {w: drawing, h: drawing}
+elements:
+  switch:
+    at: [9.16, 2.48]
+    size: [2.5, 2.5]
+    class: button
+    label-anchor: above
+relief:
+  features:
+    - node: bracket
+      out: 1.0
+      shape: true
+      color: '#f4f4f3'
+      confidence: estimated
+      source: >-
+        this part itself - unsourced. EUT photo 8 shows the bracket standing a little proud of the front plate;
+        no document gives its thickness.
+    - node: switch
+      pocket: 1.5
+      confidence: estimated
+      source: >-
+        this part itself - unsourced. No document gives the depth of the opening.
+skins: [default]
