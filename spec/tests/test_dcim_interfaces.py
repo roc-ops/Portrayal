@@ -311,12 +311,13 @@ def test_a_5g_copper_port_on_a_device_exports_as_5gbase_t():
                          "traffic") == "5gbase-t"
 
 
-def test_a_card_rj45_stating_5g_is_not_gigabit():
+@pytest.mark.parametrize("speed,slug", [("2.5g", "2.5gbase-t"), ("5g", "5gbase-t")])
+def test_a_card_rj45_stating_a_multigigabit_rate_is_not_gigabit(speed, slug):
     """A card types from PART_MEDIA, a second table. With no row there the jack
     fell to FAMILY_PART's answer for Ethernet, 1000base-t."""
     part = {"ref": "common/rj45-eth@1", "id": "x",
-            "attrs": {"media": "rj45", "speed": "5g"}}
-    assert dx.route_part(part, {}) == ("network", {"name": "x", "type": "5gbase-t"})
+            "attrs": {"media": "rj45", "speed": speed}}
+    assert dx.route_part(part, {}) == ("network", {"name": "x", "type": slug})
 
 
 # --- one spelling per rate (#512) --------------------------------------------

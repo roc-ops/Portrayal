@@ -976,9 +976,10 @@ PART_MEDIA = {
     # dell/rj45-port-14g of which two are 10GBASE-T, and no housing, ref or
     # family fallback can tell them apart. #287.
     ("rj45", "10g"): "10gbase-t",
-    # WITHOUT IT A CARD'S 5G JACK IS WRONG, NOT MISSING: it falls to FAMILY_PART's
-    # 1000base-t. See IFACE_TYPE for the slug.
+    # WITHOUT ITS ROW A CARD'S 5G OR 2.5G JACK IS WRONG, NOT MISSING: it falls to
+    # FAMILY_PART's 1000base-t. See IFACE_TYPE for the 5g slug.
     ("rj45", "5g"): "5gbase-t",
+    ("rj45", "2.5g"): "2.5gbase-t",
     ("rj45", "1g"): "1000base-t",
     # AN MRJ21 IS SIX COPPER GIGABIT PORTS BEHIND ONE CONNECTOR. Neither library has
     # an MRJ21 type, and needs none: an interface type names the signal, and each
