@@ -148,7 +148,8 @@ CENSUS = {
     # (18, 18) -> (20, 20) with the one stud each of the two Middle Atlantic Select RLNK rackmount PDUs
 
     # (20, 20) -> (22, 22) with the one stud each of the two Middle Atlantic Select half-width RLNK rackmount PDUs
-    "common/ground-stud@1": (22, 22),  # (14, 14), and the one stud each of the four Middle Atlantic Premium+ RLNK rackmount PDUs
+    # (22, 22) -> (24, 23) with the two earth studs of the Fortinet FortiGate 701G
+    "common/ground-stud@1": (24, 23),  # (14, 14), and the one stud each of the four Middle Atlantic Premium+ RLNK rackmount PDUs
     CASA: (1, 1),
 }
 # juniper/mx-ground-stud@1 IS PLACED BY NO DEVICE SINCE #828: the five MX
@@ -481,7 +482,8 @@ def placed(walked):
 # 91 -> 93 with the ground stud of each of the two Middle Atlantic Select RLNK rackmount PDUs
 
 # 93 -> 95 with the ground stud of each of the two Middle Atlantic Select half-width RLNK rackmount PDUs
-GROUND_SCREW_COUNT = 95  # 80 -> 83: the Enlogic EB0952, EN2333 and EN6324, one ground screw each
+# 95 -> 97 with the two earth studs of the Fortinet FortiGate 701G
+GROUND_SCREW_COUNT = 97  # 80 -> 83: the Enlogic EB0952, EN2333 and EN6324, one ground screw each
 # 42 -> 44 with the Cisco C9300-24S and C9300-48S
 # 44 -> 46 with the Digi Connect EZ 16 and 32, 46 -> 47 with the Eaton EPBZ77
 # 47 -> 49 with the Panduit P24B14M and P32E06M
@@ -499,7 +501,8 @@ GROUND_SCREW_COUNT = 95  # 80 -> 83: the Enlogic EB0952, EN2333 and EN6324, one 
 # 72 -> 74 with the ground stud of each of the two Middle Atlantic Select RLNK rackmount PDUs
 
 # 74 -> 76 with the ground stud of each of the two Middle Atlantic Select half-width RLNK rackmount PDUs
-GROUND_SCREW_LOCATIONS = 76  # 61 -> 64: the Enlogic EB0952, EN2333 and EN6324
+# 76 -> 77 with the two earth studs of the Fortinet FortiGate 701G
+GROUND_SCREW_LOCATIONS = 77  # 61 -> 64: the Enlogic EB0952, EN2333 and EN6324
 
 
 @pytest.mark.heavy
@@ -560,7 +563,8 @@ def slots(placed):
 # 90 -> 92 with the ground stud of each of the two Middle Atlantic Select RLNK rackmount PDUs
 
 # 92 -> 94 with the ground stud of each of the two Middle Atlantic Select half-width RLNK rackmount PDUs
-STUD_SEATS_SEEN = 94  # 79 -> 82: the Enlogic EB0952, EN2333 and EN6324
+# 94 -> 96 with the two earth studs of the Fortinet FortiGate 701G
+STUD_SEATS_SEEN = 96  # 79 -> 82: the Enlogic EB0952, EN2333 and EN6324
 
 
 @pytest.mark.heavy
