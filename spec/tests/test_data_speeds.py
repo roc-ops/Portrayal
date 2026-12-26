@@ -3,7 +3,7 @@
 `speed` is the highest native rate, so a 1/10/25G SFP28 group says `25g` and
 `[data-speeds~='10g']` could not find it. `speeds: [1g, 10g, 25g]` in a group's
 attrs compiles to `data-speeds="1g 10g 25g"`. It is written per group from the
-vendor's figure, so the library carries it on one device so far.
+vendor's figure, so the library carries it on two devices so far.
 """
 import json
 import pathlib
@@ -19,7 +19,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 LIB = ROOT / "library"
 DIST = LIB / "dist"
 
-DEVICES_WITH_SPEEDS = {"s9600-72xc"}
+DEVICES_WITH_SPEEDS = {"s9600-72xc", "fortigate-701g"}
+# the media whose ports carry it, on each of those devices
+MEDIA_WITH_SPEEDS = {"s9600-72xc": ("sfp28", "qsfp28"),
+                     "fortigate-701g": ("rj45", "sfp-plus", "sfp28")}
 # devices whose placements, not their groups, state `speeds`
 DEVICES_WITH_PORT_SPEEDS = {"mx304", "s9720-56ed"}
 
@@ -170,9 +173,10 @@ def test_no_other_port_in_the_library_carries_data_speeds():
             carrying[svg.name] = True
     stray = [n for n in carrying if n.split(".")[0] not in DEVICES_WITH_SPEEDS | DEVICES_WITH_PORT_SPEEDS]
     assert not stray, stray
-    # and on the device itself, only the two groups carry it
+    # and on each device itself, only its own multi-rate media carry it
     for svg in _built_faces():
-        if svg.name.split(".")[0] in DEVICES_WITH_SPEEDS:
+        device = svg.name.split(".")[0]
+        if device in DEVICES_WITH_SPEEDS:
             for e in _ports(svg):
                 if e.get("data-speeds") is not None:
-                    assert e.get("data-media") in ("sfp28", "qsfp28"), (svg.name, e.get("data-path"))
+                    assert e.get("data-media") in MEDIA_WITH_SPEEDS[device], (svg.name, e.get("data-path"))
